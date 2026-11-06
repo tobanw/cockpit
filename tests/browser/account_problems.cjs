@@ -45,6 +45,8 @@ for name in ("work", "lab"):
 (base / "claude-work" / "projects").mkdir()
 (base / "claude-work" / "settings.json").unlink()
 (base / "claude-work" / "settings.json").write_text("{}")
+# The warning fixture exercises Linux sharing diagnostics on every host.
+sys.platform = "linux"
 problems = accounts.link_problems(tuple(folders))
 print(json.dumps([{"text": problem.text, "detail": problem.detail} for problem in problems]))
 `;
@@ -58,7 +60,7 @@ function check(ok, words) {
 async function main() {
   const work = workFolder("cockpit-account-problems-");
   const scratch = workFolder("cockpit-account-folders-");
-  const problems = execFileSync(PYTHON, ["-c", MAKE_PROBLEMS, scratch, path.join(ROOT, "tests", "setup.toml")], { env: { ...process.env, PYTHONPATH: path.join(ROOT, "src") } }).toString();
+  const problems = execFileSync(PYTHON, ["-c", MAKE_PROBLEMS, scratch, path.join(ROOT, "tests", "setup.toml")], { env: { ...process.env, PYTHONPATH: path.join(ROOT, "src") }, timeout: 15e3 }).toString();
   check(JSON.parse(problems).length === 2, "the account check finds the two problems");
   fs.writeFileSync(path.join(work, "account-problems.json"), problems);
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });

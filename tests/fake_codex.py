@@ -21,8 +21,10 @@ def part(value: dict) -> str:
 
 def main() -> int:
     home = Path(os.environ["CODEX_HOME"]).resolve()
-    # Every ~/.codex* folder is a real account's, whether a folder or a link to one.
-    if home in {folder.resolve() for folder in Path.home().glob(".codex*")}:
+    # The default paths stay reserved when absent; discovered folders and their link targets are reserved too.
+    user_home = Path.home()
+    reserved = {user_home / ".codex", user_home / ".codex-2", *user_home.glob(".codex*")}
+    if home in {folder.resolve() for folder in reserved}:
         print("error: the stand-in refuses a real account folder")
         return 2
     assert sys.argv[1:] == ["login", "--device-auth"], sys.argv

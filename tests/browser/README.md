@@ -170,6 +170,9 @@ Chromium, in both themes, from the harness's `rate-limits.json`: fresh reports w
 - no bar changes width between the reports (UI-16);
 - no page errors.
 
+This check and `machine_lamp.cjs` use fixed machine readings for host layout. A separate
+unavailable-readings case checks that the usage page renders with the host indicator absent.
+
 ```
 node tests/browser/usage_colours.cjs
 ```
@@ -219,6 +222,10 @@ node tests/browser/page_errors.cjs
 ```
 
 It prints one line per check and exits 0 when all passed. A run takes about five minutes.
+
+`control_use_errors.cjs` fails a real control-use batch and checks the original error through
+`/api/page-errors` and SQLite. With `PLAYWRIGHT_MODULE` set, pytest also runs it through
+`tests/test_browser_checks.py`.
 
 ## A page older than the running Cockpit
 

@@ -297,6 +297,74 @@ def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict
     assert [rule["rule"] for rule in suggested["rules"]] == rules
 
 
+SECRET_COMMANDS = [
+    "gh auth token",
+    "gh auth token --hostname example.test",
+    "kubectl config view --raw",
+    "kubectl config view --minify --raw",
+    "tasks auth print-access-token",
+    "tasks auth print-identity-token",
+]
+SECRET_FILE_COMMANDS = [
+    f"npm publish --userconfig {prefix}{name}"
+    for name in (".npmrc", ".netrc", ".pypirc", ".git-credentials")
+    for prefix in ("", "./", "../tasks/", "/srv/tasks/", "/home/ana/dev/tasks/", "~/")
+]
+SECRET_VARIABLES = [
+    f"{prefix}{name}"
+    for name in ("TOKEN", "PASSWORD", "SECRET", "API_KEY", "PASSWD")
+    for prefix in ("", "TASKS_")
+]
+
+
+@pytest.mark.parametrize("command", SECRET_COMMANDS + SECRET_FILE_COMMANDS)
+def test_credentials_get_only_an_exact_rule_and_save_that_rule(world: World, command: str) -> None:
+    tool_input = {"command": command}
+    assert permissions.credentials_in(tool_input, Path("/home/ana"))
+    suggested = permissions.suggest_rules("Bash", tool_input, "/srv/tasks", Path("/home/ana"))
+    assert [entry["rule"] for entry in suggested["rules"]] == [f"Bash({command})"]
+    request = report(world, "denied", tool_input, cwd="/srv/tasks")
+    card = state(world)["permission_requests"][0]
+    assert card["suggested_rules"] == suggested["rules"]
+    rule = card["suggested_rules"][0]["rule"]
+    response = answer(world, request["id"], "allow", {"rule": rule, "list": "allow"})
+    assert response.status_code == 200, response.text
+    saved = json.loads(world.claude_settings.read_text())["permissions"]["allow"]
+    assert saved == ["Bash(gh pr view *)", rule]
+
+
+@pytest.mark.parametrize("name", SECRET_VARIABLES)
+@pytest.mark.parametrize("braces", [False, True])
+def test_secret_variables_get_no_lasting_rule(world: World, name: str, braces: bool) -> None:
+    variable = "${" + name + "}" if braces else "$" + name
+    tool_input = {"command": f'kubectl get pods --token "{variable}"'}
+    assert permissions.credentials_in(tool_input, Path("/home/ana")) == [f"${name}"]
+    assert permissions.suggest_rules("Bash", tool_input, "/srv/tasks", Path("/home/ana"))["rules"] == []
+    report(world, "denied", tool_input, cwd="/srv/tasks")
+    assert state(world)["permission_requests"][0]["suggested_rules"] == []
+    assert json.loads(world.claude_settings.read_text())["permissions"]["allow"] == ["Bash(gh pr view *)"]
+
+
+@pytest.mark.parametrize(
+    ("command", "rules"),
+    [
+        ("ls -la", ["Bash(ls -la)"]),
+        ("git status", ["Bash(git status)", "Bash(git status *)"]),
+        ("gh auth status", ["Bash(gh auth status)", "Bash(gh auth status *)", "Bash(gh auth *)"]),
+        ("kubectl config view", ["Bash(kubectl config view)", "Bash(kubectl config view *)", "Bash(kubectl config *)"]),
+        ("gh secret list", ["Bash(gh secret list)", "Bash(gh secret list *)", "Bash(gh secret *)"]),
+        ("tasks secrets list", ["Bash(tasks secrets list)"]),
+        ("npm publish --userconfig npmrc-docs", ["Bash(npm publish --userconfig npmrc-docs)", "Bash(npm publish *)"]),
+        ("echo 'gh auth token'", ["Bash(echo 'gh auth token')"]),
+    ],
+)
+def test_ordinary_commands_keep_their_usual_rules(command: str, rules: list[str]) -> None:
+    tool_input = {"command": command, "description": "Document gh auth token and tasks auth print-access-token"}
+    assert permissions.credentials_in(tool_input, Path("/home/ana")) == []
+    suggested = permissions.suggest_rules("Bash", tool_input, "/srv/tasks", Path("/home/ana"))
+    assert [entry["rule"] for entry in suggested["rules"]] == rules
+
+
 def test_a_tool_rule_names_the_commands_it_leaves_to_auto_mode() -> None:
     command = "python3 ~/.claude/jobs/ab/tmp/export_text.py; git diff --stat; python3 ~/.claude/jobs/ab/tmp/count_tasks.py 2>/dev/null | tail -1"
     suggested = permissions.suggest_rules("Bash", {"command": command}, "/home/sam/dev/app", HOME)

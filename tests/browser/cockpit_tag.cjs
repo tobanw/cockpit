@@ -9,7 +9,7 @@
 // - a step that left the queue while open keeps its tag and its whole close button, open and collapsed;
 // - beside it, a handed step's ask loses at most the key's room;
 // - a step and an item of other work carry none;
-// - its key is the dark tile with the amber jet, and the jet stands out from the card under it;
+// - its key is a dark tile with an amber jet that stands out from the tile;
 // - the page does not scroll sideways, and has no page errors.
 // Saves a screenshot of the top of the page per width and theme in the work dir.
 //
@@ -159,10 +159,14 @@ async function main() {
         const ground = getComputedStyle(el.closest(".next-card")).backgroundColor;
         const canvas = document.createElement("canvas").getContext("2d");
         const rgb = (colour) => { canvas.fillStyle = colour; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3); };
-        return { jet: rgb(jet.backgroundColor), ground: rgb(ground), masked: jet.maskImage !== "none", tile: getComputedStyle(mark).backgroundImage.startsWith("linear-gradient") };
+        const image = getComputedStyle(mark).backgroundImage;
+        const stops = image.startsWith("linear-gradient") ? (image.match(/rgba?\([^)]*\)|#[0-9a-f]{3,8}/gi) || []).map(rgb) : [];
+        return { jet: rgb(jet.backgroundColor), ground: rgb(ground), masked: jet.maskImage !== "none", tile: stops };
       });
-      check(`${at}: the tag's key is the dark tile with an amber jet that stands out from the card`,
-        paint.tile && paint.masked && paint.jet[0] - paint.jet[2] >= 80 && distance(paint.jet, paint.ground) >= 80, JSON.stringify(paint));
+      // The jet is drawn on the tile, so it has to stand apart from every colour of the tile's gradient.
+      check(`${at}: the tag's key is a dark tile with an amber jet that stands out from the tile`,
+        paint.tile.length >= 2 && paint.tile.every((stop) => Math.max(...stop) <= 80 && distance(paint.jet, stop) >= 160)
+          && paint.masked && paint.jet[0] - paint.jet[2] >= 80, JSON.stringify(paint));
       // The stage counts at the top: Cockpit work has a stage of its own, so its plate entry needs no tag, and
       // other work's carries none either.
       const lights = await page.evaluate(([mine, theirs]) => {

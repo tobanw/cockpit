@@ -8,13 +8,14 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from cockpit import codex, codex_login, config, db, store
+from cockpit import codex, codex_login, db, store
 
 FAKE = Path(__file__).parent / "fake_codex.py"
 CODE = "ABCD-EFGH"
@@ -245,10 +246,58 @@ def test_one_refusal_then_an_answer_is_no_refusal(tmp_path, monkeypatch):
     assert not account.refused()
 
 
-def test_the_stand_in_refuses_the_real_folders():
-    for home in config.CODEX_HOMES:
-        done = subprocess.run([str(FAKE), "login", "--device-auth"], env=os.environ | {"CODEX_HOME": str(home)}, capture_output=True, text=True, check=False)
-        assert done.returncode == 2 and "refuses" in done.stdout
+@pytest.mark.parametrize("name", [".codex", ".codex-2"])
+def test_the_stand_in_reserves_absent_default_folders(tmp_path, name):
+    user_home = tmp_path / "home"
+    user_home.mkdir()
+    home = user_home / name
+    done = subprocess.run(
+        [sys.executable, str(FAKE), "login", "--device-auth"],
+        env={"HOME": str(user_home), "CODEX_HOME": str(home)},
+        capture_output=True, text=True, check=False, timeout=5,
+    )
+    assert done.returncode == 2 and "refuses" in done.stdout
+    assert not home.exists()
+
+
+@pytest.mark.parametrize("name", [".codex", ".codex-2", ".codex-3", ".codex-linked", "outside-alias"])
+def test_the_stand_in_refuses_discovered_folders_and_aliases(tmp_path, name):
+    user_home = tmp_path / "home"
+    user_home.mkdir()
+    target = user_home / (".codex-3" if name == "outside-alias" else name)
+    if name == ".codex-linked":
+        target = tmp_path / "shared"
+        target.mkdir()
+        (user_home / name).symlink_to(target, target_is_directory=True)
+    else:
+        target.mkdir()
+    home = user_home / name
+    if name == "outside-alias":
+        home = tmp_path / "alias"
+        home.symlink_to(target, target_is_directory=True)
+    sentinel = target / "auth.json"
+    sentinel.write_text("synthetic sign-in stays in place")
+    done = subprocess.run(
+        [sys.executable, str(FAKE), "login", "--device-auth"],
+        env={"HOME": str(user_home), "CODEX_HOME": str(home)},
+        capture_output=True, text=True, check=False, timeout=5,
+    )
+    assert done.returncode == 2 and "refuses" in done.stdout
+    assert sentinel.read_text() == "synthetic sign-in stays in place"
+
+
+def test_the_stand_in_accepts_a_scratch_folder(tmp_path):
+    user_home = tmp_path / "home"
+    user_home.mkdir()
+    home = tmp_path / "scratch"
+    home.mkdir()
+    (home / "no-link").touch()
+    done = subprocess.run(
+        [sys.executable, str(FAKE), "login", "--device-auth"],
+        env={"HOME": str(user_home), "CODEX_HOME": str(home)},
+        capture_output=True, text=True, check=False, timeout=5,
+    )
+    assert done.returncode == 1 and "could not reach" in done.stdout
 
 
 def test_a_start_that_fails_to_run_names_the_folder(tmp_path):

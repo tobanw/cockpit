@@ -16,7 +16,7 @@ from cockpit import cli, codex_agent, config, db, explain, permissions, sessions
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
-from tests.test_permission_requests import state
+from tests.test_permission_requests import report, state
 
 NOW = datetime(2026, 1, 15, 11, 0, tzinfo=UTC)
 REFUSAL = {
@@ -218,6 +218,46 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
     # a link loop among the credential places keeps the file closed, and raises nothing.
     (home / ".npmrc").symlink_to(home / ".npmrc")
     assert permissions.showable(home / "dev/app/npmrc.md", home) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "credential"),
+    [
+        ("gh auth token", "gh auth token"),
+        ("kubectl config view --raw", "kubectl config view --raw"),
+        ("tasks auth print-access-token", "tasks auth print-access-token"),
+        ('kubectl get pods --token "$TOKEN"', "$TOKEN"),
+        ("npm publish --userconfig ../tasks/.npmrc", ".npmrc"),
+    ],
+)
+def test_secret_sources_explain_the_block_and_the_earlier_call(world: World, command: str, credential: str) -> None:
+    tool_input = {"command": command}
+    request = report(world, "denied", tool_input, reason="[Credential Exploration]", cwd="/srv/tasks")
+    home = Path("/home/ana")
+    allowed = permissions.suggest_sentences("Bash", tool_input, "/srv/tasks", home)
+    assert allowed
+    conn = db.connect(world.db_path)
+    try:
+        stored = db.row(conn.execute("SELECT * FROM permission_requests WHERE id = ?", (request["id"],)).fetchone())
+        stored["explanation"] = {"sentence": "Sessions may inspect the Tasks service configuration."}
+        shown = permissions.shown(conn, stored, home, allowed)
+        text = explain._stop(conn, stored, home, allowed)
+    finally:
+        conn.close()
+    assert shown["action_sentence"] is None
+    assert shown["covered_by"] == []
+    assert f"The call itself reaches for credentials: {credential}." in text
+    assert "already allow calls like this one" not in text
+    earlier = permissions.earlier_call(
+        [
+            {"tool_name": "Bash", "tool_input": {"command": "git status"}, "at": "2026-01-15T10:02:00Z"},
+            {"tool_name": "Bash", "tool_input": tool_input, "at": "2026-01-15T10:01:00Z"},
+        ],
+        "Credential Exploration", home,
+    )
+    assert earlier is not None
+    assert earlier["summary"] == command
+    assert earlier["credentials"] == [credential]
 
 
 def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeypatch) -> None:

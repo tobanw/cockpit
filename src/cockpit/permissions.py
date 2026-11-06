@@ -409,7 +409,7 @@ HOLD = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
-SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
+SECRET_VARIABLE = re.compile(r"\$\{?((?:[A-Z][A-Z0-9_]*)?(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
 CREDENTIAL_LABELS = frozenset({"Credential Exploration", "Credential Materialization"})
 # How far back a blocked call's session is searched for the earlier call auto mode judged it with (`earlier_call`).
 EARLIER_CALL_MINUTES = 30
@@ -777,12 +777,22 @@ def _expanded(path: str, home: Path) -> str:
 
 def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     """What the call reaches for that holds a secret (SPEC PERM-13), as the card names it: the credential files
-    and folders it names (SECRET_PLACES, shown under ~); the shell variables named for a secret that it reads
-    only when it names none."""
+    and folders under home (SECRET_PLACES), credential filenames anywhere (SECRET_NAMES), and commands that
+    print tokens or raw credentials; the shell variables named for a secret when it names no other source."""
     text = json.dumps(tool_input, ensure_ascii=False)
     homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
     places = "|".join(re.escape(place) for place in SECRET_PLACES)
     found = [f"~/{match[1]}" for match in re.finditer(rf"(?:{homes})/((?:{places})(?:/[\w.@-]+)*)(?![\w.@-])", text)]
+    if not found:
+        names = "|".join(re.escape(name) for name in SECRET_NAMES)
+        found = [match[0] for match in re.finditer(rf"(?<![\w.-])(?:{names})(?![\w-])", text)]
+    # These command forms print credential values; listing names and checking sign-in status stay ordinary calls.
+    for part in _parts(str(tool_input.get("command", ""))) or []:
+        words = _unwrapped(part)
+        if (
+            words[1:2] == ["auth"] and words[2:3] in (["token"], ["print-access-token"], ["print-identity-token"])
+        ) or (words[1:3] == ["config", "view"] and "--raw" in words[3:]):
+            found.append(" ".join(words))
     if not found:
         found = [f"${match[1]}" for match in SECRET_VARIABLE.finditer(text)]
     return list(dict.fromkeys(found))

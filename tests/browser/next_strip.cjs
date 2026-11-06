@@ -58,6 +58,7 @@ async function main() {
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/classic`);
@@ -113,9 +114,12 @@ async function main() {
       // The ⋯ menu (VIEW-29) takes the tap on its key.
       const taps = [...head.querySelectorAll(".context-marks > :not(.step-menu), .context-marks > .step-menu > summary")]
         .filter(shown).map(tapArea);
-      const lineTaps = [...head.querySelectorAll(":scope > .prio, :scope > .context-tags > *")].filter(shown).map(tapArea);
-      const lineParts = [...head.querySelectorAll(":scope > :not(.context-marks), :scope > .context-tags > *")].filter(shown)
-        .map((part) => part.getBoundingClientRect());
+      // The item's line is the head's own parts and, on a card headed by the task's name, that heading with its marks.
+      const heading = [...el.querySelectorAll(".task-heading")].filter(shown);
+      const lineTaps = [...head.querySelectorAll(":scope > .prio, :scope > .context-tags > *"),
+        ...heading.flatMap((node) => [...node.querySelectorAll(".chip.cockpit, .draft-mark, .quick-mark")])].filter(shown).map(tapArea);
+      const lineParts = [...head.querySelectorAll(":scope > :not(.context-marks), :scope > .context-tags > *"), ...heading]
+        .filter(shown).map((part) => part.getBoundingClientRect());
       const cardBox = el.getBoundingClientRect();
       const hits = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
       const tapHits = taps.flatMap((a, i) => taps.slice(i + 1).filter((b) => hits(a, b))).length
@@ -130,6 +134,7 @@ async function main() {
         noLabel: ["none", "normal", '""'].includes(style.content),
         atRight: rects.length > 0 && Math.abs(Math.max(...rects.map((rect) => rect.right)) - strip.right) <= 1,
         lineBelow: lineParts.every((part) => part.top >= strip.bottom - 1),
+        headed: heading.length,
       };
     });
     // The ask's top once the page has settled after a resize or a redraw, read from the card on the page now.
@@ -143,7 +148,7 @@ async function main() {
       await show(false, "running");
       const plain = await measure();
       check(`${width} px: with its usual marks, they sit at the card's right above the item's line, with no label`,
-        plain.count >= 1 && plain.noLabel && plain.atRight && plain.lineBelow && plain.onLabel === 0, JSON.stringify(plain));
+        plain.count >= 1 && plain.headed === 1 && plain.noLabel && plain.atRight && plain.lineBelow && plain.onLabel === 0, JSON.stringify(plain));
 
       await show(true, "running");
       const crowded = await measure();

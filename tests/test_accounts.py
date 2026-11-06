@@ -609,8 +609,15 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
 # The shared links
 
 
+@pytest.fixture
+def linux_sharing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sharing diagnostics use the Linux setup contract on every test host."""
+    monkeypatch.setattr(accounts.sys, "platform", "linux")
+
+
+@pytest.mark.usefixtures("linux_sharing")
 def test_the_shared_links_are_checked_and_each_problem_is_named(
-    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+    claude_accounts: tuple[Account, Account],
 ) -> None:
     personal, work = claude_accounts
     assert accounts.link_problems((personal, work)) == []  # no work folder yet
@@ -639,11 +646,18 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(
         f"{work.folder / 'agents'} is missing; the script links it to {personal.folder / 'agents'}.",
         accounts.SCRIPT,
     ]
-    # The script that shares them runs on Linux only, so elsewhere nothing is checked.
-    monkeypatch.setattr(accounts.sys, "platform", "darwin")
+
+
+@pytest.mark.parametrize("platform", ["darwin", "freebsd"])
+def test_sharing_diagnostics_are_unavailable_off_linux(claude_accounts, monkeypatch, platform):
+    personal, work = claude_accounts
+    link_shared(personal, work)
+    (work.folder / "settings.json").unlink()
+    monkeypatch.setattr(accounts.sys, "platform", platform)
     assert accounts.link_problems((personal, work)) == []
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_projects_reached_through_a_link_is_named_as_the_cause_of_memory_dialogs(
     claude_accounts: tuple[Account, Account],
 ) -> None:
@@ -662,6 +676,7 @@ def test_projects_reached_through_a_link_is_named_as_the_cause_of_memory_dialogs
     )]
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_a_broken_mount_shows_on_the_page_and_is_logged_as_an_error(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -683,6 +698,7 @@ def test_a_broken_mount_shows_on_the_page_and_is_logged_as_an_error(
     assert "Claude accounts no longer share what they should" in caplog.text
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_an_entry_that_cannot_be_checked_is_named_instead_of_failing_the_page(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -700,6 +716,7 @@ def test_an_entry_that_cannot_be_checked_is_named_instead_of_failing_the_page(
     )
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_a_link_that_loops_is_named_instead_of_failing_the_page(claude_accounts: tuple[Account, Account]) -> None:
     personal, work = claude_accounts
     link_shared(personal, work)
@@ -905,6 +922,7 @@ def test_a_retired_folder_without_a_sign_in_raises_no_warning(
     assert warnings == []
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_a_retired_account_shares_nothing_worth_a_warning(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

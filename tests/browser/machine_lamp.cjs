@@ -1,6 +1,7 @@
 // The host's rack in the header (SPEC UI-69, UI-73): three slots after the weekly-limit lanes, centred on them, in
 // one colour on the smooth green-to-orange scale; its hover card names the three readings, each in its own colour. Checked in both themes on the main page, the classic page and a phone, with
 // screenshots of the header and the card.
+// Fixed machine readings keep these layout checks independent of the host's load readers.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -13,6 +14,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
+const { MACHINE, routeMachine } = require("./machine_fixture.cjs");
 
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
 const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
@@ -26,6 +28,20 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
   const work = workFolder("cockpit-machine-");
+  // Both usage families supply the lane-and-divider geometry beside the host indicator.
+  const now = Date.now();
+  fs.writeFileSync(path.join(work, "codex-usage.json"), JSON.stringify([[
+    { type: "session_meta", timestamp: new Date(now - 60000).toISOString(),
+      payload: { id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000000", cwd: "/tmp/tasks", source: "exec" } },
+    { type: "event_msg", timestamp: new Date(now - 50000).toISOString(), payload: {
+      type: "token_count", info: {
+        total_token_usage: { input_tokens: 1000, cached_input_tokens: 100, output_tokens: 100, total_tokens: 1100 },
+      },
+      rate_limits: { limit_id: "codex", plan_type: "pro", primary: {
+        used_percent: 20, window_minutes: 10080, resets_at: Math.round(now / 1000 + 4 * 86400),
+      }, secondary: null },
+    } },
+  ]]));
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -45,11 +61,18 @@ async function main() {
         const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor: 2 });
         await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
         const page = await context.newPage();
+        await routeMachine(page, MACHINE);
+        // Pointer activity clears the fixture timer's idle veil before a hover lands.
+        await page.addLocatorHandler(page.locator("#idle-veil:popover-open"), async () => {
+          await page.mouse.move(10, 10);
+          await page.mouse.move(20, 20);
+        }, { noWaitAfter: true });
         page.on("pageerror", (error) => pageErrors.push(error.message));
         await page.goto(`${info.origin}${pagePath}`);
         await page.waitForSelector("#usage .machine-lamp", { state: "attached", timeout: 20e3 });
         await page.evaluate(() => document.fonts.ready);
         const machine = await page.evaluate(async () => (await (await fetch("/api/state")).json()).usage.machine);
+        check(`${where}: later state requests keep the fixed readings`, JSON.stringify(machine) === JSON.stringify(MACHINE), JSON.stringify(machine));
         await page.waitForSelector("#usage .usage.caps .machine-lamp", { timeout: 5e3 });
         const lamp = await page.evaluate(() => {
           const el = document.querySelector("#usage .machine-lamp");
@@ -124,6 +147,7 @@ async function main() {
           const bottom = Math.max(head.y + head.height, box.y + box.height) + 12;
           await page.screenshot({ path: path.join(work, `card-${scheme}.png`), clip: { x, y, width: right - x, height: bottom - y } });
         }
+        await page.unrouteAll({ behavior: "wait" });
         await context.close();
       }
     }
