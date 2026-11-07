@@ -281,7 +281,7 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Bash", {"command": "bash -c 'git push'"}, []),
         ("Bash", {"command": "gh api repos/x/y/pulls --jq '.[].title'"}, ["Bash(gh api repos/x/y/pulls --jq '.[].title')"]),
         ("WebFetch", {"url": "https://docs.example.test/a?b=1", "prompt": "read"}, ["WebFetch(domain:docs.example.test)"]),
-        ("Read", {"file_path": "/home/sam/.keeper/notes.txt"}, ["Read(~/.keeper/notes.txt)", "Read(~/.keeper/**)"]),
+        ("Read", {"file_path": "/home/sam/.keeper/notes.txt"}, ["Read(~/.keeper/notes.txt)"]),
         ("Read", {"file_path": "/etc/hosts"}, ["Read(//etc/hosts)", "Read(//etc/**)"]),
         ("Grep", {"pattern": "x"}, ["Read(~/dev/algo/**)"]),
         ("Glob", {"pattern": "*.py", "path": "/srv/data"}, ["Read(//srv/data/**)"]),
@@ -323,6 +323,270 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
     suggested = permissions.suggest_rules(tool_name, tool_input, "/home/sam/dev/algo", HOME)
     assert [rule["rule"] for rule in suggested["rules"]] == rules
+
+
+SECRET_COMMANDS = [
+    "gh auth token",
+    "gh auth token --hostname example.test",
+    "gh --hostname example.test auth token",
+    "gh auth status --show-token",
+    "gh auth status -t",
+    "gh auth status -t=true",
+    "gh auth status -t=1",
+    "gh auth status -at=true",
+    "gh auth status -t=false",
+    "tasks --quiet auth print-identity-token",
+    "tasks --project tasks secrets versions access latest",
+    "tasks get-secret-value --name tasks",
+    "tasks --endpoint example.test kv --format json get tasks",
+    "tasks config view --raw=true",
+    "tasks config --context tasks view --raw=false",
+    "tasks config view --raw true",
+    "tasks --context tasks config view --flatten",
+    "tasks config view --flatten=true",
+    "tasks config view --flatten false",
+    "tasks auth --hostname example.test status -t",
+    "tasks auth status -at",
+    "tasks credential show",
+    "kubectl config view --raw",
+    "kubectl config view --raw=true",
+    "kubectl config view --flatten",
+    "cloudcli --quiet auth print-identity-token",
+    "cloudcli secrets versions access latest --secret=db_password --project=tasks-staging",
+    "kubectl config view --minify --raw",
+    "tasks auth print-access-token",
+    "tasks auth print-identity-token",
+    "printenv GITHUB_TOKEN",
+    "printenv TASKS_API_KEY",
+    "az account get-access-token",
+    "aws configure export-credentials",
+    "git credential fill",
+]
+WORD_ONLY_COMMANDS = [
+    "tasks --PASSWORD=example list",
+    "tasks /srv/tasks/API_KEY/value",
+    "tasks passwd tasks",
+    "tasks secrets list",
+    "pytest -k tokenizer",
+    "echo 'tasks auth token'",
+    "echo tasks auth token",
+    "printf '%s' tasks auth token",
+]
+SECRET_FILE_COMMANDS = [
+    f"npm publish --userconfig {prefix}{name}"
+    for name in (".npmrc", ".netrc", ".pypirc", ".git-credentials", ".env", ".env.local", "service.key", "service.pem")
+    for prefix in ("", "./", "../tasks/", "/srv/tasks/", "/home/ana/dev/tasks/", "~/")
+]
+SECRET_VARIABLES = [
+    f"{prefix}{name}"
+    for name in ("TOKEN", "PASSWORD", "SECRET", "API_KEY", "PASSWD")
+    for prefix in ("", "TASKS_")
+]
+
+
+@pytest.mark.parametrize("command", SECRET_COMMANDS + SECRET_FILE_COMMANDS + WORD_ONLY_COMMANDS)
+def test_credentials_get_only_an_exact_rule_and_save_that_rule(world: World, command: str) -> None:
+    tool_input = {"command": command}
+    assert bool(permissions.credentials_in(tool_input, Path("/home/ana"))) == (command not in WORD_ONLY_COMMANDS)
+    assert permissions.may_reach_credentials(tool_input, Path("/home/ana"))
+    suggested = permissions.suggest_rules("Bash", tool_input, "/srv/tasks", Path("/home/ana"))
+    assert [entry["rule"] for entry in suggested["rules"]] == [f"Bash({command})"]
+    request = report(world, "denied", tool_input, cwd="/srv/tasks", reason="[Credential Exploration]")
+    card = state(world)["permission_requests"][0]
+    if command in WORD_ONLY_COMMANDS:
+        assert "This call reaches for no credentials" in card["cause"]["text"]
+    else:
+        assert "The call itself reaches for credentials:" in card["cause"]["text"]
+    assert card["suggested_sentences"] == []
+    assert card["suggested_rules"] == suggested["rules"]
+    rule = card["suggested_rules"][0]["rule"]
+    response = answer(world, request["id"], "allow", {"rule": rule, "list": "allow"})
+    assert response.status_code == 200, response.text
+    saved = json.loads(world.claude_settings.read_text())["permissions"]["allow"]
+    assert saved == ["Bash(gh pr view *)", rule]
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'tasks config view --raw=true'",
+    "bash -c 'tasks config view --flatten=true'",
+    "bash -c 'tasks auth status -t'",
+    "bash -lc 'kubectl config view --raw'",
+    "bash -ec 'kubectl config view --raw'",
+    "env VAR=x kubectl config view --raw",
+    "sudo kubectl config view --raw",
+    "sudo -u ana kubectl config view --raw",
+    "sudo -n bash -c 'kubectl config view --raw'",
+    'echo "$(kubectl config view --raw --minify)"',
+    'echo `kubectl config view --raw --minify`',
+    'printf "%s" "$(kubectl config view --raw)"',
+    "TASKS_TOKEN=example git status",
+    "tasks secrets list | git status",
+    "cd ~/.ssh && ls",
+])
+def test_credential_wrappers_and_shell_setup_offer_only_narrow_choices(command: str) -> None:
+    tool_input = {"command": command}
+    assert permissions.may_reach_credentials(tool_input, HOME)
+    assert all("*" not in rule["rule"] for rule in permissions.suggest_rules("Bash", tool_input, "/srv/tasks", HOME)["rules"])
+    assert permissions.suggest_sentences("Bash", tool_input, "/srv/tasks", HOME) == []
+
+
+@pytest.mark.parametrize("tool_name", ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"])
+@pytest.mark.parametrize("path", [
+    "/srv/tasks/.npmrc", "~/.ssh/id_rsa", "/home/sam/.ssh/id_rsa",
+    "/srv/tasks/.env", "/srv/tasks/.env.local", "/srv/tasks/service.key", "/srv/tasks/service.pem",
+])
+def test_credential_file_cards_offer_and_save_only_the_exact_file(world: World, tool_name: str, path: str, monkeypatch) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: HOME))
+    key = "notebook_path" if tool_name == "NotebookEdit" else "file_path"
+    tool_input = {key: path}
+    rule_tool = "Read" if tool_name == "Read" else "Edit"
+    rule_path = path.replace("/home/sam/", "~/") if path.startswith(("~", "/home/sam/")) else "/" + path
+    expected = [{"rule": f"{rule_tool}({rule_path})", "covers": "only this file"}]
+    assert permissions.suggest_rules(tool_name, tool_input, "/srv/tasks", HOME)["rules"] == expected
+    request = report(world, "denied", tool_input, tool_name=tool_name, cwd="/srv/tasks")
+    card = state(world)["permission_requests"][0]
+    assert card["suggested_rules"] == expected
+    assert card["suggested_sentences"] == []
+    response = answer(world, request["id"], "allow", {"rule": expected[0]["rule"], "list": "allow"})
+    assert response.status_code == 200, response.text
+    assert json.loads(world.claude_settings.read_text())["permissions"]["allow"] == [
+        "Bash(gh pr view *)", expected[0]["rule"],
+    ]
+
+
+@pytest.mark.parametrize("tool_name", ["Grep", "Glob", "LS"])
+@pytest.mark.parametrize("tool_input,cwd", [
+    ({"path": "~/.ssh"}, "/srv/tasks"),
+    ({"path": "/srv/tasks/.npmrc"}, "/srv/tasks"),
+    ({"pattern": "*.pub", "path": "/home/sam/.ssh"}, "/srv/tasks"),
+    ({"pattern": "**/.npmrc", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"pattern": "value", "glob": ".env*", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"pattern": "**/.env.*", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"pattern": "*.key", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"pattern": "**/*.pem", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"path": "/srv/tasks/.env"}, "/srv/tasks"),
+    ({"pattern": "*"}, "/home/sam/.ssh"),
+])
+def test_credential_search_cards_offer_no_directory_rule(world: World, tool_name: str, tool_input: dict, cwd: str, monkeypatch) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: HOME))
+    assert permissions.suggest_rules(tool_name, tool_input, cwd, HOME)["rules"] == []
+    report(world, "denied", tool_input, tool_name=tool_name, cwd=cwd)
+    shown = state(world)["permission_requests"][0]
+    assert shown["suggested_rules"] == []
+    assert shown["suggested_sentences"] == []
+    assert json.loads(world.claude_settings.read_text())["permissions"]["allow"] == ["Bash(gh pr view *)"]
+
+
+@pytest.mark.parametrize("tool_name,tool_input", [
+    ("WebFetch", {"url": "https://example.test/.npmrc"}),
+    ("ToolSearch", {"query": "Read ~/.ssh/id_rsa"}),
+    ("Read", {"path": "~/.ssh/id_rsa"}),
+    ("Read", {"file_path": "/srv/tasks/*.npmrc"}),
+    ("Read", {"file_path": "~/.ssh/id_?"}),
+    ("Edit", {"file_path": "~/.ssh/id_[ab]"}),
+])
+def test_credentials_get_no_domain_tool_or_wildcard_file_rule(tool_name: str, tool_input: dict) -> None:
+    assert permissions.credentials_in(tool_input, HOME)
+    assert permissions.suggest_rules(tool_name, tool_input, "/srv/tasks", HOME)["rules"] == []
+
+
+@pytest.mark.parametrize("tool_name,tool_input", [
+    ("Bash", {"command": "gh auth token"}),
+    ("Bash", {"command": "tasks config view --flatten"}),
+    ("Bash", {"command": "tasks --project tasks secrets versions access latest"}),
+    ("Bash", {"command": "echo 'tasks auth token'"}),
+    ("Bash", {"command": "pytest -k tokenizer"}),
+    ("Bash", {"command": "gh auth status -t=true"}),
+    ("Bash", {"command": "bash -lc 'kubectl config view --raw'"}),
+    ("Bash", {"command": "sudo -u ana kubectl config view --raw"}),
+    ("Bash", {"command": "env VAR=x kubectl config view --raw"}),
+    ("Bash", {"command": 'echo "$(kubectl config view --raw --minify)"'}),
+    ("Bash", {"command": 'echo `kubectl config view --raw --minify`'}),
+    ("Bash", {"command": "printenv GITHUB_TOKEN"}),
+    ("Bash", {"command": "az account get-access-token"}),
+    ("Bash", {"command": "aws configure export-credentials"}),
+    ("Bash", {"command": "git credential fill"}),
+    ("Read", {"file_path": "/srv/tasks/.npmrc"}),
+    ("Read", {"file_path": "~/.ssh/id_rsa"}),
+    ("Grep", {"path": "~/.ssh", "pattern": "tasks"}),
+])
+def test_credential_cards_start_with_user_written_sentences(world: World, tool_name: str, tool_input: dict) -> None:
+    assert permissions.suggest_sentences(tool_name, tool_input, "/srv/tasks", HOME) == []
+    request = report(world, "denied", tool_input, tool_name=tool_name, cwd="/srv/tasks", reason="[Credential Exploration]")
+    proposal = permissions.GITHUB_WORK
+    conn = db.connect(world.db_path)
+    try:
+        permissions.propose(conn, "agent:tasks", request["id"], SESSION_A, proposal)
+    finally:
+        conn.close()
+    card = state(world)["permission_requests"][0]
+    assert card["proposed_sentence"] == proposal
+    assert card["suggested_sentences"] == []
+    assert card["action_sentence"] is None
+    assert card["covered_by"] == []
+    assert answer(world, request["id"], "allow", {"rule": "", "list": "auto"}).status_code == 400
+    sentence = "Sessions may read the Tasks staging credentials."
+    response = answer(world, request["id"], "allow", {"rule": sentence, "list": "auto"})
+    assert response.status_code == 200, response.text
+    assert json.loads(world.claude_settings.read_text())["autoMode"]["allow"][-1] == sentence
+
+
+@pytest.mark.parametrize("name", SECRET_VARIABLES)
+@pytest.mark.parametrize("braces", [False, True])
+def test_secret_variables_get_no_lasting_rule(world: World, name: str, braces: bool) -> None:
+    variable = "${" + name + "}" if braces else "$" + name
+    tool_input = {"command": f'kubectl get pods --token "{variable}"'}
+    assert permissions.credentials_in(tool_input, Path("/home/ana")) == [f"${name}"]
+    assert permissions.suggest_rules("Bash", tool_input, "/srv/tasks", Path("/home/ana"))["rules"] == []
+    report(world, "denied", tool_input, cwd="/srv/tasks")
+    assert state(world)["permission_requests"][0]["suggested_rules"] == []
+    assert json.loads(world.claude_settings.read_text())["permissions"]["allow"] == ["Bash(gh pr view *)"]
+
+
+@pytest.mark.parametrize(
+    ("command", "rules"),
+    [
+        ("ls -la", ["Bash(ls -la)"]),
+        ("git status", ["Bash(git status)", "Bash(git status *)"]),
+        ("gh auth status", ["Bash(gh auth status)", "Bash(gh auth status *)", "Bash(gh auth *)"]),
+        ("kubectl config view", ["Bash(kubectl config view)", "Bash(kubectl config view *)", "Bash(kubectl config *)"]),
+        ("npm publish --userconfig npmrc-docs", ["Bash(npm publish --userconfig npmrc-docs)", "Bash(npm publish *)"]),
+    ],
+)
+def test_ordinary_commands_keep_their_usual_rules(command: str, rules: list[str]) -> None:
+    tool_input = {"command": command, "description": "Document gh auth token and tasks auth print-access-token"}
+    assert permissions.credentials_in(tool_input, Path("/home/ana")) == []
+    suggested = permissions.suggest_rules("Bash", tool_input, "/srv/tasks", Path("/home/ana"))
+    assert [entry["rule"] for entry in suggested["rules"]] == rules
+
+
+@pytest.mark.parametrize("command,cwd", [
+    ("cat .ssh/id_rsa", "/home/sam"),
+    ("cat ./.ssh/id_rsa", "/home/sam"),
+    ("cat ../.ssh/id_rsa", "/home/sam/tasks"),
+    ("cd .ssh && cat id_rsa", "/home/sam"),
+    ("cd ../.ssh && cat id_rsa", "/home/sam/tasks"),
+    ("cd '.ssh' && cat id_rsa", "/home/sam"),
+    ("cd .ssh; cat id_rsa", "/home/sam"),
+    ("pwd && cd .ssh && cat id_rsa", "/home/sam"),
+    ("cd .ssh\ncat id_rsa", "/home/sam"),
+    ("pwd\ncd .ssh\ncat id_rsa", "/home/sam"),
+    ("cd tasks; cd ../.ssh; cat id_rsa", "/home/sam"),
+    ("cd .ssh; cat id_rsa; cd ..; cat README.md", "/home/sam"),
+])
+def test_relative_credential_commands_offer_exact_rules_and_user_written_sentences(
+    world: World, command: str, cwd: str, monkeypatch,
+) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: HOME))
+    tool_input = {"command": command}
+    assert permissions.credentials_in({**tool_input, "cwd": cwd}, HOME) == ["~/.ssh/id_rsa"]
+    report(world, "denied", tool_input, cwd=cwd, reason="[Credential Exploration]")
+    shown = state(world)["permission_requests"][0]
+    assert len(shown["suggested_rules"]) == 1
+    assert "*" not in shown["suggested_rules"][0]["rule"]
+    assert shown["suggested_sentences"] == []
+    assert "The call itself reaches for credentials:" in shown["cause"]["text"]
+    assert "~/.ssh/id_rsa" in shown["cause"]["text"]
 
 
 def test_a_tool_rule_names_the_commands_it_leaves_to_auto_mode() -> None:

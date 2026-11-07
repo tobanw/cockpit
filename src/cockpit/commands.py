@@ -37,7 +37,8 @@ KILL_GRACE_SECONDS = 10
 # The output kept and sent to the session: its end, where errors and results are.
 OUTPUT_CHARS = 20_000
 BACKTICKS = re.compile(r"`+")
-RESTARTED = "Cockpit restarted while the command ran, which stopped it; nothing says how far it got."
+RESTARTED = "Cockpit restarted while the command ran. Its outcome is unknown; nothing says how far it got."
+STILL_RUNNING = "Cockpit restarted while the command ran. Its process group is still running; its outcome is unknown."
 
 
 def _fenced(text: str) -> str:
@@ -109,6 +110,7 @@ def execute(
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
+            conn.execute("UPDATE command_runs SET process_id = ? WHERE id = ?", (process.pid, run_id))
         except Exception as exc:
             log.exception("command run %s did not start", run_id)
             process = None
@@ -288,6 +290,29 @@ def finish(
 
 
 def interrupted(conn: sqlite3.Connection, checkouts_dir: Path) -> list[int]:
-    """At startup: end the runs a restart cut off and tell their sessions; returns the messages to deliver."""
-    unfinished = [record["id"] for record in conn.execute("SELECT id FROM command_runs WHERE finished_at IS NULL")]
-    return [finish(conn, checkouts_dir, run_id, None, "", 0, RESTARTED)["id"] for run_id in unfinished]
+    """Check unfinished runs at startup and tell their sessions what is known about them."""
+    messages = []
+    unfinished = db.rows(conn.execute("SELECT * FROM command_runs WHERE finished_at IS NULL").fetchall())
+    for run in unfinished:
+        pid = run["process_id"]
+        # Each command leads its own process group (start_new_session), whose id is the recorded process id.
+        alive = False
+        if pid is not None:
+            try:
+                os.killpg(pid, 0)
+                alive = True
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                alive = True
+        if not alive:
+            messages.append(finish(conn, checkouts_dir, run["id"], None, "", 0, RESTARTED)["id"])
+        elif run["output"] != STILL_RUNNING:
+            with db.transaction(conn):
+                message = store.create_message(
+                    conn, "cockpit", f"The command from step {run['step_id']} (process group {pid}): {STILL_RUNNING}",
+                    {"session_id": run["session_id"], "step_id": run["step_id"]}, checkouts_dir,
+                )
+                conn.execute("UPDATE command_runs SET output = ? WHERE id = ?", (STILL_RUNNING, run["id"]))
+                messages.append(message["id"])
+    return messages

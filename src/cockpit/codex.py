@@ -36,6 +36,7 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -254,6 +255,9 @@ class AccountIndex:
         # a sign-in that has not finished yet.
         self._week: dict[str, Any] | None = None
         self._week_email = self.email
+        self._weeks_path = home / "cockpit-usage.json"
+        self._weeks = self._saved_weeks()
+        self._week = self._weeks.get(self.email)
         # The last banked resets read for each address (read_resets), so a folder signed in to another account starts
         # without the old account's.
         self._resets: dict[str, dict[str, Any]] = {}
@@ -264,10 +268,40 @@ class AccountIndex:
         self._shares: dict[Path, list[float]] | None = None
         self._latest_week()
 
+    def _saved_weeks(self) -> dict[str, dict[str, Any]]:
+        """Read weekly meters whose account was checked when the endpoint answered."""
+        try:
+            saved = json.loads(self._weeks_path.read_text())
+            if not isinstance(saved, dict) or any(
+                not isinstance(week, dict) or not {"used", "resets_at", "plan", "captured_at"} <= week.keys()
+                for week in saved.values()
+            ):
+                raise ValueError("unexpected weekly meter shape")
+            return saved
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, TypeError) as exc:
+            log.error("reading saved Codex meters in %s failed: %s", self.home.name, type(exc).__name__)
+            return {}
+
+    def _save_weeks(self) -> None:
+        """Replace the private meter cache atomically, preserving each account's reading."""
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.home, prefix=".cockpit-usage-", delete=False) as handle:
+            temporary = Path(handle.name)
+            try:
+                json.dump(self._weeks, handle)
+                handle.close()
+                temporary.replace(self._weeks_path)
+            finally:
+                temporary.unlink(missing_ok=True)
+
     def _latest_week(self) -> None:
         """The latest weekly meter, from the end of the newest session files. The first full count reads every
         file and runs after Claude's (spend.refresh_forever): on 2026-11-01 it ended five minutes after a restart,
         with 6,807 files and 4.4 GB in ~/.codex, and until then the display said "not reported yet"."""
+        # Session files carry no account identity; signed-in accounts use the endpoint's saved reading.
+        if self.email:
+            return
         found = []
         for path in self.sessions_dir.glob("**/rollout-*.jsonl"):
             try:
@@ -322,7 +356,7 @@ class AccountIndex:
         with self._lock:
             self.email = address
             if address and address != self._week_email:
-                self._week, self._week_email = None, address
+                self._week, self._week_email = self._weeks.get(address), address
 
     def _read(self, path: Path, known: Session, size: int) -> None:
         if size < known.offset:
@@ -373,7 +407,7 @@ class AccountIndex:
         for window, reading in zip(weekly, readings, strict=True):
             self._readings.append(reading)
             self._shares = None
-            if self._week is None or stamp >= self._week["captured_at"]:
+            if not self.email and (self._week is None or stamp >= self._week["captured_at"]):
                 self._week = _week(window, limits, stamp)
 
     def _week_shares(self) -> dict[Path, list[float]]:
@@ -485,8 +519,12 @@ class AccountIndex:
         stamp = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
         week = _week_answered(answer, stamp, self.home)
         with self._lock:
+            if address != self.email:
+                return
             if week and (self._week is None or stamp >= self._week["captured_at"]):
                 self._week = week
+                self._weeks[address] = week
+                self._save_weeks()
 
     def refused(self) -> bool:
         """Whether Codex last refused the sign-in the folder holds now."""

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import dataclasses
+import io
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -423,6 +425,129 @@ def test_a_broken_sign_in_file_logs_no_token(tmp_path: Path, caplog: pytest.LogC
     account = config.Account(name="work", letter="K", folder=tmp_path, state=tmp_path / "state.json", default=False)
     assert resets.fetch(account, NOW) is None
     assert "JSONDecodeError" in caplog.text and "secret" not in caplog.text
+
+
+@pytest.fixture
+def keychain(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        assert args == ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"]
+        assert kwargs == {
+            "stdin": subprocess.DEVNULL, "capture_output": True, "text": True, "check": True, "timeout": 3,
+        }
+        oauth = {"accessToken": "invented-access-token", "expiresAt": 9e12}
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"claudeAiOauth": oauth}), stderr="")
+
+    def no_request(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("the usage endpoint is not expected")
+
+    monkeypatch.setattr(resets.sys, "platform", "darwin")
+    monkeypatch.setattr(resets.subprocess, "run", run)
+    monkeypatch.setattr(resets.urllib.request, "urlopen", no_request)
+    monkeypatch.setattr(resets, "headers", dict)
+    return calls
+
+
+def test_keychain_login_supplies_usage_meter_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, keychain: list[list[str]],
+) -> None:
+    account = dataclasses.replace(_work_folder(tmp_path, "ana@example.com"), default=True)
+    before = set(tmp_path.rglob("*"))
+    body = {
+        "cedar_ember": {"eligible": False},
+        "five_hour": {"utilization": 12, "resets_at": "2026-10-22T14:00:00Z"},
+        "seven_day": {"utilization": 34, "resets_at": "2026-10-27T08:30:00Z"},
+    }
+
+    def response(request: Any, timeout: int) -> io.BytesIO:
+        assert request.get_header("Authorization") == "Bearer invented-access-token"
+        assert timeout == resets.TIMEOUT_SECONDS
+        return io.BytesIO(json.dumps(body).encode())
+
+    def stop(seconds: float) -> None:
+        raise SystemExit
+
+    monkeypatch.setattr(resets.urllib.request, "urlopen", response)
+    monkeypatch.setattr(resets, "_known", {})
+    monkeypatch.setattr(resets, "_readings", {})
+    monkeypatch.setattr(resets.time, "sleep", stop)
+    with pytest.raises(SystemExit):
+        resets.refresh_forever(lambda: [(account, "ana@example.com")])
+    [meter] = usage.read(tmp_path / "rate-limits.json", NOW, [account], None, {})["accounts"]
+    assert [window["used"] for window in meter["windows"]] == [12, 34]
+    assert len(keychain) == 1
+    assert set(tmp_path.rglob("*")) == before
+    assert "invented-access-token" not in caplog.text
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_missing_sign_in_file_uses_keychain_only_on_macos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keychain: list[list[str]], platform: str,
+) -> None:
+    monkeypatch.setattr(resets.sys, "platform", platform)
+    account = dataclasses.replace(_work_folder(tmp_path, "ana@example.com"), default=True)
+    assert resets.fetch(account, NOW) is None
+    assert keychain == []
+
+
+@pytest.mark.parametrize("contents", ["expired", "broken", "unreadable"])
+def test_existing_sign_in_file_takes_precedence_over_keychain(
+    tmp_path: Path, keychain: list[list[str]], contents: str,
+) -> None:
+    account = dataclasses.replace(_work_folder(tmp_path, "ana@example.com"), default=True)
+    path = account.folder / ".credentials.json"
+    if contents == "unreadable":
+        path.mkdir()
+    elif contents == "broken":
+        path.write_text("{")
+    else:
+        path.write_text(json.dumps({"claudeAiOauth": {"accessToken": "invented-file-token", "expiresAt": 0}}))
+    assert resets.fetch(account, NOW) is None
+    assert keychain == []
+
+
+@pytest.mark.parametrize("error", [
+    subprocess.CalledProcessError(44, "security", output="invented-access-token", stderr="invented-access-token"),
+    subprocess.CalledProcessError(36, "security", output="invented-access-token", stderr="invented-access-token"),
+    subprocess.TimeoutExpired("security", 3, output="invented-access-token", stderr="invented-access-token"),
+    FileNotFoundError("invented-access-token"),
+], ids=["missing-item", "refused", "timeout", "missing-command"])
+def test_keychain_failure_leaves_usage_unknown_and_logs_no_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    keychain: list[list[str]], error: Exception,
+) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise error
+
+    monkeypatch.setattr(resets.subprocess, "run", fail)
+    account = dataclasses.replace(_work_folder(tmp_path, "ana@example.com"), default=True)
+    assert resets.fetch(account, NOW) is None
+    assert type(error).__name__ in caplog.text
+    assert "invented-access-token" not in caplog.text
+
+
+@pytest.mark.parametrize("output", [
+    '{"claudeAiOauth": {"accessToken": "invented-access-token"',
+    "null", "{}", '{"claudeAiOauth": []}',
+    '{"claudeAiOauth": {"accessToken": "invented-access-token", "expiresAt": 0}}',
+], ids=["broken-json", "null", "missing-oauth", "wrong-oauth-shape", "expired"])
+def test_unusable_keychain_login_leaves_usage_unknown_and_logs_no_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    keychain: list[list[str]], output: str,
+) -> None:
+    monkeypatch.setattr(resets.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=output))
+    account = dataclasses.replace(_work_folder(tmp_path, "ana@example.com"), default=True)
+    assert resets.fetch(account, NOW) is None
+    assert caplog.records
+    assert "invented-access-token" not in caplog.text
+
+
+def test_keychain_serves_only_the_default_folder_s_login(tmp_path: Path, keychain: list[list[str]]) -> None:
+    account = _work_folder(tmp_path, "ana@example.com")
+    assert resets.fetch(account, NOW) is None
+    assert keychain == []
 
 
 def last_use(monkeypatch: pytest.MonkeyPatch, ends: dict[str, float]) -> None:

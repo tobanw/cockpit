@@ -3072,6 +3072,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
         });
       answered(true);
       mark.id = message.id;
+      takeBackDeadline(mark, message);
       saveSent();
       reopenConfirmed(reopens);
     } catch (error) {
@@ -3169,7 +3170,28 @@ function holdWhileNoticeStays(shown, mark) {
   }, FOLLOW_HOLD_MS);
 }
 function holdMessage(mark) {
-  if (typeof mark.id === "number") api("POST", `/api/messages/${mark.id}/hold`).catch((error) => logError("hold message", error));
+  if (typeof mark.id !== "number" || (mark.takeBackUntil && mark.takeBackUntil <= Date.now())) return;
+  return api("POST", `/api/messages/${mark.id}/hold`).then((message) => takeBackDeadline(mark, message))
+    .catch((error) => logError("hold message", error));
+}
+// Take back follows the server's deadline even while hover or a follow-up pauses the notice timer.
+function takeBackDeadline(mark, message) {
+  clearTimeout(mark.takeBackTimer);
+  mark.takeBackUntil = Date.parse(message.take_back_until) || Date.now();
+  const expire = () => {
+    if (Date.now() < mark.takeBackUntil) return;
+    if (ui.toastWaiting?.id === mark.notice) {
+      ui.toastWaiting.setups.push(expire);
+      return;
+    }
+    if (mark.notice !== ui.toastShown) return;
+    const button = document.getElementById("toast").querySelector(".toast-action");
+    if (button) {
+      button.disabled = true;
+      button.title = "The message is no longer held for Take back.";
+    }
+  };
+  mark.takeBackTimer = setTimeout(expire, Math.max(0, mark.takeBackUntil - Date.now()));
 }
 // This box belongs to the notice and has no stored draft. Leaving asks while it holds words still being written.
 addEventListener("beforeunload", (event) => {
@@ -3235,6 +3257,7 @@ function sendFollowUp(shown, handing, mark, label, stepId, text) {
     try {
       const reopens = finishedTask(drawn(ui.state), mark.itemId);
       const added = await afterFinishes(() => api("POST", `/api/messages/${mark.id}/follow-up`, { text }));
+      if (added.joined) takeBackDeadline(mark, added);
       if (added.joined) { mark.text = `${mark.text}\n\n${text}`; saveSent(); }
       else retoast(shown, `Sent to ${label} after your first message, which had already gone.`, "");
       if (reopens && added.reopened) { showReopened(reopens); reopenConfirmed(reopens); }
@@ -3963,7 +3986,7 @@ function showToast(id, text, fail, action, tip) {
   leaveToast();
   el.replaceChildren(...[fail && icon("alert"), h("span", { class: "toast-text", text, title: tip || null })].filter(Boolean));
   // The press reads what the toast holds (Take back, the Add more box's words) before a waiting toast takes its place.
-  if (action) el.append(h("button", { type: "button", onclick: () => { ui.toastGone = null; closeToast(); action.run(); showWaitingToast(); } }, action.label));
+  if (action) el.append(h("button", { type: "button", class: "toast-action", onclick: () => { ui.toastGone = null; closeToast(); action.run(); showWaitingToast(); } }, action.label));
   el.append(h("span", { class: "toast-time", "aria-hidden": "true" }));
   el.className = fail ? "toast fail" : "toast";
   el.hidden = false;
@@ -10754,11 +10777,12 @@ function goalsDialog() {
 // The editor holds the list as it now stands, or the words of a save the server refused.
 function openGoalsEditor() {
   const dialog = goalsDialog();
+  const recovered = readStored("cockpit.unsaved:/api/goals", null);
   const field = h("textarea", {
     class: "field goals-field", rows: 8, spellcheck: "true", "aria-label": "Your priorities, one per line",
     placeholder: "What matters in your work now? One priority per line, most important first.",
   });
-  field.value = ui.goalsUnsaved ?? drawn(ui.state).goals.map((goal) => goal.text).join("\n");
+  field.value = ui.goalsUnsaved ?? recovered?.texts.join("\n") ?? drawn(ui.state).goals.map((goal) => goal.text).join("\n");
   const close = () => dialog.close();
   const save = () => {
     close();
@@ -10770,6 +10794,7 @@ function openGoalsEditor() {
   dialog.replaceChildren(h("form", { class: "time-panel goals-panel", tabindex: "-1", onsubmit: (event) => { event.preventDefault(); save(); } },
     h("h2", { id: "goals-dialog-title", text: "Priorities" }),
     h("p", { class: "time-note", text: "One per line, most important first. The sweeper ranks your work by them." }),
+    recovered && h("p", { class: "fail-text", role: "alert", text: "These priorities were not saved. Edit them here and press Save to retry." }),
     field,
     h("div", { class: "time-actions" },
       h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
@@ -10816,6 +10841,11 @@ async function openInboxSettings() {
     }
   }
   const draft = structuredClone(settings);
+  const recovered = readStored("cockpit.unsaved:/api/inbox-settings", null);
+  if (recovered && !ui.inboxUnsaved && !ui.inboxNext && !ui.inboxSaving) {
+    draft.rules.points = recovered.rules;
+    draft.sources.text = recovered.sources;
+  }
   const close = () => dialog.close();
   const save = () => {
     close();
@@ -10828,6 +10858,7 @@ async function openInboxSettings() {
   },
   h("h2", { id: "inbox-settings-title", text: "Inbox settings" }),
   h("p", { class: "time-note", text: "The sweeper follows these words when it fills your Inbox. Write them as you would to someone sorting your work for you." }),
+  recovered && h("p", { class: "fail-text", role: "alert", text: "These settings were not saved. Edit them here and press Save to retry." }),
   inboxRules(draft.rules),
   inboxSources(draft.sources),
   h("div", { class: "time-actions" },
@@ -11003,7 +11034,10 @@ function saveGoals(value) {
   const texts = value.split("\n").map((line) => line.trim()).filter(Boolean);
   const before = drawn(ui.state).goals;
   ui.goalsUnsaved = null;
-  if (texts.join("\n") === before.map((goal) => goal.text).join("\n") && before.every((goal) => !goal.paused_at)) return null;
+  if (texts.join("\n") === before.map((goal) => goal.text).join("\n") && before.every((goal) => !goal.paused_at)) {
+    writeStored("cockpit.unsaved:/api/goals", null);
+    return null;
+  }
   const local = (goals) => texts.map((text, index) => {
     const same = goals.find((goal) => goal.text === text);
     return same ? { ...same, position: index + 1, paused_at: null } : { id: `local-${++ui.sendCount}`, text, position: index + 1, created_at: new Date().toISOString(), paused_at: null };

@@ -1335,6 +1335,9 @@ MIGRATIONS: list[str] = [
         WHERE archived = 1;
     DROP TABLE item_closes;
     """,
+    """
+    ALTER TABLE command_runs ADD COLUMN process_id INTEGER;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

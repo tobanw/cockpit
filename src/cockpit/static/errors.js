@@ -283,10 +283,19 @@
   function sendAction(path, options, tryMs, words) {
     const action = crypto.randomUUID();
     const headers = { ...options.headers, "x-cockpit-action": action };
-    keep(action, { path, method: options.method, headers, body: options.body, tryMs, words });
+    const entry = { path, method: options.method, headers, body: options.body, tryMs, words };
+    if (editName(entry)) {
+      try {
+        entry.unsavedEdit = localStorage.getItem(`cockpit.unsaved:${path}`);
+      } catch (failure) {
+        logError("reading an edit kept after a reload", failure);
+      }
+    }
+    keep(action, entry);
     const read = async (response) => {
       try {
         const answer = await withJson(response);
+        if (answer.response.ok) clearSavedEdit(entry);
         forget(action);
         return answer;
       } catch (failure) {
@@ -415,6 +424,19 @@
   // where its page reads them. Words whose box writes to another session since stay in the notice
   // (`writesElsewhere`).
   function notSent(entry, reason) {
+    const name = editName(entry);
+    if (name) {
+      const body = JSON.parse(entry.body);
+      const text = entry.path === "/api/goals" ? body.texts.join("\n") : [...body.rules, body.sources].join("\n");
+      try {
+        localStorage.setItem(`cockpit.unsaved:${entry.path}`, entry.body);
+      } catch (failure) {
+        logError("keeping an edit refused after a reload", failure);
+      }
+      const message = `${name} not saved: ${reason}. Open ${name} to retry. Your edit: ${text || "(empty)"}`;
+      dispatchEvent(new CustomEvent("cockpit:not-sent", { detail: { words: null, message, reason } }));
+      return;
+    }
     // A Take back keeps its reply box even with no words in it.
     const words = entry.words && entry.words.text.trim() ? entry.words : null;
     const kept = words !== null && writesElsewhere(words);
@@ -425,6 +447,25 @@
         : `Not sent from the page you left: ${reason}. Your words are back in their box.`;
     const event = new CustomEvent("cockpit:not-sent", { cancelable: true, detail: { words, message, reason } });
     if (dispatchEvent(event) && words && !kept) putBack(words, words.text);
+  }
+
+  function editName(entry) {
+    if (entry.method !== "PUT") return null;
+    if (entry.path === "/api/goals") return "Priorities";
+    if (entry.path === "/api/inbox-settings") return "Inbox settings";
+    return null;
+  }
+
+  // A successful retry clears the recovered edit while a different recovered edit stays available.
+  function clearSavedEdit(entry) {
+    if (!editName(entry)) return;
+    try {
+      const key = `cockpit.unsaved:${entry.path}`;
+      const current = localStorage.getItem(key);
+      if (current === entry.body || current === entry.unsavedEdit) localStorage.removeItem(key);
+    } catch (failure) {
+      logError("clearing a saved edit", failure);
+    }
   }
 
   // Whether the box `words` names writes to another "To" than the one they were sent to: Send there would take
@@ -441,6 +482,7 @@
   }
 
   function answered(entry, data) {
+    clearSavedEdit(entry);
     // A Take back's box writes where its unsent message was going, also when only page comments went with it.
     const words = entry.words && { ...entry.words, ...(data.unsent_to ? unsentTarget(data.unsent_to) : {}) };
     const back = [data.unsent, words && words.back && words.text].filter(Boolean).join("\n\n");

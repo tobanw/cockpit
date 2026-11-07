@@ -211,6 +211,7 @@ class Transcript:
     cwd: str = ""
     first: str = ""  # times of its first and last priced call
     last: str = ""
+    started: str = ""  # The subagent's first prompt, before its first priced answer.
     # Whether its last reply ended the turn, so the session waited for a prompt.
     waiting: bool = True
     # Whether a background task's notice woke it and no reply has ended the turn since.
@@ -451,9 +452,12 @@ class SpendIndex:
         if '"type":"custom-title"' in line:
             known.title = str(json.loads(line).get("customTitle") or "")
             return
-        if known.subagent or '"type":"user"' not in line or '"type":"tool_result"' in line:
+        if '"type":"user"' not in line or '"type":"tool_result"' in line:
             return
         entry = json.loads(line)
+        if known.subagent:
+            known.started = known.started or str(entry.get("timestamp") or "")
+            return
         if entry.get("type") != "user" or entry.get("isSidechain"):
             return
         if not known.cwd and entry.get("cwd"):
@@ -548,12 +552,13 @@ class SpendIndex:
             turn.use.add(source.use, 1)
             add_models(turn.models, source.models)
         starts = [turn.start for turn in turns]
-        for sub in sorted((t for t in transcripts if t.subagent and t.use.calls), key=lambda t: t.first):
-            at = bisect.bisect_right(starts, sub.first) - 1
+        for sub in sorted((t for t in transcripts if t.subagent and t.use.calls), key=lambda t: t.started or t.first):
+            started = sub.started or sub.first
+            at = bisect.bisect_right(starts, started) - 1
             if at < 0:
                 # A subagent whose session's prompts were not read (written before HORIZON_DAYS) starts a turn.
-                turns.insert(0, Turn(start=sub.first, origin="unknown"))
-                starts.insert(0, sub.first)
+                turns.insert(0, Turn(start=started, origin="unknown"))
+                starts.insert(0, started)
                 at = 0
             turns[at].use.add(sub.use, 1)
             add_models(turns[at].models, sub.models)
