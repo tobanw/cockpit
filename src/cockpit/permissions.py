@@ -403,6 +403,10 @@ SHELLS = frozenset({"bash", "sh", "zsh"})
 # The entry file for a command's folder, first found first: `node tasks.js export-list` runs
 # src/export-list/index.ts relative to the directory containing tasks.js.
 FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__main__.py")
+# Every open card reads its call on each page load, so one call nested a thousand deep would otherwise raise
+# RecursionError and fail the whole page, and one nested some hundreds deep would take seconds.
+NESTING_READ = 32
+NESTED_TOO_DEEP = "a command nested too deep to read"
 # Files that hold a token wherever they are: a project's .npmrc as much as the home folder's.
 SECRET_NAMES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
@@ -810,11 +814,18 @@ def _expanded(path: str, home: Path) -> str:
     return path
 
 
+class _NestedTooDeep(Exception):
+    """A command nests its substitutions deeper than `NESTING_READ`."""
+
+
 def _substitutions(command: str) -> list[str]:
-    """Executed `$()` and backtick bodies, including inside double quotes; single quotes and escapes stay literal."""
+    """Executed `$()` and backtick bodies, including inside double quotes; single quotes and escapes stay literal.
+    Raises `_NestedTooDeep` for nesting deeper than `NESTING_READ`."""
     found: list[str] = []
 
-    def scan(start: int, closing: str) -> int:
+    def scan(start: int, closing: str, into: list[str], depth: int = 0) -> int:
+        if depth > NESTING_READ:
+            raise _NestedTooDeep
         quote = ""
         index = start
         while index < len(command):
@@ -828,18 +839,20 @@ def _substitutions(command: str) -> list[str]:
                 return index
             elif command.startswith("$(", index) or char == "`":
                 body = index + (2 if char == "$" else 1)
-                end = scan(body, ")" if char == "$" else "`")
-                if end < len(command):
-                    found.append(command[body:end])
+                # A closed body is read again as a command of its own, which finds what it nests: listing the nested
+                # ones here too would read the command 2^depth times.
+                nested: list[str] = []
+                end = scan(body, ")" if char == "$" else "`", nested, depth + 1)
+                into.extend([command[body:end]] if end < len(command) else nested)
                 index = end
             elif char in {"'", '"'} and (not quote or char == quote):
                 quote = "" if quote else char
             elif char == "(" and not quote:
-                index = scan(index + 1, ")")
+                index = scan(index + 1, ")", into, depth + 1)
             index += 1
         return index
 
-    scan(0, "")
+    scan(0, "", found)
     return found
 
 
@@ -913,17 +926,23 @@ def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
             ):
                 found.append(" ".join(words))
     inspected: set[str] = set()
-    for raw in _raw_commands(command):
-        parts = _parts(raw) or []
-        folders = [place for place, words in commands if parts and words == parts[0]] or [Path()]
-        for script in _substitutions(raw):
-            inspected.add(script)
-            for folder in folders:
-                found.extend(credentials_in({"command": script, "cwd": str(folder)}, home))
-    # Unquoted separators inside a substitution can span several raw commands.
-    for script in _substitutions(command):
-        if script not in inspected:
-            found.extend(credentials_in({"command": script}, home))
+    try:
+        for raw in _raw_commands(command):
+            parts = _parts(raw) or []
+            # Each folder once: `echo $(echo $(echo x))` has several commands of the same words, and reading a substitution
+            # once per copy would multiply at each level of nesting.
+            folders = list(dict.fromkeys(place for place, words in commands if parts and words == parts[0])) or [Path()]
+            for script in _substitutions(raw):
+                inspected.add(script)
+                for folder in folders:
+                    found.extend(credentials_in({"command": script, "cwd": str(folder)}, home))
+        # Unquoted separators inside a substitution can span several raw commands.
+        for script in _substitutions(command):
+            if script not in inspected:
+                found.extend(credentials_in({"command": script}, home))
+    except _NestedTooDeep:
+        # What cannot be read may hold a credential, so the card treats it as one and offers no lasting rule.
+        found.append(NESTED_TOO_DEEP)
     return list(dict.fromkeys(found))
 
 
@@ -1435,7 +1454,8 @@ def earlier_call(calls: list[dict[str, Any]], label: str, home: Path) -> dict[st
     As the card names it: when it ran, its description and command, and the credentials it reached for.
     None when there is none."""
     for call in calls:
-        found = credentials_in(call["tool_input"], home)
+        # A relative path reaches a credential only from the folder the call ran in.
+        found = credentials_in({**call["tool_input"], "cwd": call.get("cwd", "")}, home)
         judged = bool(found) if label in CREDENTIAL_LABELS else not stays_local(call["tool_name"], call["tool_input"])
         if not judged:
             continue

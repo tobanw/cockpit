@@ -515,12 +515,18 @@
   function notSent(entry, reason) {
     const name = editName(entry);
     if (name) {
-      const body = JSON.parse(entry.body);
-      // A Priorities save sends {goals}; one queued by a page from before priorities could pause sent {texts}.
-      const goals = (body.goals ?? body.texts?.map((text) => ({ text, paused: false }))) || [];
-      const text = entry.path === "/api/goals"
-        ? goals.map((goal) => (goal.paused ? `(paused) ${goal.text}` : goal.text)).join("\n")
-        : [...body.rules, body.sources].join("\n");
+      let text = entry.body;
+      try {
+        const body = JSON.parse(entry.body);
+        // A Priorities save sends {goals}; one queued by a page from before priorities could pause sent {texts}.
+        const goals = body.goals ?? body.texts?.map((text) => ({ text, paused: false }));
+        if (entry.path === "/api/goals" && !Array.isArray(goals)) throw new TypeError("no priorities in the edit");
+        text = entry.path === "/api/goals"
+          ? goals.map((goal) => (goal.paused ? `(paused) ${goal.text}` : goal.text)).join("\n")
+          : [...body.rules, body.sources].join("\n");
+      } catch (failure) {
+        logError("reading an edit refused after a reload", failure);
+      }
       try {
         localStorage.setItem(`cockpit.unsaved:${entry.path}`, entry.body);
       } catch (failure) {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -562,3 +563,51 @@ def test_a_call_not_in_the_transcript_names_no_earlier_call(world: World, transc
     now = datetime.now(UTC)
     write_transcript(transcripts, ran(now - timedelta(seconds=5), ("toolu_9", TOKEN_FILE)))
     assert report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)["earlier_call"] is None
+
+
+def test_substitutions_nested_deep_are_read_once_and_still_found() -> None:
+    home = Path("/home/sam")
+    command = "echo " + "$(echo " * 24 + "$(cat ~/.ssh/id_rsa)" + ")" * 24
+    began = time.monotonic()
+    assert permissions.credentials_in({"command": command}, home) == ["~/.ssh/id_rsa"]
+    assert time.monotonic() - began < 2
+    # An unclosed substitution keeps what closed inside it.
+    assert permissions.credentials_in({"command": "echo $(echo $(cat ~/.ssh/id_rsa)"}, home) == ["~/.ssh/id_rsa"]
+    assert permissions.credentials_in({"command": "(echo $(cat ~/.ssh/id_rsa))"}, home) == ["~/.ssh/id_rsa"]
+
+
+@pytest.mark.parametrize("opening", ["$(echo ", "("])
+@pytest.mark.parametrize("depth", [100, 1000, 5000])
+def test_a_command_nested_too_deep_to_read_counts_as_reaching_for_a_credential(opening: str, depth: int) -> None:
+    home = Path("/home/sam")
+    command = "echo " + opening * depth + "x" + ")" * depth
+    began = time.monotonic()
+    assert permissions.credentials_in({"command": command}, home) == [permissions.NESTED_TOO_DEEP]
+    assert permissions.may_reach_credentials({"command": command}, home)
+    assert permissions.suggest_rules("Bash", {"command": command}, "/tmp", home)["rules"] == []
+    assert time.monotonic() - began < 2
+
+
+def test_a_card_for_a_command_nested_too_deep_keeps_the_page_loading(world: World) -> None:
+    deep = {"command": "echo " + "$(echo " * 5000 + "x" + ")" * 5000}
+    report(world, "denied", deep, reason=EXPLORATION)
+    [card] = state(world)["permission_requests"]
+    assert card["suggested_rules"] == []
+    assert card["covered_by"] == []
+
+
+def test_a_long_command_of_many_substitutions_side_by_side_is_read() -> None:
+    command = "echo " + "$(echo x) " * 200
+    assert permissions.credentials_in({"command": command}, Path("/home/sam")) == []
+
+
+def test_an_earlier_call_with_a_relative_path_is_read_from_the_folder_it_ran_in(world: World, transcripts: Path) -> None:
+    now = datetime.now(UTC)
+    relative = {"command": "cat .ssh/id_rsa"}
+    write_transcript(
+        transcripts,
+        {**ran(now - timedelta(minutes=2), ("toolu_0", relative)), "cwd": str(Path.home())},
+        ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE)),
+    )
+    blocked = report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)
+    assert blocked["earlier_call"]["summary"] == relative["command"]

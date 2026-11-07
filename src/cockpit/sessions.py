@@ -422,12 +422,13 @@ def last_instruction(session_id: str) -> dict[str, str] | None:
 
 
 def _tool_calls(entry: Any) -> list[dict[str, Any]]:
-    """The tool calls in a transcript entry written by the assistant, in order, each {id, at, tool_name, tool_input}."""
+    """The tool calls in a transcript entry written by the assistant, in order, each {id, at, cwd, tool_name, tool_input}."""
     if not isinstance(entry, dict) or entry.get("type") != "assistant" or not isinstance(entry.get("message"), dict):
         return []
     content = entry["message"].get("content")
     return [
-        {"id": _text(block.get("id")), "at": _text(entry.get("timestamp"))[:19] + "Z", "tool_name": _text(block.get("name")),
+        {"id": _text(block.get("id")), "at": _text(entry.get("timestamp"))[:19] + "Z", "cwd": _text(entry.get("cwd")),
+         "tool_name": _text(block.get("name")),
          "tool_input": block["input"]}
         for block in (content if isinstance(content, list) else [])
         if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("input"), dict)
@@ -436,7 +437,7 @@ def _tool_calls(entry: Any) -> list[dict[str, Any]]:
 
 def calls_before(session_id: str, tool_use_id: str, since: str) -> list[dict[str, Any]]:
     """The session's tool calls from `since` (ISO UTC) up to the call `tool_use_id`, newest first, each
-    {at, tool_name, tool_input}, from the end of its transcript (SPEC PERM-13). Calls after `tool_use_id`, which a
+    {at, cwd, tool_name, tool_input}, from the end of its transcript (SPEC PERM-13). Calls after `tool_use_id`, which a
     message can make beside it, are left out. The search widens as in last_instruction until it reaches `since`. Empty
     when `tool_use_id` is not there, as for a subagent's call, which has its own transcript: the calls found then may
     have come after it, and a later call cannot be what auto mode judged it by."""
@@ -457,7 +458,7 @@ def calls_before(session_id: str, tool_use_id: str, since: str) -> list[dict[str
                     calls = []
                     found = True
                 else:
-                    calls.append({key: call[key] for key in ("at", "tool_name", "tool_input")})
+                    calls.append({key: call[key] for key in ("at", "cwd", "tool_name", "tool_input")})
         # The whole transcript is read once a wider read finds no more entries.
         if reached or size >= INSTRUCTION_SEARCH_BYTES or len(entries) == read:
             return calls if found else []

@@ -285,12 +285,12 @@ def test_a_second_code_while_the_first_finishes_leaves_the_terminal_to_the_first
     """CODEX-268: once the first code's process ended, a second code took the ended branch, kept the first's
     `finishing` and went on to close the same terminal a second time."""
     personal, _ = claude_accounts
-    sign_ins = logins.SignIn([sys.executable, str(FAKE_CLAUDE), str(personal.folder)])
-    attempt = sign_ins.start(personal)["attempt"]
+    sign_ins = logins.SignIn(False)
+    attempt = sign_ins.start("personal", login_command(personal, personal))["attempt"]
     login = sign_ins._logins["personal"]
     login.finishing = login.ended = True  # the first code's submission waits for its answer, and the process ended
     with pytest.raises(store.Conflict, match="already has a code"):
-        sign_ins.finish(personal, attempt, GOOD_CODE)
+        sign_ins.finish("personal", attempt, GOOD_CODE)
     os.fstat(login.terminal)  # still open, for the first submission to close
     assert sign_ins._logins["personal"] is login
     login.end()
