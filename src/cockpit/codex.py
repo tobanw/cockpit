@@ -316,6 +316,20 @@ def _hub_weeks(hub: list[HubReading], since: float, now: float) -> int:
     return count
 
 
+def _valid_week(week: Any) -> bool:
+    """Whether a saved weekly meter holds the values its readers expect."""
+    if not isinstance(week, dict) or not {"used", "resets_at", "plan", "captured_at"} <= week.keys():
+        return False
+    if isinstance(week["used"], bool) or not isinstance(week["used"], int | float):
+        return False
+    if not isinstance(week["captured_at"], str):
+        return False
+    try:
+        return datetime.fromisoformat(week["resets_at"]).tzinfo is not None
+    except (TypeError, ValueError):
+        return False
+
+
 class AccountIndex:
     """One Codex account's use, from the session files in its folder."""
 
@@ -355,20 +369,18 @@ class AccountIndex:
         """Read weekly meters whose account was checked when the endpoint answered."""
         try:
             saved = json.loads(self._weeks_path.read_text())
-            if not isinstance(saved, dict) or any(
-                not isinstance(week, dict) or not {"used", "resets_at", "plan", "captured_at"} <= week.keys()
-                or isinstance(week["used"], bool) or not isinstance(week["used"], int | float)
-                or not isinstance(week["captured_at"], str)
-                or datetime.fromisoformat(week["resets_at"]).tzinfo is None
-                for week in saved.values()
-            ):
-                raise ValueError("unexpected weekly meter shape")
-            return saved
+            if not isinstance(saved, dict):
+                raise TypeError("unexpected weekly meter shape")
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, TypeError) as exc:
             log.error("reading saved Codex meters in %s failed: %s", self.home.name, type(exc).__name__)
             return {}
+        weeks = {address: week for address, week in saved.items() if _valid_week(week)}
+        if len(weeks) < len(saved):
+            log.error("reading saved Codex meters in %s skipped %d of the wrong shape", self.home.name,
+                      len(saved) - len(weeks))
+        return weeks
 
     def _save_weeks(self) -> None:
         """Replace the private meter cache atomically, preserving each account's reading. A cache that cannot be
