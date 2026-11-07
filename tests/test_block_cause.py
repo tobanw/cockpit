@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -434,6 +435,89 @@ def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(wor
     }
 
 
+def test_literal_credential_words_leave_the_actual_earlier_read_selected(world: World, transcripts: Path) -> None:
+    now = datetime.now(UTC)
+    literal = {"command": "echo 'tasks auth token'"}
+    write_transcript(
+        transcripts,
+        ran(now - timedelta(minutes=3), ("toolu_token", {"command": "gh auth token"})),
+        ran(now - timedelta(minutes=2), ("toolu_literal", literal)),
+        ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE)),
+    )
+    blocked = report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)
+    assert blocked["earlier_call"]["summary"] == "gh auth token"
+    assert blocked["earlier_call"]["credentials"] == ["gh auth token"]
+    assert "which reached for gh auth token" in card(world)["cause"]["text"]
+    assert permissions.credentials_in(literal, HOME) == []
+    assert permissions.may_reach_credentials(literal, HOME)
+
+
+def test_relative_credential_paths_require_a_known_directory() -> None:
+    assert permissions.credentials_in({"command": "cat .ssh/id_rsa"}, HOME) == []
+    assert permissions.credentials_in({"command": "cd .ssh && cat id_rsa"}, HOME) == []
+    assert permissions.credentials_in({"command": "cat .ssh/id_rsa", "cwd": "/srv/tasks"}, HOME) == []
+    assert permissions.credentials_in({"command": "cat .ssh/id_rsa", "cwd": str(HOME)}, HOME) == ["~/.ssh/id_rsa"]
+
+
+@pytest.mark.parametrize("command", [
+    "bash -lc 'kubectl config view --raw'",
+    "bash -ec 'kubectl config view --raw'",
+    "bash -ce 'kubectl config view --raw'",
+    "env VAR=x kubectl config view --raw",
+    "sudo kubectl config view --raw",
+    "sudo -u ana kubectl config view --raw",
+    "sudo -n -u ana env VAR=x bash -lc 'kubectl config view --raw'",
+    'cd "$TASKS_DIR"; kubectl config view --raw',
+    'cd "$TASKS_DIR"; bash -lc "kubectl config view --raw"',
+    'echo "$(kubectl config view --raw)"',
+    'echo $(kubectl config view --raw)',
+    'echo `kubectl config view --raw`',
+    'echo "`kubectl config view --raw`"',
+    'printf "%s" "$(kubectl config view --raw)"',
+    'printf "%s" `kubectl config view --raw`',
+    'echo `kubectl config view --raw | cat`',
+    'echo "$(echo "$(kubectl config view --raw)")"',
+])
+def test_wrapped_and_substituted_printers_identify_the_executed_command(command: str) -> None:
+    assert permissions.credentials_in({"command": command}, HOME) == ["kubectl config view --raw"]
+
+
+@pytest.mark.parametrize("command", [
+    "echo 'tasks auth token'",
+    "printf '%s' 'tasks auth token'",
+    "echo '$(kubectl config view --raw)'",
+    "echo '`kubectl config view --raw`'",
+    r'echo "\$(kubectl config view --raw)"',
+    r'echo "\`kubectl config view --raw\`"',
+    "printenv TASKS_COLOR",
+    "env VAR=x git status",
+    "sudo -u ana git status",
+])
+def test_literal_text_and_ordinary_wrapped_commands_identify_no_credentials(command: str) -> None:
+    assert permissions.credentials_in({"command": command}, HOME) == []
+
+
+@pytest.mark.parametrize("command,expected", [
+    ("printenv GITHUB_TOKEN TASKS_PASSWORD TASKS_COLOR", ["$GITHUB_TOKEN", "$TASKS_PASSWORD"]),
+    ("cd .ssh; cat id_rsa", ["~/.ssh/id_rsa"]),
+    ("pwd && cd .ssh && cat id_rsa", ["~/.ssh/id_rsa"]),
+    ("pwd\ncd .ssh\ncat id_rsa", ["~/.ssh/id_rsa"]),
+    ("cd .ssh; cd keys; cat id_rsa", ["~/.ssh/keys/id_rsa"]),
+    ("cd .ssh; cat id_rsa; cd ..; cat README.md", ["~/.ssh/id_rsa"]),
+    ("cd .ssh; cd ..; cat id_rsa", []),
+    ("cd .ssh; ls", ["~/.ssh"]),
+    ("cd .ssh; ls -la", ["~/.ssh"]),
+    ("bash -lc 'cd .ssh; cat id_rsa'", ["~/.ssh/id_rsa"]),
+    ('cd .ssh; echo "$(cat id_rsa)"', ["~/.ssh/id_rsa"]),
+    ('bash -lc \'cd .ssh; echo "$(cat id_rsa)"\'', ["~/.ssh/id_rsa"]),
+    ('cd .ssh; bash -lc \'echo "$(cat id_rsa)"\'', ["~/.ssh/id_rsa"]),
+    ('echo "$(cat id_rsa)"; cd .ssh; echo "$(cat id_rsa)"', ["~/.ssh/id_rsa"]),
+    ('cd .ssh; echo "$(cat id_rsa)"; cd ..; echo "$(cat id_rsa)"', ["~/.ssh/id_rsa"]),
+])
+def test_credential_sources_follow_each_commands_directory(command: str, expected: list[str]) -> None:
+    assert permissions.credentials_in({"command": command, "cwd": str(HOME)}, HOME) == expected
+
+
 def test_an_earlier_credentials_call_is_looked_for_only_in_the_half_hour_before(world: World, transcripts: Path) -> None:
     now = datetime.now(UTC)
     write_transcript(
@@ -705,3 +789,51 @@ def test_a_call_not_in_the_transcript_names_no_earlier_call(world: World, transc
     now = datetime.now(UTC)
     write_transcript(transcripts, ran(now - timedelta(seconds=5), ("toolu_9", ADMIN_GRANTS)))
     assert report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)["earlier_call"] is None
+
+
+def test_substitutions_nested_deep_are_read_once_and_still_found() -> None:
+    home = Path("/home/sam")
+    command = "echo " + "$(echo " * 24 + "$(cat ~/.ssh/id_rsa)" + ")" * 24
+    began = time.monotonic()
+    assert permissions.credentials_in({"command": command}, home) == ["~/.ssh/id_rsa"]
+    assert time.monotonic() - began < 2
+    # An unclosed substitution keeps what closed inside it.
+    assert permissions.credentials_in({"command": "echo $(echo $(cat ~/.ssh/id_rsa)"}, home) == ["~/.ssh/id_rsa"]
+    assert permissions.credentials_in({"command": "(echo $(cat ~/.ssh/id_rsa))"}, home) == ["~/.ssh/id_rsa"]
+
+
+@pytest.mark.parametrize("opening", ["$(echo ", "("])
+@pytest.mark.parametrize("depth", [100, 1000, 5000])
+def test_a_command_nested_too_deep_to_read_counts_as_reaching_for_a_credential(opening: str, depth: int) -> None:
+    home = Path("/home/sam")
+    command = "echo " + opening * depth + "x" + ")" * depth
+    began = time.monotonic()
+    assert permissions.credentials_in({"command": command}, home) == [permissions.NESTED_TOO_DEEP]
+    assert permissions.may_reach_credentials({"command": command}, home)
+    assert permissions.suggest_rules("Bash", {"command": command}, "/tmp", home)["rules"] == []
+    assert time.monotonic() - began < 2
+
+
+def test_a_card_for_a_command_nested_too_deep_keeps_the_page_loading(world: World) -> None:
+    deep = {"command": "echo " + "$(echo " * 5000 + "x" + ")" * 5000}
+    report(world, "denied", deep, reason=EXPLORATION)
+    [card] = state(world)["permission_requests"]
+    assert card["suggested_rules"] == []
+    assert card["covered_by"] == []
+
+
+def test_a_long_command_of_many_substitutions_side_by_side_is_read() -> None:
+    command = "echo " + "$(echo x) " * 200
+    assert permissions.credentials_in({"command": command}, Path("/home/sam")) == []
+
+
+def test_an_earlier_call_with_a_relative_path_is_read_from_the_folder_it_ran_in(world: World, transcripts: Path) -> None:
+    now = datetime.now(UTC)
+    relative = {"command": "cat .ssh/id_rsa"}
+    write_transcript(
+        transcripts,
+        {**ran(now - timedelta(minutes=2), ("toolu_0", relative)), "cwd": str(Path.home())},
+        ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE)),
+    )
+    blocked = report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)
+    assert blocked["earlier_call"]["summary"] == relative["command"]

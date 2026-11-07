@@ -412,6 +412,10 @@ SHELLS = frozenset({"bash", "sh", "zsh"})
 FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__main__.py")
 # Files that hold a token wherever they are: a project's .npmrc as much as the home folder's (from the fix review of
 # CODEX-88).
+# Every open card reads its call on each page load, so one call nested a thousand deep would otherwise raise
+# RecursionError and fail the whole page, and one nested some hundreds deep would take seconds.
+NESTING_READ = 32
+NESTED_TOO_DEEP = "a command nested too deep to read"
 SECRET_NAMES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
 # sign-in secrets among them, and Codex's. The side chat's copy may read none of them either (sidechat.SECRET_FILES).
@@ -481,7 +485,8 @@ CLOUDSDK_PROJECT = re.compile(r"\bCLOUDSDK_CORE_PROJECT=([\w.:-]+)")
 # A project named for dev or staging, such as keeper-dating-staging.
 STAGE_PROJECT = re.compile(r"(?:^|[-_.:])(?:dev|staging)(?:$|[-_.])", re.IGNORECASE)
 EXPORTED_PROJECT = re.compile(r"\bexport\s+CLOUDSDK_CORE_PROJECT=([\w.:-]+)")
-SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
+SECRET_VARIABLE = re.compile(r"\$\{?((?:[A-Z][A-Z0-9_]*)?(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
+SECRET_WORD = re.compile(r"token|secret|password|passwd|credential|api_key", re.IGNORECASE)
 # Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
 # credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
 # 16 s after a call that read ~/.keeper/db-admin-credentials).
@@ -548,6 +553,8 @@ def _rule_path(path: Path, home: Path) -> str:
 
 def _path_rules(tool: str, path: Path | None, directory: Path, home: Path) -> list[dict[str, str]]:
     """Rules for the one file, when there is one, then for everything under its folder."""
+    path = Path(_expanded(str(path), home)) if path is not None else None
+    directory = Path(_expanded(str(directory), home))
     folder = _rule_path(directory, home).rstrip("/")
     rules = [{"rule": f"{tool}({_rule_path(path, home)})", "covers": "only this file"}] if path is not None else []
     return [*rules, {"rule": f"{tool}({folder}/**)", "covers": f"every file under {folder}"}]
@@ -647,6 +654,7 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
     A rule covers one command: the first one that does more than read, or the first one when all of them read.
     The user sees the whole call next to them, picks one and may edit it before adding it.
     """
+    credentials = may_reach_credentials({**tool_input, "cwd": cwd}, home)
     if tool_name == "Bash":
         commands = _simple_commands(str(tool_input.get("command", ""))) or []
         main = next((command for command in commands if not _reads(command[1])), commands[0] if commands else None)
@@ -663,18 +671,26 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
             production = may_read_production_secrets(tool_name, tool_input) or bool(PRODUCTION.search(_unquoted_command(tool_name, tool_input)))
             pinned = main is not None and _pinned(main[0])
             rules = [rule for rule in rules if not production and "*" not in rule["rule"] and pinned]
+        # A call that reaches for a credential gets only its exact command: a wildcard would let every other read of
+        # that secret run unasked.
+        if credentials:
+            rules = [rule for rule in rules if "*" not in rule["rule"]]
         others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
         return {"rules": rules, "others": others}
     if tool_name == "WebFetch":
         host = urlsplit(str(tool_input.get("url", ""))).hostname
-        return {"rules": [{"rule": f"WebFetch(domain:{host})", "covers": f"every page on {host}"}] if host else [], "others": []}
+        return {"rules": [{"rule": f"WebFetch(domain:{host})", "covers": f"every page on {host}"}] if host and not credentials else [], "others": []}
     if tool_name in DIRECTORY_TOOLS:
-        return {"rules": _path_rules("Read", None, Path(str(tool_input.get("path") or cwd)), home), "others": []}
+        rules = [] if credentials else _path_rules("Read", None, Path(str(tool_input.get("path") or cwd)), home)
+        return {"rules": rules, "others": []}
     path = next((tool_input[key] for key in ("file_path", "notebook_path") if key in tool_input), None)
     if path is not None and tool_name in READ_TOOLS | EDIT_TOOLS:
         tool = "Read" if tool_name == "Read" else "Edit"
-        return {"rules": _path_rules(tool, Path(str(path)), Path(str(path)).parent, home), "others": []}
-    return {"rules": [{"rule": tool_name, "covers": "every call of this tool"}], "others": []}
+        rules = _path_rules(tool, Path(str(path)), Path(str(path)).parent, home)
+        if credentials:
+            rules = [rule for rule in rules[:1] if not any(mark in rule["rule"] for mark in "*?[")]
+        return {"rules": rules, "others": []}
+    return {"rules": [] if credentials else [{"rule": tool_name, "covers": "every call of this tool"}], "others": []}
 
 
 def call_description(tool_input: dict[str, Any]) -> str | None:
@@ -738,7 +754,7 @@ def _command_words(command: str) -> list[list[str]] | None:
     """The simple commands in a shell command, each as its words, without leading variable assignments and shell
     keywords; None when it does not parse. A heredoc's body is data, so the parse stops at `<<`. A word runs up to
     a space or a shell operator, as in the shell: `$CLAUDE_JOB_DIR/tmp` and `HEAD:refs/heads/x` are one word each."""
-    lexer = shlex.shlex(command.partition("<<")[0], posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command.partition("<<")[0], posix=True, punctuation_chars="();<>|&\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -850,18 +866,144 @@ def _expanded(path: str, home: Path) -> str:
     return path
 
 
+class _NestedTooDeep(Exception):
+    """A command nests its substitutions deeper than `NESTING_READ`."""
+
+
+def _substitutions(command: str) -> list[str]:
+    """Executed `$()` and backtick bodies, including inside double quotes; single quotes and escapes stay literal.
+    Raises `_NestedTooDeep` for nesting deeper than `NESTING_READ`."""
+    found: list[str] = []
+
+    def scan(start: int, closing: str, into: list[str], depth: int = 0) -> int:
+        if depth > NESTING_READ:
+            raise _NestedTooDeep
+        quote = ""
+        index = start
+        while index < len(command):
+            char = command[index]
+            if quote == "'":
+                if char == "'":
+                    quote = ""
+            elif char == "\\":
+                index += 1
+            elif char == closing and not quote:
+                return index
+            elif command.startswith("$(", index) or char == "`":
+                body = index + (2 if char == "$" else 1)
+                # A closed body is read again as a command of its own, which finds what it nests: listing the nested
+                # ones here too would read the command 2^depth times.
+                nested: list[str] = []
+                end = scan(body, ")" if char == "$" else "`", nested, depth + 1)
+                into.extend([command[body:end]] if end < len(command) else nested)
+                index = end
+            elif char in {"'", '"'} and (not quote or char == quote):
+                quote = "" if quote else char
+            elif char == "(" and not quote:
+                index = scan(index + 1, ")", into, depth + 1)
+            index += 1
+        return index
+
+    scan(0, "", found)
+    return found
+
+
 def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     """What the call reaches for that holds a secret (SPEC PERM-13), as the card names it: the credential files
-    and folders it names (SECRET_PLACES, shown under ~) and the commands that print a secret or a token; the
-    shell variables named for a secret that it reads only when it names neither."""
-    text = json.dumps(tool_input, ensure_ascii=False)
+    and folders under home (SECRET_PLACES), credential filenames anywhere (SECRET_NAMES), and commands with
+    secret-output modes; secret variables name the source when no file does."""
+    command = str(tool_input.get("command", "")).partition("<<")[0]
+    # A command's directory locates its arguments; a file search can use the directory itself as its target.
+    text = json.dumps({key: value for key, value in tool_input.items() if key != "cwd" or not command}, ensure_ascii=False)
+    cwd = _expanded(str(tool_input.get("cwd", "")), home)
+    commands = _located(command, Path(cwd), home)
+    # Literal arguments use each command's directory, without reading the filesystem.
+    paths = [(Path(cwd), str(tool_input[key])) for key in ("file_path", "notebook_path", "path") if key in tool_input]
+    paths += [(folder, word) for folder, words in commands for word in words[1:]]
+    # A command with only flags can read its current directory, as `ls -la` does.
+    paths += [(folder, ".") for folder, words in commands if all(word.startswith("-") for word in words[1:])]
+    for folder, path in paths:
+        path = _expanded(path, home)
+        if folder.is_absolute() and not any(mark in path for mark in "$*?[] \t\n") and not path.startswith("-"):
+            text += " " + json.dumps(os.path.normpath(folder / path))
     homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
     places = "|".join(re.escape(place) for place in SECRET_PLACES)
     found = [f"~/{match[1]}" for match in re.finditer(rf"(?:{homes})/((?:{places})(?:/[\w.@-]+)*)(?![\w.@-])", text)]
     found += [" ".join(match[0].split()) for match in SECRET_COMMAND.finditer(text) if not SECRETS_LISTING.match(match[0])]
     if not found:
+        names = "|".join(re.escape(name) for name in SECRET_NAMES)
+        found = [match[0] for match in re.finditer(rf"(?<![\w.-])(?:{names})(?![\w-])", text)]
+        found += [match[0] for match in re.finditer(
+            r"(?<![\w.-])(?:\.env(?:\.[\w.*?-]+|\*)?|[\w*?.-]+\.(?:key|pem))(?![\w.-])", text,
+        )]
+    if not found:
         found = [f"${match[1]}" for match in SECRET_VARIABLE.finditer(text)]
+    if not found:
+        for words in _parts(command) or []:
+            # Shell scripts contain commands; quoted prose stays a single word when matching printer modes.
+            folder = next((place for place, part in commands if part == words), Path())
+            words = _unwrapped(words)
+            while len(words) > 1 and Path(words[0]).name in {"env", "sudo"}:
+                wrapper, words = Path(words[0]).name, words[1:]
+                while words and (words[0].startswith("-") or ENV_ASSIGNMENT.fullmatch(words[0])):
+                    option, words = words[0], words[1:]
+                    if wrapper == "sudo" and option in {"-u", "--user", "-g", "--group"}:
+                        words = words[1:]
+                words = _unwrapped(words) if words else []
+            if not words:
+                continue
+            program = Path(words[0]).name
+            if program in {"echo", "printf"}:
+                continue
+            if program in SHELLS:
+                for index, word in enumerate(words[1:], 1):
+                    if re.fullmatch(r"-[a-z]*c[a-z]*", word) and index + 1 < len(words):
+                        found.extend(credentials_in({"command": words[index + 1], "cwd": str(folder)}, home))
+                        break
+                continue
+            lowered = {word.lower() for word in words}
+            if program == "printenv":
+                found.extend(f"${word}" for word in words[1:] if SECRET_VARIABLE.fullmatch(f"${word}"))
+            if (
+                ({"auth", "token"} <= lowered)
+                or bool(lowered & {"print-access-token", "print-identity-token", "get-access-token", "get-secret-value", "export-credentials"})
+                or {"secrets", "versions", "access"} <= lowered
+                or {"credential", "show"} <= lowered
+                or {"credential", "fill"} <= lowered
+                or ({"config", "view"} <= lowered and any(word.split("=", 1)[0] in {"--raw", "--flatten"} for word in lowered))
+                or ({"auth", "status"} <= lowered and any(
+                    word.split("=", 1)[0] == "--show-token" or re.fullmatch(r"-[a-z]*t[a-z]*", word.split("=", 1)[0])
+                    for word in lowered
+                ))
+                or {"kv", "get"} <= lowered
+            ):
+                found.append(" ".join(words))
+    inspected: set[str] = set()
+    try:
+        for raw in _raw_commands(command):
+            parts = _parts(raw) or []
+            # Each folder once: `echo $(echo $(echo x))` has several commands of the same words, and reading a substitution
+            # once per copy would multiply at each level of nesting.
+            folders = list(dict.fromkeys(place for place, words in commands if parts and words == parts[0])) or [Path()]
+            for script in _substitutions(raw):
+                inspected.add(script)
+                for folder in folders:
+                    found.extend(credentials_in({"command": script, "cwd": str(folder)}, home))
+        # Unquoted separators inside a substitution can span several raw commands.
+        for script in _substitutions(command):
+            if script not in inspected:
+                found.extend(credentials_in({"command": script}, home))
+    except _NestedTooDeep:
+        # What cannot be read may hold a credential, so the card treats it as one and offers no lasting rule.
+        found.append(NESTED_TOO_DEEP)
     return list(dict.fromkeys(found))
+
+
+def may_reach_credentials(tool_input: dict[str, Any], home: Path) -> bool:
+    """Identified sources and broad credential words narrow the card's lasting choices. A command that only lists
+    or describes secrets names none of their values, so its words do not count (`SECRETS_LISTING`)."""
+    command = str(tool_input.get("command", "")).partition("<<")[0]
+    return bool(credentials_in(tool_input, home) or SECRET_WORD.search(SECRETS_LISTING.sub(" ", command)))
 
 
 def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) -> str | None:
@@ -1055,6 +1197,20 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     """
     if may_read_production_secrets(tool_name, tool_input):
         return []
+    credential_kinds = [
+        # A call that uses credentials is first about them: no sentence on its other work allows that (SPEC PERM-13).
+        credential_sentence(tool_name, tool_input, home),
+        # The user, 2026-10-24 (feedback 322), on "Sessions may run `gcloud secrets` commands in
+        # ~/dev/keeper/admin-portal and its worktrees.": "this should be can get keeperdating--staging credentails".
+        secret_sentence(tool_name, tool_input),
+        lists_secret_names(tool_name, tool_input) and SECRET_NAMES_WORK,
+    ]
+    # A call that may reach a credential is offered only the sentences scoped to it: a sentence on its ordinary work
+    # would not describe the credential it allows. A dev or staging credential with its own sentence keeps its work
+    # after that sentence: the card leaves `covered_by` empty for such a call, and its cause says the work's sentence
+    # does not allow reaching for the credential.
+    if may_reach_credentials({**tool_input, "cwd": cwd}, home) and not (credential_kinds[0] or credential_kinds[1]):
+        return [[kind] for kind in credential_kinds if isinstance(kind, str) and kind]
     # Only a Bash call's description says what the call is for; another tool's `description` is text it carries.
     description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
@@ -1073,12 +1229,7 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     # a prompt in an algo worktree, and the job-folder sentence would have allowed it as job-folder work.
     checkout_script = place.endswith(" and its worktrees") and any(_job_script(part) for part in parts)
     kinds = [
-        # A call that uses credentials is first about them: no sentence on its other work allows that (SPEC PERM-13).
-        credential_sentence(tool_name, tool_input, home),
-        # The user, 2026-10-24 (feedback 322), on "Sessions may run `gcloud secrets` commands in
-        # ~/dev/keeper/admin-portal and its worktrees.": "this should be can get keeperdating--staging credentails".
-        secret_sentence(tool_name, tool_input),
-        lists_secret_names(tool_name, tool_input) and SECRET_NAMES_WORK,
+        *credential_kinds,
         ((tool_name in EDIT_TOOLS and not _in_job_path(path)) or any(_builds(part) for part in parts) or checkout_script)
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
         _in_job_folder(f"{command} {path}") and not reads and not checkout_script and JOB_FOLDER_WORK,
@@ -1261,7 +1412,8 @@ def earlier_call(calls: list[dict[str, Any]], label: str, home: Path) -> dict[st
     As the card names it: when it ran, its description and command, and the credentials it reached for.
     None when there is none."""
     for call in calls:
-        found = credentials_in(call["tool_input"], home)
+        # A relative path reaches a credential only from the folder the call ran in.
+        found = credentials_in({**call["tool_input"], "cwd": call.get("cwd", "")}, home)
         judged = bool(found) if label in CREDENTIAL_LABELS else not stays_local(call["tool_name"], call["tool_input"])
         if not judged:
             continue
@@ -1416,10 +1568,9 @@ def _located(command: str, folder: Path, home: Path) -> list[tuple[Path, list[st
             folder = _named(target[0], folder, home) if target else home
             continue
         inner = _bare(words) or words
+        found.append((folder, words))
         if Path(inner[0]).name in SHELLS and len(inner) > 2 and re.fullmatch(r"-[a-z]*c", inner[1]):
             found += _located(inner[2], folder, home)
-            continue
-        found.append((folder, words))
     return found
 
 
@@ -1752,19 +1903,21 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
     # A call that reads production's secrets gets no rule to pick, not even its session's own sentence.
     production_secrets = may_read_production_secrets(tool_name, tool_input)
-    proposed = None if production_secrets else request["proposed_sentence"]
+    # A call that may reach a credential gets no broad sentence: its session's words are not scoped to that credential.
+    credentials = credentials_in({**tool_input, "cwd": cwd}, home)
+    sensitive = may_reach_credentials({**tool_input, "cwd": cwd}, home)
+    proposed = None if production_secrets or sensitive else request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
     kinds = work_kinds(tool_name, tool_input, cwd, home)
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
     # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
-    credentials = credentials_in(tool_input, home)
-    action = None if production_secrets else action_sentence(request, credentials, auto_allowed)
+    action = None if production_secrets or sensitive else action_sentence(request, credentials, auto_allowed)
     if action is not None:
         # Claude's sentence for the blocked action itself leads the kinds of work (SPEC PERM-13). The sentences already
         # allowed drop out: auto mode stopped the call under them, and the card names them as covering.
         suggested = [action] + [sentence for sentence in suggested if sentence not in auto_allowed and sentence != action]
     rules = suggest_rules(tool_name, tool_input, cwd, home)
-    covered_by = [] if credentials else _covered_by(kinds, auto_allowed)
+    covered_by = [] if sensitive else _covered_by(kinds, auto_allowed)
     cause = block_cause(conn, request, credentials, bool(covered_by), rules)
     ask_refused = ask_refusal(tool_name, tool_input) if request["kind"] == "denied" else None
     return {

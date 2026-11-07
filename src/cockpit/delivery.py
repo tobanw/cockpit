@@ -180,8 +180,13 @@ def uncertain(what: str) -> DeliveryError:
 
 
 def run_command(account: Account, args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    # Large prompts travel on stdin so each command argument stays within the operating system's limit.
+    prompt = None
+    if "--bg" in args and len(args[-1].encode("utf-8")) > 64 * 1024:
+        prompt, args = args[-1], args[:-1]
     return subprocess.run(
-        claude_command(account, args), cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS, check=False
+        claude_command(account, args), cwd=cwd, capture_output=True, text=True, input=prompt,
+        timeout=COMMAND_TIMEOUT_SECONDS, check=False,
     )
 
 

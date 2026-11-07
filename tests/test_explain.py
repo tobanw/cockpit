@@ -16,7 +16,7 @@ from cockpit import cli, codex_agent, config, db, explain, permissions, sessions
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
-from tests.test_permission_requests import state
+from tests.test_permission_requests import report, state
 
 NOW = datetime(2026, 10, 10, 17, 19, tzinfo=UTC)
 # Request 119 of 2026-10-10, shortened: a session checks that its cleanup script refuses a live run against the
@@ -199,6 +199,121 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
     # From the fifth fix review: a link loop among the credential places keeps the file closed, and raises nothing.
     (home / ".npmrc").symlink_to(home / ".npmrc")
     assert permissions.showable(home / "dev/app/npmrc.md", home) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "credential"),
+    [
+        ("gh auth token", "gh auth token"),
+        ("kubectl config view --raw", "kubectl config view --raw"),
+        ("bash -lc 'kubectl config view --raw'", "kubectl config view --raw"),
+        ("bash -ec 'kubectl config view --raw'", "kubectl config view --raw"),
+        ("env VAR=x kubectl config view --raw", "kubectl config view --raw"),
+        ("sudo kubectl config view --raw", "kubectl config view --raw"),
+        ("sudo -u ana kubectl config view --raw", "kubectl config view --raw"),
+        ("sudo -n bash -c 'kubectl config view --raw'", "kubectl config view --raw"),
+        ('echo "$(kubectl config view --raw --minify)"', "kubectl config view --raw --minify"),
+        ('echo `kubectl config view --raw --minify`', "kubectl config view --raw --minify"),
+        ('printf "%s" "$(kubectl config view --raw)"', "kubectl config view --raw"),
+        ("printenv GITHUB_TOKEN", "$GITHUB_TOKEN"),
+        ("az account get-access-token", "az account get-access-token"),
+        ("aws configure export-credentials", "aws configure export-credentials"),
+        ("git credential fill", "git credential fill"),
+        ("tasks config view --raw=true", "tasks config view --raw=true"),
+        ("tasks config view --flatten", "tasks config view --flatten"),
+        ("tasks auth status --show-token", "tasks auth status --show-token"),
+        ("tasks auth status -t", "tasks auth status -t"),
+        ("gh auth status -t=true", "gh auth status -t=true"),
+        ("gh auth status -t=1", "gh auth status -t=1"),
+        ("gh auth status -at=true", "gh auth status -at=true"),
+        ("tasks --hostname example.test auth token", "tasks --hostname example.test auth token"),
+        ("tasks --quiet auth print-identity-token", "tasks --quiet auth print-identity-token"),
+        ("tasks secrets versions access latest", "tasks secrets versions access latest"),
+        ("tasks get-secret-value", "tasks get-secret-value"),
+        ("tasks kv get tasks", "tasks kv get tasks"),
+        ("tasks auth print-access-token", "tasks auth print-access-token"),
+        ('kubectl get pods --token "$TOKEN"', "$TOKEN"),
+        ("npm publish --userconfig ../tasks/.npmrc", ".npmrc"),
+        ("cat /srv/tasks/.env", ".env"),
+        ("cat /srv/tasks/.env.local", ".env.local"),
+        ("cat /srv/tasks/service.key", "service.key"),
+        ("cat /srv/tasks/service.pem", "service.pem"),
+    ],
+)
+def test_secret_sources_explain_the_block_and_the_earlier_call(world: World, command: str, credential: str) -> None:
+    tool_input = {"command": command}
+    request = report(world, "denied", tool_input, reason="[Credential Exploration]", cwd="/srv/tasks")
+    home = Path("/home/ana")
+    allowed = permissions.suggest_sentences("Bash", tool_input, "/srv/tasks", home)
+    assert allowed == []
+    allowed = [permissions.GITHUB_WORK, permissions.read_work(home)]
+    conn = db.connect(world.db_path)
+    try:
+        stored = db.row(conn.execute("SELECT * FROM permission_requests WHERE id = ?", (request["id"],)).fetchone())
+        stored["explanation"] = {"sentence": "Sessions may inspect the Tasks service configuration."}
+        shown = permissions.shown(conn, stored, home, allowed)
+        text = explain._stop(conn, stored, home, allowed)
+    finally:
+        conn.close()
+    assert shown["action_sentence"] is None
+    assert shown["covered_by"] == []
+    assert f"The call itself reaches for credentials: {credential}." in text
+    assert "already allow calls like this one" not in text
+    earlier = permissions.earlier_call(
+        [
+            {"tool_name": "Bash", "tool_input": {"command": "git status"}, "at": "2026-01-15T10:02:00Z"},
+            {"tool_name": "Bash", "tool_input": tool_input, "at": "2026-01-15T10:01:00Z"},
+        ],
+        "Credential Exploration", home,
+    )
+    assert earlier is not None
+    assert earlier["summary"] == command
+    assert earlier["credentials"] == [credential]
+
+
+@pytest.mark.parametrize("command", [
+    "cat .ssh/id_rsa", "cd .ssh && cat id_rsa", "cd tasks/../.ssh && cat id_rsa",
+    "cd .ssh; cat id_rsa", "pwd && cd .ssh && cat id_rsa", "cd .ssh\ncat id_rsa",
+    "cd tasks; cd ../.ssh; cat id_rsa", "cd .ssh; cat id_rsa; cd ..; cat README.md",
+])
+def test_relative_credential_paths_appear_in_the_explanation(world: World, command: str) -> None:
+    home = Path("/home/ana")
+    request = report(world, "denied", {"command": command}, cwd=str(home), reason="[Credential Exploration]")
+    conn = db.connect(world.db_path)
+    try:
+        text = explain._stop(conn, request, home, [])
+    finally:
+        conn.close()
+    assert "The call itself reaches for credentials:" in text
+    assert "~/.ssh/id_rsa" in text
+    assert "This call reaches for no credentials" not in text
+
+
+def test_literal_credential_words_keep_the_actual_earlier_source_in_the_explanation(world: World) -> None:
+    home = Path("/home/ana")
+    literal = {"command": "echo 'tasks auth token'"}
+    assert permissions.credentials_in(literal, home) == []
+    earlier = permissions.earlier_call([
+        {"tool_name": "Bash", "tool_input": literal, "at": "2026-01-15T10:02:00Z"},
+        {"tool_name": "Bash", "tool_input": {"command": "gh auth token"}, "at": "2026-01-15T10:01:00Z"},
+    ], "Credential Exploration", home)
+    assert earlier is not None and earlier["credentials"] == ["gh auth token"]
+    request = report(world, "denied", literal, cwd="/srv/tasks", reason="[Credential Exploration]")
+    request["earlier_call"] = earlier
+    request["explanation"] = {"sentence": "Sessions may print task descriptions."}
+    request["proposed_sentence"] = "Sessions may print task descriptions."
+    conn = db.connect(world.db_path)
+    try:
+        shown = permissions.shown(conn, request, home, [permissions.read_work(home)])
+        text = explain._stop(conn, request, home, [])
+    finally:
+        conn.close()
+    assert shown["suggested_sentences"] == []
+    assert shown["action_sentence"] is None
+    assert shown["covered_by"] == []
+    assert "This call reaches for no credentials" in text
+    assert "which reached for gh auth token" in text
+    assert "The call itself reaches for credentials:" not in text
 
 
 def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeypatch) -> None:

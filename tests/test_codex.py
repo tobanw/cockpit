@@ -56,9 +56,12 @@ def indexed(*homes: Path) -> codex.CodexIndex:
 def test_account_switch_drops_cached_week_until_a_new_reading(tmp_path, monkeypatch):
     address = "first@example.test"
     monkeypatch.setattr(codex, "email", lambda _home: address)
+    monkeypatch.setattr(codex, "ask_limits", lambda _home, _command: _answer(70, NOW + timedelta(days=5)))
     rollout(tmp_path, SESSION, [meta(3, "exec"), count(3, 100, 0, 10, used=70)])
     index = codex.AccountIndex(tmp_path)
     index.refresh(NOW)
+    assert index.week(NOW) is None
+    index.ask("unused", NOW)
     assert index.week(NOW)["used"] == 70
     index.refresh(NOW)
     assert index.week(NOW)["used"] == 70
@@ -70,6 +73,9 @@ def test_account_switch_drops_cached_week_until_a_new_reading(tmp_path, monkeypa
     assert index.week(NOW) is None
     rollout(tmp_path, SESSION, [count(1, 200, 0, 20, used=12)])
     index.refresh(NOW)
+    assert index.week(NOW) is None
+    monkeypatch.setattr(codex, "ask_limits", lambda _home, _command: _answer(12, NOW + timedelta(days=5)))
+    index.ask("unused", NOW)
     assert index.week(NOW)["used"] == 12
 
 
@@ -274,7 +280,7 @@ def signed_in(home: Path, email: str) -> None:
         "id_token": f"header.{claims}.signature", "access_token": "secret", "refresh_token": "secret"}}))
 
 
-def test_each_account_keeps_its_own_meter_and_the_use_adds_up(tmp_path: Path) -> None:
+def test_each_account_keeps_its_own_meter_and_the_use_adds_up(tmp_path: Path, monkeypatch) -> None:
     """A second Codex account in ~/.codex-2 (21 Oct): each account's meter rises with its own calls only."""
     first, second, unused = tmp_path / ".codex", tmp_path / ".codex-2", tmp_path / ".codex-3"
     signed_in(first, "sam@example.com")
@@ -282,6 +288,9 @@ def test_each_account_keeps_its_own_meter_and_the_use_adds_up(tmp_path: Path) ->
     rollout(first, SESSION, [meta(5, "exec"), count(5, 100, 0, 0, used=10.0), count(2, 400, 0, 0, used=13.0)])
     rollout(second, CHILD, [child_meta(4), count(4, 100, 0, 0, used=0.0), count(1, 200, 0, 0, used=1.0)])
     index = indexed(first, second, unused)
+    monkeypatch.setattr(codex, "ask_limits", lambda home, _command: _answer(13 if home == first else 1, NOW + timedelta(days=5)))
+    for account in index.accounts[:2]:
+        account.ask("unused", NOW)
     summary = index.summary(NOW - timedelta(days=1), NOW)
     assert [(account["email"], account["folder"], account["week"]["used"]) for account in summary["accounts"]] == [
         ("sam@example.com", ".codex", 13.0), ("sam.work@example.com", ".codex-2", 1.0)]
@@ -413,3 +422,52 @@ def test_an_answer_without_a_readable_meter_keeps_the_one_known(tmp_path, monkey
     account.ask("codex", NOW + timedelta(minutes=15))
     assert account.week(NOW)["used"] == 4.0
     assert "weekly meter" in caplog.text
+
+
+@pytest.mark.parametrize("change", [
+    {"used": "4"}, {"used": True}, {"used": None}, {"resets_at": 5}, {"resets_at": "soon"}, {"resets_at": "2026-02-01T00:00:00"},
+    {"captured_at": 5},
+])
+def test_a_saved_meter_of_the_wrong_type_is_not_read(tmp_path, caplog, change):
+    """A cache another version wrote must not fail each reading of the meter later."""
+    _signed_in(tmp_path, "new@example.com")
+    week = {"used": 4.0, "resets_at": (NOW + timedelta(days=6)).strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro",
+            "captured_at": "2026-01-01T00:00:00.000Z"}
+    (tmp_path / "cockpit-usage.json").write_text(json.dumps({"new@example.com": week | change}))
+    assert codex.AccountIndex(tmp_path).week(NOW) is None
+    assert "reading saved Codex meters" in caplog.text
+
+
+def test_a_saved_meter_of_the_right_types_is_read(tmp_path):
+    _signed_in(tmp_path, "new@example.com")
+    week = {"used": 4, "resets_at": (NOW + timedelta(days=6)).strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro",
+            "captured_at": "2026-01-01T00:00:00.000Z"}
+    (tmp_path / "cockpit-usage.json").write_text(json.dumps({"new@example.com": week}))
+    assert codex.AccountIndex(tmp_path).week(NOW)["used"] == 4
+
+
+def test_a_bad_saved_meter_leaves_the_other_accounts_readings(tmp_path, caplog):
+    _signed_in(tmp_path, "new@example.com")
+    week = {"used": 4, "resets_at": (NOW + timedelta(days=6)).strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro",
+            "captured_at": "2026-01-01T00:00:00.000Z"}
+    (tmp_path / "cockpit-usage.json").write_text(json.dumps({
+        "new@example.com": week, "old@example.com": week | {"resets_at": 7}, "odd@example.com": "soon",
+    }))
+    account = codex.AccountIndex(tmp_path)
+    assert account.week(NOW)["used"] == 4
+    assert set(account._weeks) == {"new@example.com"}
+    assert "skipped 2" in caplog.text
+
+
+def test_a_meter_cache_that_cannot_be_written_keeps_the_reading(tmp_path, monkeypatch, caplog):
+    _signed_in(tmp_path, "new@example.com")
+    account = codex.AccountIndex(tmp_path)
+    monkeypatch.setattr(codex, "ask_limits", lambda home, command: _answer(4.0, NOW + timedelta(days=6)))
+
+    def refuse(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(codex.tempfile, "NamedTemporaryFile", refuse)
+    account.ask("codex", NOW)
+    assert account.week(NOW)["used"] == 4.0
+    assert "saving Codex meters" in caplog.text

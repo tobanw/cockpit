@@ -497,14 +497,14 @@ def update_tools_forever() -> None:
 
 
 def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
-    """Commands the user ran from a step stop when the server does; tell their sessions at startup."""
+    """Check commands left unfinished across a restart and tell their sessions what is known."""
     conn = db.connect(config.DB_PATH)
     try:
         message_ids = commands.interrupted(conn, config.setup().checkouts)
     finally:
         conn.close()
     for message_id in message_ids:
-        log.warning("a command run stopped when the server restarted; telling its session with message %s", message_id)
+        log.warning("a command run survived or has an unknown outcome after restart; telling its session with message %s", message_id)
         deliverer.start(f"send-{message_id}", deliverer.send, message_id)
 
 
