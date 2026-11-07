@@ -439,6 +439,19 @@ def test_a_saved_meter_of_the_right_types_is_read(tmp_path):
     assert codex.AccountIndex(tmp_path).week(NOW)["used"] == 4
 
 
+def test_a_bad_saved_meter_leaves_the_other_accounts_readings(tmp_path, caplog):
+    _signed_in(tmp_path, "new@example.com")
+    week = {"used": 4, "resets_at": (NOW + timedelta(days=6)).strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro",
+            "captured_at": "2026-01-01T00:00:00.000Z"}
+    (tmp_path / "cockpit-usage.json").write_text(json.dumps({
+        "new@example.com": week, "old@example.com": week | {"resets_at": 7}, "odd@example.com": "soon",
+    }))
+    account = codex.AccountIndex(tmp_path)
+    assert account.week(NOW)["used"] == 4
+    assert set(account._weeks) == {"new@example.com"}
+    assert "skipped 2" in caplog.text
+
+
 def test_a_meter_cache_that_cannot_be_written_keeps_the_reading(tmp_path, monkeypatch, caplog):
     _signed_in(tmp_path, "new@example.com")
     account = codex.AccountIndex(tmp_path)
