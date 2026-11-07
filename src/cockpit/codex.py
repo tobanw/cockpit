@@ -357,6 +357,9 @@ class AccountIndex:
             saved = json.loads(self._weeks_path.read_text())
             if not isinstance(saved, dict) or any(
                 not isinstance(week, dict) or not {"used", "resets_at", "plan", "captured_at"} <= week.keys()
+                or isinstance(week["used"], bool) or not isinstance(week["used"], int | float)
+                or not isinstance(week["captured_at"], str)
+                or datetime.fromisoformat(week["resets_at"]).tzinfo is None
                 for week in saved.values()
             ):
                 raise ValueError("unexpected weekly meter shape")
@@ -368,15 +371,19 @@ class AccountIndex:
             return {}
 
     def _save_weeks(self) -> None:
-        """Replace the private meter cache atomically, preserving each account's reading."""
-        with tempfile.NamedTemporaryFile(mode="w", dir=self.home, prefix=".cockpit-usage-", delete=False) as handle:
-            temporary = Path(handle.name)
-            try:
-                json.dump(self._weeks, handle)
-                handle.close()
-                temporary.replace(self._weeks_path)
-            finally:
-                temporary.unlink(missing_ok=True)
+        """Replace the private meter cache atomically, preserving each account's reading. A cache that cannot be
+        written costs only the reading after a restart: the other accounts are still asked."""
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", dir=self.home, prefix=".cockpit-usage-", delete=False) as handle:
+                temporary = Path(handle.name)
+                try:
+                    json.dump(self._weeks, handle)
+                    handle.close()
+                    temporary.replace(self._weeks_path)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        except OSError as exc:
+            log.error("saving Codex meters in %s failed: %s", self.home.name, type(exc).__name__)
 
     def _latest_week(self) -> None:
         """The latest weekly meter, from the end of the newest session files, while the full count reads the

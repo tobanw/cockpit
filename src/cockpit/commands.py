@@ -112,11 +112,16 @@ def execute(
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-            conn.execute("UPDATE command_runs SET process_id = ? WHERE id = ?", (process.pid, run_id))
         except Exception as exc:
             log.exception("command run %s did not start", run_id)
             process = None
             note = f"Cockpit could not run it: {exc}"
+        else:
+            # The command the user pressed Run on is running: a failed note of its id does not stop it or lose its result.
+            try:
+                conn.execute("UPDATE command_runs SET process_id = ? WHERE id = ?", (process.pid, run_id))
+            except Exception:
+                log.exception("command run %s: recording its process id failed", run_id)
         # Delivery can wait for a session to start. Drain the pipe meanwhile so a command that prints more than
         # the pipe holds keeps running while its start message is being delivered.
         tail = _Tail(process) if process is not None else None
