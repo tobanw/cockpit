@@ -156,7 +156,7 @@ check("P4: Take back expires during hover", async () => {
   let now = 1000, next = 0;
   const button = {disabled:false};
   const toast = {hidden:false, matches: () => true, querySelector: () => button};
-  const w = world({ ui: {toastShown:3}, document: {getElementById: () => toast},
+  const w = world({ ui: {toastShown:3, clockOffset:0}, document: {getElementById: () => toast},
     Date: {now: () => now, parse: Date.parse}, api: async () => ({take_back_until:new Date(61000).toISOString()}),
     setTimeout: (fn, ms) => { timers.set(++next, {fn, at:now + ms}); return next; },
     clearTimeout: (id) => timers.delete(id) });
@@ -168,6 +168,37 @@ check("P4: Take back expires during hover", async () => {
   for (const timer of [...timers.values()]) if (timer.at <= now) timer.fn();
   assert.equal(button.disabled, true, "hover leaves expired Take back enabled");
   assert.equal(toast.hidden, false, "expiry hides unsent follow-up text");
+});
+
+check("P4: Take back counts on the server's clock when this device's clock is ahead", async () => {
+  const timers = new Map();
+  let now = 500000, next = 0;
+  const button = {disabled:false};
+  const toast = {hidden:false, matches: () => true, querySelector: () => button};
+  // The server says 1000 while this device says 500000.
+  const w = world({ ui: {toastShown:3, clockOffset:1000 - 500000}, document: {getElementById: () => toast},
+    Date: {now: () => now, parse: Date.parse}, api: async () => ({take_back_until:new Date(61000).toISOString()}),
+    setTimeout: (fn, ms) => { timers.set(++next, {fn, at:now + ms}); return next; },
+    clearTimeout: (id) => timers.delete(id) });
+  w.run(part("app.js", "function holdMessage(mark)", "// This box belongs"));
+  w.run('const mark = {id:9,notice:3};');
+  await w.run("holdMessage(mark)");
+  for (const timer of [...timers.values()]) if (timer.at <= now) timer.fn();
+  assert.equal(button.disabled, false, "a device clock ahead ends Take back at once");
+  now += 60000;
+  for (const timer of [...timers.values()]) if (timer.at <= now) timer.fn();
+  assert.equal(button.disabled, true, "Take back outlasts the server's deadline");
+});
+
+check("P1: a refused edit whose stored body cannot be read still gives its notice", async () => {
+  for (const [url, body] of [["/api/goals", "{not json"], ["/api/goals", "{}"], ["/api/inbox-settings", "{}"]]) {
+    const w = replayWorld();
+    w.context.entry = { path: url, method: "PUT", body, at: Date.now(), words: null };
+    await w.run('sendOne("edit", entry)');
+    const notice = w.events.find((event) => event.type === "cockpit:not-sent");
+    assert.ok(notice, "an unreadable edit has no notice");
+    assert.ok(notice.detail.message.includes(body), "the notice loses the raw edit");
+  }
 });
 
 (async () => {

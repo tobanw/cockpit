@@ -426,8 +426,13 @@
   function notSent(entry, reason) {
     const name = editName(entry);
     if (name) {
-      const body = JSON.parse(entry.body);
-      const text = entry.path === "/api/goals" ? body.texts.join("\n") : [...body.rules, body.sources].join("\n");
+      let text = entry.body;
+      try {
+        const body = JSON.parse(entry.body);
+        text = entry.path === "/api/goals" ? body.texts.join("\n") : [...body.rules, body.sources].join("\n");
+      } catch (failure) {
+        logError("reading an edit refused after a reload", failure);
+      }
       try {
         localStorage.setItem(`cockpit.unsaved:${entry.path}`, entry.body);
       } catch (failure) {

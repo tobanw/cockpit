@@ -3170,16 +3170,16 @@ function holdWhileNoticeStays(shown, mark) {
   }, FOLLOW_HOLD_MS);
 }
 function holdMessage(mark) {
-  if (typeof mark.id !== "number" || (mark.takeBackUntil && mark.takeBackUntil <= Date.now())) return;
+  if (typeof mark.id !== "number" || (mark.takeBackUntil && mark.takeBackUntil <= Date.now() + ui.clockOffset)) return;
   return api("POST", `/api/messages/${mark.id}/hold`).then((message) => takeBackDeadline(mark, message))
     .catch((error) => logError("hold message", error));
 }
-// Take back follows the server's deadline even while hover or a follow-up pauses the notice timer.
+// Take back follows the server's deadline, on the server's clock, even while hover or a follow-up pauses the notice timer.
 function takeBackDeadline(mark, message) {
   clearTimeout(mark.takeBackTimer);
-  mark.takeBackUntil = Date.parse(message.take_back_until) || Date.now();
+  mark.takeBackUntil = Date.parse(message.take_back_until) || Date.now() + ui.clockOffset;
   const expire = () => {
-    if (Date.now() < mark.takeBackUntil) return;
+    if (Date.now() + ui.clockOffset < mark.takeBackUntil) return;
     if (ui.toastWaiting?.id === mark.notice) {
       ui.toastWaiting.setups.push(expire);
       return;
@@ -3191,7 +3191,7 @@ function takeBackDeadline(mark, message) {
       button.title = "The message is no longer held for Take back.";
     }
   };
-  mark.takeBackTimer = setTimeout(expire, Math.max(0, mark.takeBackUntil - Date.now()));
+  mark.takeBackTimer = setTimeout(expire, Math.max(0, mark.takeBackUntil - (Date.now() + ui.clockOffset)));
 }
 // This box belongs to the notice and has no stored draft. Leaving asks while it holds words still being written.
 addEventListener("beforeunload", (event) => {
@@ -10777,12 +10777,13 @@ function goalsDialog() {
 // The editor holds the list as it now stands, or the words of a save the server refused.
 function openGoalsEditor() {
   const dialog = goalsDialog();
-  const recovered = readStored("cockpit.unsaved:/api/goals", null);
+  const stored = readStored("cockpit.unsaved:/api/goals", null);
+  const recovered = Array.isArray(stored?.texts) ? stored.texts.join("\n") : null;
   const field = h("textarea", {
     class: "field goals-field", rows: 8, spellcheck: "true", "aria-label": "Your priorities, one per line",
     placeholder: "What matters in your work now? One priority per line, most important first.",
   });
-  field.value = ui.goalsUnsaved ?? recovered?.texts.join("\n") ?? drawn(ui.state).goals.map((goal) => goal.text).join("\n");
+  field.value = ui.goalsUnsaved ?? recovered ?? drawn(ui.state).goals.map((goal) => goal.text).join("\n");
   const close = () => dialog.close();
   const save = () => {
     close();
@@ -10842,7 +10843,8 @@ async function openInboxSettings() {
   }
   const draft = structuredClone(settings);
   const recovered = readStored("cockpit.unsaved:/api/inbox-settings", null);
-  if (recovered && !ui.inboxUnsaved && !ui.inboxNext && !ui.inboxSaving) {
+  if (Array.isArray(recovered?.rules) && typeof recovered.sources === "string"
+    && !ui.inboxUnsaved && !ui.inboxNext && !ui.inboxSaving) {
     draft.rules.points = recovered.rules;
     draft.sources.text = recovered.sources;
   }

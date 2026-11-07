@@ -179,3 +179,30 @@ def test_long_delivery_uses_stdin_and_preserves_the_full_text(
     assert result.returncode == 0
     assert result.stdout.split("\n", 1)[1] == text
     assert text not in seen
+
+
+def test_a_process_id_that_cannot_be_recorded_keeps_the_command_and_its_result(world: World, tmp_path: Path) -> None:
+    command = "echo finished"
+    put_item(world, key="note:tasks", sessions=[SESSION_A])
+    step = put_step(world, item_key="note:tasks", command={
+        "run": command, "cwd": str(tmp_path), "explain": "Say it finished.",
+    })["step"]
+    conn = db.connect(world.db_path)
+    try:
+        run_id = conn.execute(
+            "INSERT INTO command_runs (step_id, session_id, command_text, cwd, started_at) VALUES (?, ?, ?, ?, ?)",
+            (step["id"], SESSION_A, command, str(tmp_path), db.now_iso()),
+        ).lastrowid
+        assert run_id is not None
+        conn.execute(
+            "CREATE TRIGGER refuse_process_id BEFORE UPDATE OF process_id ON command_runs "
+            "WHEN NEW.process_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+        conn.commit()
+        commands.execute(world.db_path, tmp_path, run_id, 0, lambda message_id: None)
+        run = store.get_run(conn, run_id)
+        assert run["exit_code"] == 0
+        assert "finished" in run["output"]
+        assert "could not run" not in run["output"]
+    finally:
+        conn.close()
