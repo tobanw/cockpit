@@ -33,6 +33,54 @@ function commentsWorld(write) {
 const tests = [];
 const check = (name, body) => tests.push([name, body]);
 
+function draftWorld(write) {
+  const recovered = [], stale = [];
+  const w = world({ write, draw: noop, onChange: noop, onUnsaved: (draft) => recovered.push(draft),
+    onStale: (text) => stale.push(text), page: { id: 9, revision: 1 }, stepId: null });
+  w.run('let draft = {anchor:{quote:"original"},text:"original comment"}; let saving = false, error = "", detached = false, writes = 0, comments = [], activeId = 1;');
+  w.run(part("page-comments.js", "    function cancelDraft()", "    async function remove(comment)"));
+  return { ...w, recovered, stale };
+}
+
+check("a completed comment save preserves a replacement draft", async () => {
+  const request = gate();
+  const w = draftWorld(() => request.promise);
+  const saving = w.run("save()");
+  w.run('cancelDraft(); draft = {anchor:{quote:"replacement"},text:""};');
+  request.resolve({ id: 1 });
+  await saving;
+  assert.equal(w.run("draft.anchor.quote"), "replacement");
+  assert.equal(w.run("comments[0].id"), 1);
+  assert.equal(w.run("saving"), false);
+});
+
+check("a refused canceled save leaves later drafts and recovery alone", async () => {
+  for (const replacement of [false, true]) {
+    const request = gate();
+    const w = draftWorld(() => request.promise);
+    const saving = w.run("save()");
+    w.run("cancelDraft(); detached = true;");
+    if (replacement) w.run('draft = {anchor:{quote:"replacement"},text:""};');
+    request.reject(Object.assign(new Error("changed since selection"), { status: 409 }));
+    await saving;
+    assert.deepEqual(w.recovered, []);
+    assert.deepEqual(w.stale, []);
+    assert.equal(w.run("error"), "");
+    assert.equal(w.run("saving"), false);
+  }
+});
+
+check("a refused uncanceled save still recovers the original comment", async () => {
+  const request = gate();
+  const w = draftWorld(() => request.promise);
+  const saving = w.run("save()");
+  w.run("detached = true;");
+  request.reject(new Error("refused"));
+  await saving;
+  assert.equal(w.recovered[0].anchor.quote, "original");
+  assert.equal(w.recovered[0].text, "original comment");
+});
+
 for (const action of ["sendToItem", "addAsItem"]) {
   check(`${action} reads the rebuilt column after waiting`, async () => {
     const deletion = gate(), sent = [];
@@ -147,6 +195,73 @@ check("usage measures reject inherited names from the URL and storage", () => {
   }
 });
 
+check("usage keeps a refused account choice on show through redraws until one saves", async () => {
+  let shown = [], answer = { response: { ok: false, status: 400 }, data: { detail: "no such account" } };
+  const w = world({ holdLeave: noop, TRY_MS: 30000, load: noop, render: () => w.run("draw()"),
+    sendAction: async () => answer, h: (tag, props) => ({ tag, ...props }),
+    document: { querySelectorAll: () => [], getElementById: () => ({ addEventListener: noop, replaceChildren: (...children) => { shown = children; } }) },
+    ui: { data: { unpriced_models: [] } } });
+  for (const name of ["renderLimits", "renderDaily", "fill", "lede", "renderTotals", "renderWhere", "renderMisses", "renderModels",
+    "renderSessions", "renderSkills", "renderOrigins", "renderSessionKinds", "renderTop", "renderCodex", "dollars"]) w.context[name] = noop;
+  w.run(part("usage.js", "let preferring =", "// The weekly resets inside the period"));
+  w.run(part("usage.js", "function draw()", "// A load started after this one"));
+  await w.run('prefer("work", 60)');
+  w.run("draw()");
+  assert.deepEqual(shown.map((banner) => banner.text), ["The choice did not save: no such account"], "a redraw wiped the error");
+  answer = { response: { ok: true, status: 200 }, data: {} };
+  await w.run('prefer("work", 60)');
+  w.run("draw()");
+  assert.deepEqual(shown, []);
+});
+
+check("usage keeps a refused account choice on show when the figures then fail to load", async () => {
+  let shown = [];
+  const layout = { classList: { toggle: noop, remove: noop }, querySelectorAll: () => [] };
+  const w = world({ holdLeave: noop, TRY_MS: 30000, render: noop, h: (tag, props) => ({ tag, ...props }),
+    sendAction: async () => ({ response: { ok: false, status: 400 }, data: { detail: "no such account" } }),
+    api: async () => { throw new Error("Cockpit is restarting"); }, Loading: { failed: noop },
+    clearTimeout: noop, setTimeout: noop, timer: null, POLL_MS: 0, COUNTING_MS: 0,
+    document: { querySelector: () => layout, getElementById: () => ({ addEventListener: noop, replaceChildren: (...children) => { shown = children; } }) },
+    ui: { data: null, loads: 0, period: "week", shownPeriod: "week", lineOn: false } });
+  w.run(part("usage.js", "let preferring =", "// The weekly resets inside the period"));
+  w.run(part("usage.js", "function showBanners(line)", "function linkTo("));
+  await w.run('prefer("work", 60)');
+  await w.run("load()");
+  assert.deepEqual(shown.map((banner) => banner.text),
+    ["The choice did not save: no such account", "Usage did not load: Cockpit is restarting"]);
+});
+
+// One poll fails, the next reads the same file as before: the red banner goes, for the spec with nothing open and with
+// an editor open, for the skills list and for the writing examples.
+check("the spec page drops its failed-read banner once a read of the unchanged file works", async () => {
+  const spec = { version: 1, unplaced_comments: [], blocks: [] };
+  const views = [
+    ["spec", { name: "the spec", api: "/api/spec" }, spec, false],
+    ["spec with an editor open", { name: "the spec", api: "/api/spec" }, spec, true],
+    ["skills", { list: true }, { skills: [], path: "skills", branch: "main" }, false],
+    ["writing", { writing: true }, [], false],
+  ];
+  for (const [view, DOC, file, open] of views) {
+    let shown = {}, down = false;
+    const w = world({ DOC, LOADING: { remove: noop }, placeHeld: noop, icon: noop, iconButton: noop, plural: noop,
+      h: (tag, props) => ({ tag, ...props }), fill: (id, ...nodes) => { shown[id] = nodes.flat(Infinity).filter(Boolean); },
+      render: () => w.run("renderBanner()"),
+      api: async () => { if (down) throw new Error("Cockpit is not answering"); return file; },
+      ui: { spec: null, fingerprint: "", editing: null, commenting: null, orphans: [], moved: false, held: null,
+        examples: [], openExamples: new Set(), removing: null } });
+    w.run(part("spec.js", "function anyOpen()", "function day(iso)"));
+    w.run(part("spec.js", "function renderBanner()", "// A comment whose part"));
+    await w.run("load()");
+    if (open) w.context.ui.editing = "block-1";
+    down = true;
+    await w.run("load()");
+    assert.equal(shown.banner.length, 1, `${view}: the failed read showed no banner`);
+    down = false;
+    await w.run("load()");
+    assert.deepEqual(shown.banner, [], `${view}: the failed-read banner stayed after a good read`);
+  }
+});
+
 check("duplicate Delete shares one request, including across column redraws", async () => {
   const held = gate();
   let requests = 0;
@@ -187,13 +302,14 @@ for (const action of ["run", "allow"]) {
   check(`${action}: Take back waits for the press and skips a refused press`, async () => {
     for (const refused of [false, true]) {
       const held = gate(), requests = [];
-      const ui = { busy: new Set(), inFlight: new Map(), removedByUser: new Map(), leftAt: new Map(),
+      const ui = { busy: new Set(), inFlight: new Map(), removedByUser: new Map(), tookAway: new Map(), leftAt: new Map(),
         state: {}, sendCount: 0, sent: new Map() };
-      const w = world({ ui, document: { querySelector: () => null },
+      const w = world({ ui, performance, document: { querySelector: () => null },
         followQueue: noop, flightStart: noop, flyToAgents: noop, holdLeave: noop,
         refresh: async () => {}, toast: noop, choicesSaved: async () => {}, afterTimerPresses: async () => {},
         backKey: () => "reply", actToast: noop, tookBack: noop, refused: (_text, error) => error,
         ACTION_REFUSALS: { return: "Not taken back" },
+        wordReads: new Map(),
         optimistic: async (apply, work) => work(),
         api: async (_method, url) => { requests.push(url); await held.promise; return {}; },
         apiWritten: async (_method, url) => { requests.push(url); return { stopped: true }; },
@@ -201,6 +317,7 @@ for (const action of ["run", "allow"]) {
       w.run(part("app.js", "async function run(key, work, success)", "// Optimistic changes:"));
       w.run(part("app.js", "function act(step, action, body", "  actToast(step, action, body, acting, outcome);") + "return acting; }");
       w.run(part("app.js", "function pressStepButton(", "function runCommand("));
+      w.run(part("app.js", "function takenByUser(id)", "// A held step missing from the state"));
       w.run('const step = {id:7,target:{session_id:"session"}};');
       const press = w.run(`pressStepButton(step, "${action}", {}, "Go", "Refused", null, null)`);
       await tick();
@@ -221,6 +338,7 @@ check("lightbox pauses page shortcuts and Escape closes it", () => {
   const w = world({
     document: {
       addEventListener: (type, handler) => { assert.equal(type, "keydown"); keydown = handler; },
+      documentElement: { classList: { contains: () => false } },
       querySelector: (selector) => selector.startsWith("[data-key=") ? {} : null,
       getElementById: (id) => id === "lightbox" ? lightbox : { getBoundingClientRect: () => ({ top: 100, bottom: 400 }) },
     },
@@ -235,6 +353,7 @@ check("lightbox pauses page shortcuts and Escape closes it", () => {
     window: { innerHeight: 800, getSelection: () => null },
     header: { getBoundingClientRect: () => ({ bottom: 50 }) },
     catchingUp: () => false,
+    nextVeiled: () => false,
   });
   w.run(part("app.js", 'document.addEventListener("keydown", (event) => {', 'for (const type of ["pointerdown", "focusin"])'));
   const press = (key) => keydown({ key, target: {}, preventDefault: noop });

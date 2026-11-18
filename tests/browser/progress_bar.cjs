@@ -6,9 +6,9 @@
 // - Your time on Board explains the check and the correction in words.
 // Saves a screenshot of the bar per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. The correction is added to the page's state responses in the browser, so the check does
-// not depend on how many finished items the copied database holds. Prints one line per check and exits 1 when one
+// not depend on how many finished items the synthetic database holds. Prints one line per check and exits 1 when one
 // failed.
 //
 // Usage, from the checkout: node tests/browser/progress_bar.cjs
@@ -18,7 +18,7 @@
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder, screenshotRedrawn } = require("./work.cjs");
+const { workFolder, screenshotRedrawn, fullState } = require("./work.cjs");
 
 // Browser dependencies can be selected through the environment (README.md).
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
@@ -53,9 +53,9 @@ async function main() {
     for (const width of [1280, 390]) {
       for (const [name, correction, fill, words] of [
         ["as given", null, 60, "Your part: medium, 60% behind you"],
-        ["corrected", { items: 4, estimates: 11, median_gap: 25, median_off: 30 }, 35,
+        ["corrected", { items: 4, estimates: 10, median_gap: 25, median_off: 30 }, 35,
           "Your part: medium, 35% behind you"],
-        ["corrected, stopping at 0", { items: 3, estimates: 9, median_gap: 80, median_off: 80 }, 0,
+        ["corrected, stopping at 0", { items: 3, estimates: 10, median_gap: 80, median_off: 80 }, 0,
           "Your part: medium, 0% behind you"],
       ]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark" });
@@ -66,10 +66,10 @@ async function main() {
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
         await page.route("**/api/state*", async (route) => {
-          const response = await route.fetch();
-          const body = await response.json();
+          const full = await fullState(route);
+          const body = await full.response.json();
           body.progress_correction = correction;
-          await route.fulfill({ response, json: body });
+          await route.fulfill({ ...full, json: body });
         });
         await page.goto(`${info.origin}/classic`);
         const bar = page.locator(`[data-step="${step.id}"] a.size-bar:visible`).first();

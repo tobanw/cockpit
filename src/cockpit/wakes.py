@@ -168,13 +168,20 @@ def message_text(wake: Wake) -> str:
     )
 
 
-def _checkout(item: dict[str, Any], wait: dict[str, Any], checkouts_dir: Path) -> str:
-    """Where a new session for the item starts: the checkout named like its project, or like the repository of a
-    pull request its wait checks or it links, else the checkouts folder."""
+def _checkout(conn: sqlite3.Connection, item: dict[str, Any], wait: dict[str, Any], checkouts_dir: Path) -> str:
+    """Where a new session for the item starts: its project's own checkout (SPEC SESSION-24), else the checkout
+    named like its project, or like the repository of a pull request its wait checks or it links, else the
+    checkouts folder."""
+    places = store.checkouts(conn, checkouts_dir)
+    own = store.project_checkout(conn, item["project"])
+    if own is not None and own in places:
+        return own
     refs = [_ref(url) for url in (wait.get("check") or {}).get("pulls", [])] + stages.pull_refs(item)
     names = [item["project"] or ""] + [ref.split("#")[0].split("/")[1] for ref in refs]
-    places = {Path(place).name.casefold(): place for place in store.checkouts(checkouts_dir)}
-    found = next((places[name.casefold()] for name in names if name and name.casefold() in places), None)
+    # Only the folder's own checkouts match by name, as on the page (defaultCheckout); a project's deeper checkout
+    # serves only its own project.
+    named = {Path(place).name.casefold(): place for place in places if Path(place).parent == checkouts_dir}
+    found = next((named[name.casefold()] for name in names if name and name.casefold() in named), None)
     if found is None:
         log.error("no checkout for item %s (project %r) under %s; its new session starts there",
                   item["id"], item["project"], checkouts_dir)
@@ -184,15 +191,17 @@ def _checkout(item: dict[str, Any], wait: dict[str, Any], checkouts_dir: Path) -
 
 def announce(conn: sqlite3.Connection, wake: Wake, checkouts_dir: Path, now: datetime) -> int | None:
     """Queue the message to the item's session and note the wake; returns the message's id, or None when the wait
-    changed or the item closed meanwhile."""
+    changed or the item closed meanwhile, or an earlier wake-up on the item still waits for a place."""
     with db.transaction(conn):
         item = store.get_item(conn, wake.item["id"])
         if item["archived"] or item["stage"] == "done" or wake.wait not in item["waiting_on"]:
             return None
+        if store.wake_waits_for_place(conn, item["id"]):
+            return None
         session = store.target_session(conn, item["id"], None)
         target: dict[str, Any] = {"item_id": item["id"]}
         if session is None:
-            target["new_cwd"] = _checkout(item, wake.wait, checkouts_dir)
+            target["new_cwd"] = _checkout(conn, item, wake.wait, checkouts_dir)
         message = store.create_message(conn, "cockpit", message_text(wake), target, checkouts_dir)
         conn.execute(
             "INSERT INTO wakes (item_id, wait, woke_at) VALUES (?, ?, ?)"

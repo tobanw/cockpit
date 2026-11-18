@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from cockpit import auth, config, emergency, machine, resets, sessions, sidechat
+from cockpit import auth, config, emergency, machine, resets, sessions, sidechat, snooze_words
 from tests.conftest import COOKIE_KEY, EMAIL
 
 
@@ -18,13 +18,11 @@ def test_preview_reads_only_temporary_records_and_checkout_sources(tmp_path, mon
     spec = importlib.util.spec_from_file_location("browser_fixture", root / "tests/browser/serve_slow.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    for target, names in (
-        (config, ("SETUP_PATH", "DB_PATH", "CLAUDE_SETTINGS", "CLAUDE_RATE_LIMITS", "ACCOUNTS", "CODEX_HOMES")),
-        (sessions, ("PROJECTS_DIR",)), (emergency, ("STATE_PATH", "OUTPUT_DIR")),
-        (resets, ("known",)), (sidechat, ("ask_copy",)),
-    ):
-        for name in names:
-            monkeypatch.setattr(target, name, getattr(target, name))
+    # serve replaces settings and functions of these modules by assignment, so the test ends with each as it found it.
+    for target in (config, sessions, emergency, resets, sidechat, snooze_words):
+        for name, value in list(vars(target).items()):
+            if not name.startswith("__"):
+                monkeypatch.setattr(target, name, value)
     monkeypatch.setattr(module.spend, "refresh_forever", lambda *args: None)
     monkeypatch.setattr(machine, "read", dict)
     apps = []

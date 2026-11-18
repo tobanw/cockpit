@@ -151,9 +151,10 @@ async function seed(info, work) {
   const names = ["reorder", "timer", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow",
     "complete", "redo", "closing", "close"];
   // The fixture database's open steps are snoozed, so this run's steps take the user's places.
-  const copied = await user("GET", "/api/state");
-  await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
-  await Promise.all(names.map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
+  const initial = await user("GET", "/api/state");
+  await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  // The rival's item gets its step only in the Resorted press.
+  await Promise.all([...names, "rival"].map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
   const extra = {
     timer: { body: "Instant test body: its card's clock has the timer's play." },
     run: { command: { run: "true", cwd: work, explain: "Does nothing." } },
@@ -173,9 +174,10 @@ async function seed(info, work) {
   await user("POST", `/api/steps/${steps.reorder}/timer/start`);
   await Promise.all(names.slice(1).map(put));
   // A second open step on these items, so their key is Done or Archive, not the last step's finish panel (CONTROL-15).
+  // It is a permission ask: an item shows one card at a time (SPEC NEXT-55), and a permission ask is not a card.
   await Promise.all(["archive", "undo"].map((name) => agent("POST", "/api/steps", {
     item_key: `note:instant-${run}-${name}`, need: `instant-${name}-other-${run}`, ask: `Instant test: ${name}, other step`, score: 1,
-    session_id: SESSION_B,
+    session_id: SESSION_B, permission: { list: "allow", rule: `Bash(echo instant-${name}-other-${run}:*)` },
   })));
   const requests = {};
   await Promise.all(["allow", "deny"].map(async (name) => {
@@ -386,10 +388,11 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   // Resorted (NEXT-16): the step the user is on keeps its place when another step ranks above it, and shows
   // Resorted; a press puts it in its ranked place and Next up shows the highest-ranked step. The queue goes by the
-  // sweeper's score (RANK-18): a new step scores above it, and enough above the others to take a place.
+  // sweeper's score (RANK-18): a new step scores above it, and enough above the others to take a place. The new step
+  // is on an item of its own, as an item shows one card at a time (SPEC NEXT-55).
   await control("Resorted", async () => {
     await call(info.origin, AGENT, "POST", "/api/steps", {
-      item_key: `note:instant-${run}-reorder`, need: `instant-rival-${run}`, ask: "Instant test: rival", score: 100, session_id: SESSION_B,
+      item_key: `note:instant-${run}-rival`, need: `instant-rival-${run}`, ask: "Instant test: rival", score: 100, session_id: SESSION_B,
     });
     // The Resorted key sits on the card's top edge, before the card in #next.
     const button = "#next .resorted-pin .reorder";
@@ -598,19 +601,25 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Priorities are one line; Save in its editor writes the list.
+  // Priorities are one line; Save in Priorities and inbox, which opens in the card's place, writes the list.
   const goal = `Instant test goal ${run}`;
   await control("Priorities: Save", async () => {
+    await page.locator("#settings-view .settings-card").waitFor({ state: "detached" });
     await page.locator("#goals .goals-box").click();
-    await page.locator("#goals-dialog textarea").fill(goal);
-    await press("Priorities: Save", page.locator("#goals-dialog button[type=submit]"),
+    await page.locator("#settings-view .goal-entry-text").first().waitFor();
+    await page.locator("#settings-view .goal-entry").evaluateAll((items) => items.slice(1).forEach((item) => item.querySelector(".inbox-remove").click()));
+    await page.locator("#settings-view .goal-entry-text").first().fill(goal);
+    await press("Priorities: Save", page.locator("#settings-view button[type=submit]"),
       "window.__live('#goals .goals-text')[0]?.innerText.trim() === arg.goal", { goal });
   });
   await settle();
   await control("Priorities: Save empty", async () => {
+    await page.locator("#settings-view .settings-card").waitFor({ state: "detached" });
     await page.locator("#goals .goals-box").click();
-    await page.locator("#goals-dialog textarea").fill("");
-    await press("Priorities: Save empty", page.locator("#goals-dialog button[type=submit]"),
+    await page.locator("#settings-view .goal-entry-text").first().waitFor();
+    await page.locator("#settings-view .goal-entry").evaluateAll((items) => items.slice(1).forEach((item) => item.querySelector(".inbox-remove").click()));
+    await page.locator("#settings-view .goal-entry-text").first().fill("");
+    await press("Priorities: Save empty", page.locator("#settings-view button[type=submit]"),
       "window.__live('#goals .goals-text')[0]?.innerText.trim() === '[empty]'", {});
   });
   await settle();

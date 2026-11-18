@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
-from cockpit import cli, db, patterns, sweeper
+from cockpit import cli, db, patterns, store, sweeper
 from tests.conftest import ORIGIN, SESSION_A, World
 from tests.test_sweeper import age_everything, iso, run_sql, wake
 
@@ -42,7 +42,7 @@ def test_a_wake_up_asks_for_a_full_sweep_until_one_finishes_and_a_light_finish_w
     light_wake = wake(world, lambda session_id: True)
     assert 'run a light sweep (section "Sweep")' in light_wake["text"]
 
-    assert 'run a quick sweep (section "Fill")' in sweeper.fill_text(False)
+    assert 'run a quick sweep (section "Fill")' in sweeper.fill_text(False, datetime.now(UTC))
 
     # The full sweep's finish falls out of the window.
     old = iso(datetime.now(UTC) - timedelta(hours=patterns.FULL_SWEEP_HOURS, minutes=1))
@@ -50,7 +50,7 @@ def test_a_wake_up_asks_for_a_full_sweep_until_one_finishes_and_a_light_finish_w
     assert finish(world, "Light: one more")["warning"].startswith("no full sweep finished")
     conn = db.connect(world.db_path)
     try:
-        assert "run a full sweep (none finished" in sweeper.wake_text(conn, [], datetime.now(UTC))
+        assert "run a full sweep (none finished" in sweeper.wake_text(conn, sweeper.Wake([], None), datetime.now(UTC))
     finally:
         conn.close()
     monkeypatch.setattr(cli, "call", lambda method, path, body, agent: {"warning": "no full sweep finished"})
@@ -73,7 +73,7 @@ def test_a_due_full_sweep_wakes_the_sweeper_on_a_quiet_board_while_the_user_look
     assert 'run a full sweep (none finished in the last 3 hours) (section "Sweep")' in message["text"]
     # Its session took it but ran no full sweep: the next wake waits the slow gap.
     world.deliverer.send(message["id"])
-    sent = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_IN_MINUTES + 1))
+    sent = iso(datetime.now(UTC) - timedelta(minutes=store.CHECK_IN_MINUTES + 1))
     run_sql(world, "UPDATE messages SET created_at = ?, sent_at = ?", (sent, sent))
     assert wake(world, lambda session_id: True) is None
     run_sql(world, "UPDATE kv SET value = ? WHERE key = 'sweep_launched_at'", (json.dumps(old),))

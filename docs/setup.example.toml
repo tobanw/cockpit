@@ -26,13 +26,14 @@ skills_repo = "~/dev/cockpit"
 skills_folder = "src/cockpit/skills"
 skills_branch = "main"
 
-# Optional branch used by `cockpit deploy` for a macOS service installation.
+# Optional branch that `cockpit deploy` installs before it restarts the service: the macOS
+# LaunchAgent, or on Linux the systemd user service in ~/.config/systemd/user/cockpit.service.
 # Omit or leave empty to disable that command. This branch must match the checkout.
 # deploy_branch = "main"
 
 # Optional: Claude accounts taken out of use for good, by name. New work stops going to them, the page stops
 # mentioning them, and their stopped sessions resume on the default account.
-# retired_accounts = ["work"]
+# retired_accounts = ["spare"]
 
 # Command for opening a Claude session in your terminal. {session} is its ID.
 attach = "cockpit attach {session}"
@@ -52,3 +53,16 @@ last_use = {}
 # Create a Google OAuth web application client with redirect URI
 # <origin>/auth/google/callback. Store its JSON privately at
 # ~/.config/cockpit/google-oauth-client.json (chmod 600).
+#
+# To let the user make pages public, give those pages an address of their own,
+# a different host from origin. Leaving this out keeps every page private.
+# docs/TECH.md says what its reverse proxy site should hold.
+# public_origin = "https://pages.example.com"
+
+# A second machine that runs the slow commands sessions hand to `cockpit-offload`, such as full test suites, so this
+# machine's cores stay with the sessions. It needs the same user and home folder, and this machine's tools at the
+# same paths: scripts/offload-host.sh HOST copies them. host is a host name from ~/.ssh/config; repos are the main
+# checkouts whose commands may go there, each with all its worktrees. Leave this table out to run everything here.
+# [offload]
+# host = "build-box"
+# repos = ["~/dev/cockpit"]

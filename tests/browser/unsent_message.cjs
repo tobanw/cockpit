@@ -17,7 +17,7 @@
 const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
 const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
@@ -48,7 +48,7 @@ async function main() {
     const cookie = `${info.name}=${info.value}`;
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
     const step = state.queue[0];
-    if (!step) throw new Error("no step in the copy's queue");
+    if (!step) throw new Error("no step in the fixture's queue");
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
@@ -76,7 +76,7 @@ async function main() {
     const currentText = await current.textContent();
     check("the full history's current exchange is the waiting message", currentText.includes(TEXT), currentText);
     check("its answer says it has not reached the session", currentText.includes("Not with the session yet"), currentText);
-    await card.screenshot({ path: path.join(work, "unsent-message.png") });
+    await screenshotRedrawn(card, { path: path.join(work, "unsent-message.png") });
 
     const sent = new Date().toISOString().replace(/\.\d+Z$/, "Z");
     sql(work, "UPDATE messages SET state = 'sent', sent_at = ?, waits_since = NULL WHERE text = ? AND state = 'queued'", [sent, TEXT]);

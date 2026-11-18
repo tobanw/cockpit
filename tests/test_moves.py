@@ -99,11 +99,36 @@ def test_find_session_raises_when_the_session_may_be_in_a_failed_list(
 
     monkeypatch.setattr(sessions.subprocess, "run", run)
     assert sessions.find_session((personal, work), {}, [], SESSION_A) is not None
-    with pytest.raises(subprocess.SubprocessError):
+    with pytest.raises(sessions.LookupFailed):
         sessions.find_session((personal, work), {}, [], SESSION_B)
     # A moved session may run on the account whose listing failed, whatever the other list says.
-    with pytest.raises(subprocess.SubprocessError):
+    with pytest.raises(sessions.LookupFailed):
         sessions.find_session((personal, work), {SESSION_A: Move("work", at(10))}, [], SESSION_A)
+
+
+def test_a_listing_that_times_out_is_a_warning_and_one_that_breaks_an_error(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    personal, work = claude_accounts
+    sign_in(work, "sam@work.test")
+    work_answer: dict[str, Any] = {}
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if f"CLAUDE_CONFIG_DIR={work.folder}" in command:
+            if work_answer["times_out"]:
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="daemon down")
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps([row(SESSION_A)]), stderr="")
+
+    monkeypatch.setattr(sessions.subprocess, "run", run)
+    for times_out, level in ((True, logging.WARNING), (False, logging.ERROR)):
+        work_answer["times_out"] = times_out
+        caplog.clear()
+        warnings: list[str] = []
+        listed, failed = sessions.list_sessions((personal, work), {}, warnings)
+        assert [session.session_id for session in listed] == [SESSION_A] and len(failed) == 1
+        assert any("work account's Claude sessions failed" in warning for warning in warnings)
+        assert [(r.levelno, r.name) for r in caplog.records] == [(level, "cockpit.sessions")]
 
 
 # Sign-in expiry
@@ -182,7 +207,7 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
     # Personal has more room per hour over its week, but its 5-hour window is at 95 %.
     found = {"personal": record(NOW, (95, 1), (10, 100), stamp), "work": record(NOW, (10, 4), (60, 30), stamp)}
     assert accounts.pick([personal, work], found, NOW, None, {})[0] == work
-    found["work"] = record(NOW, (92, 4), (60, 100), stamp)
+    found["work"] = record(NOW, (90, 4), (60, 100), stamp)
     account, why = accounts.pick([personal, work], found, NOW, None, {})
     # Both on course to run out: the one with the less full window and the sooner weekly reset.
     assert account == personal and why.startswith("it scores 0.0011 for new work")
@@ -264,7 +289,6 @@ def test_a_busy_session_names_what_keeps_it_busy(tmp_path: Path) -> None:
     assert busy("working", "idle", "idle", ["session_cron"], tmp_path).busy_with == ["a scheduled prompt or wakeup"]
     dialog = replace(busy("blocked", "idle", "blocked", [], tmp_path), needs="allow Bash")
     assert dialog.busy_with == ["a dialog that waits for an answer (allow Bash)"]
-    # The reminder session
     stale = busy("working", "idle", "idle", [], tmp_path)
     assert stale.turn_over and stale.busy_with == []
     assert sessions.as_dict(busy("working", "busy", "active", ["local_agent"], tmp_path))["busy_with"] == [
@@ -361,7 +385,7 @@ def test_the_sweeper_may_not_move_a_session(world: World, work_signed_in: Accoun
 def test_a_limit_stopped_session_is_told_to_continue_on_the_new_account(
     world: World, work_signed_in: Account, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, None)}.get)
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, None, 0)}.get)
     world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path), state="blocked")]
     # The server's lookup: the listing merged with the recorded moves.
     world.deliverer.lookup = lambda session_id: next(
@@ -414,7 +438,7 @@ def recommend(world: World, readings: dict[str, Any]) -> list[dict]:
 
 @pytest.fixture
 def limit_stopped(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, NOW + timedelta(hours=3))}.get)
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, NOW + timedelta(hours=3), 0)}.get)
     world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
 
 
@@ -444,7 +468,7 @@ def test_the_move_step_offers_yes_and_no_as_one_press_answers(
         {"text": "No, let it wait", "closes": False, "action": "dismiss"},
     ]
     assert "**Yes, move it** continues it now" in step["body"]
-    assert "**No, let it wait** closes this step." in step["body"]
+    assert "**No, let it wait** closes this step, and the session goes on by itself" in step["body"]
 
 
 def test_an_open_move_step_without_its_answers_gets_them_back(
@@ -520,9 +544,9 @@ def test_the_step_names_the_user_s_message_the_stopped_turn_worked_on(
 ) -> None:
     """Name the message a stopped session was working on so the move has context."""
     item(world, "high")
-    message(world, NOW - timedelta(minutes=33), "Run the Codex test now?")
+    message(world, NOW - timedelta(minutes=40), "Run the Codex test now?")
     [step] = recommend(world, ROOMY)
-    sent = (NOW - timedelta(minutes=33)).strftime("%H:%M")
+    sent = (NOW - timedelta(minutes=40)).strftime("%H:%M")
     assert f'It stopped while working on your message of {sent} UTC on "Run the Codex test now?".' in step["body"]
 
 
@@ -538,7 +562,7 @@ def test_a_resume_while_the_account_is_still_at_its_limit_keeps_the_step(
     assert (kept["id"], kept["withdrawn_at"]) == (step["id"], None)
     # It stops again: the same step stays, its reason on the new reset time.
     world.cache.sessions = [replace(world.cache.sessions[0], state="blocked")]
-    again = LimitStop(NOW.strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=4))
+    again = LimitStop(NOW.strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=4), 0)
     monkeypatch.setattr(limits, "limit_stop", {SESSION_A: again}.get)
     [still] = recommend(world, ROOMY)
     assert (still["id"], still["withdrawn_at"]) == (step["id"], None)
@@ -578,7 +602,7 @@ def test_the_step_withdraws_once_the_resumed_session_ends_a_turn_without_the_lim
 def test_the_step_withdraws_once_the_limit_of_the_resumed_session_resets(
     world: World, work_signed_in: Account, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, NOW - timedelta(minutes=1))}.get)
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, NOW - timedelta(minutes=1), 0)}.get)
     world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
     item(world, "high")
     [step] = recommend(world, ROOMY)
@@ -622,7 +646,7 @@ def test_a_new_stop_after_a_resume_keeps_the_open_step(
     """Reuse the open move step after a resumed session stops at its usage limit again."""
     item(world, "high")
     [step] = recommend(world, ROOMY)
-    later = LimitStop((NOW - timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=5))
+    later = LimitStop((NOW - timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=5), 0)
     monkeypatch.setattr(limits, "limit_stop", {SESSION_A: later}.get)
     [kept] = recommend(world, ROOMY)
     assert (kept["id"], kept["need"]) == (step["id"], step["need"])
@@ -685,7 +709,7 @@ def test_no_step_while_the_other_account_s_5_hour_window_is_way_over(
 ) -> None:
     """Under the 80 % cap, but 78 % used with 15 % of the window gone fills it within minutes."""
     item(world, "urgent")
-    tight = ROOMY | {"work": record(NOW, (78, 4.25), (32, 60), NOW.timestamp())}
+    tight = ROOMY | {"work": record(NOW, (78, 4.25), (30, 60), NOW.timestamp())}
     assert recommend(world, tight) == []
 
 
@@ -728,3 +752,24 @@ def test_a_signed_out_account_says_new_sessions_start_nowhere_when_the_other_has
     signed_out(personal, NOW + timedelta(days=20))
     [entry] = accounts.sign_ins(claude_accounts, NOW)
     assert "new sessions start nowhere until one is signed in" in entry["text"]
+
+
+def test_sign_ins_go_unused_while_claude_code_sends_sessions_to_an_api_server(
+    claude_accounts: tuple[Account, Account],
+) -> None:
+    personal, work = claude_accounts
+    signed_out(personal, NOW + timedelta(days=20))
+    personal.state.write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@personal.test"}}))
+    signed_in_until(work, NOW + timedelta(days=2))
+    assert accounts.signed_out(personal, NOW)
+    assert [entry["account"] for entry in accounts.sign_ins(claude_accounts, NOW)] == ["personal", "work"]
+    assert server.signed_in() == [(personal, "sam@personal.test")]
+    # Claude Code's settings now send every session to an API server.
+    config.CLAUDE_SETTINGS.parent.mkdir(parents=True)
+    config.CLAUDE_SETTINGS.write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": "https://models.example.test"}}))
+    assert accounts.sign_ins_unused()
+    assert not accounts.signed_out(personal, NOW)
+    assert accounts.sign_ins(claude_accounts, NOW) == []
+    # New work starts although the machine's own sign-in ended, and nothing asks Anthropic about the accounts.
+    assert accounts.usable(accounts.in_use(config.ACCOUNTS, []), NOW) == [personal, work]
+    assert server.signed_in() == []

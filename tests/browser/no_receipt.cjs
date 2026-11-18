@@ -46,9 +46,9 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
@@ -69,7 +69,7 @@ async function main() {
       const card = page.locator(`#next article[data-step="${id}"]`).first();
       await card.waitFor({ timeout: 90000 });
       // A message sent from the step, delivered: nothing under the box.
-      const words = `Please also check the shared list export before lunch ${width}`;
+      const words = `Please also check the shared list export before the demo ${width}`;
       const messageId = 10 + width;
       await page.evaluate(([id, words, name, messageId]) => {
         const step = ui.state.queue.find((other) => other.id === id);
@@ -80,7 +80,7 @@ async function main() {
       }, [id, words, LONG_NAME, messageId]);
       await sleep(300);
       check(`${width}: a delivered message leaves no line under the box`, (await card.locator(".receipt").count()) === 0, "a line shows");
-      check(`${width}: the delivered message's words are not on the card`, !(await card.textContent()).includes("shared list export before lunch"), "words shown");
+      check(`${width}: the delivered message's words are not on the card`, !(await card.textContent()).includes("shared list export before the demo"), "words shown");
       check(`${width}: "You sent" is nowhere on the card`, !(await card.textContent()).includes("You sent"), "found");
       if (shots) await card.screenshot({ path: path.join(shots, `delivered-${width}.png`) });
 
@@ -94,7 +94,7 @@ async function main() {
       await sleep(300);
       const after = await card.evaluate((el) => ({ lines: el.querySelectorAll(".receipt").length, text: el.textContent }));
       check(`${width}: a failed message leaves no line under the box`, after.lines === 0, "a line shows");
-      check(`${width}: the failed message's words are not on the card`, !after.text.includes("shared list export before lunch"), "words shown");
+      check(`${width}: the failed message's words are not on the card`, !after.text.includes("shared list export before the demo"), "words shown");
       if (shots) await card.screenshot({ path: path.join(shots, `failed-${width}.png`) });
       check(`${width}: no page errors`, errors.length === 0, errors.join("; "));
       await context.close();

@@ -20,9 +20,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const LINES = 2;
 const LINE = 80;
-// Elements whose hover text is a value written by an agent or by the user, shown in full up to the tooltip's own limit.
+// Elements whose hover text is a value written by an agent or by the user, or a session's own name and folder, shown
+// in full up to the tooltip's own limit.
 const VALUES = [".side-row", ".row-title", ".row-sub", ".hist-tag", ".rule-sentence", ".time-part", ".checked",
-  ".chip.blocks", ".closed-by"];
+  ".chip.blocks", ".closed-by", ".composer-target select"];
 
 // Every element's hover text: its title, or the data-tip the page moved it to.
 const harvest = (values) => [...document.querySelectorAll("[title], [data-tip]")].map((el) => ({

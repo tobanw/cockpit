@@ -1,7 +1,7 @@
-"""A snooze time the user typed in their own words (SPEC VIEW-29): "Friday morning", "after lunch", "in 40 minutes".
-One short run with an enabled provider reads the words as a time in the user's timezone; the page then snoozes the
-step until that time as it does for the fixed choices. Reading the words changes nothing, so a reading the user does
-not want costs only the run."""
+"""A snooze time the user typed in their own words (SPEC VIEW-29): "Friday morning", "in 40 minutes", "just before
+standup". The page snoozes at once to a stand-in time (app.py), and one short run with an enabled provider then reads
+the words as a time in the user's timezone, with the user's calendar for the coming week, so words that name an event
+find it."""
 
 from __future__ import annotations
 
@@ -15,10 +15,11 @@ from zoneinfo import ZoneInfo
 
 from cockpit import accounts, codex_agent, config, sessions
 from cockpit.config import Account
+from cockpit.parts import Event
 
 log = logging.getLogger(__name__)
 
-# A quick model: the answer is one time, and the user waits for it in the dialog.
+# A quick model: the answer is one time, and the snooze holds a stand-in time until it comes.
 MODEL = "claude-haiku-5-5"
 TIMEOUT_SECONDS = 60
 # The furthest a snooze may reach: further than this is more likely a misreading than a wish.
@@ -45,8 +46,10 @@ SYSTEM_PROMPT = """You turn a few words into one point in time. The user is snoo
 typed when it should come back. Read the words as a person would: "tomorrow" alone means 9:00 tomorrow; "morning" \
 9:00, "lunch" 12:00, "afternoon" 14:00, "evening" 18:00, "tonight" 20:00; a weekday alone means its next \
 occurrence at 9:00, and today's weekday means a week from today; "next week" means next Monday 9:00; "in 40 \
-minutes" counts from now. The time must lie after now. When the words name no time, leave `at` empty and say \
-briefly in `unclear` what is missing."""
+minutes" counts from now. Words that name an event, such as "before standup" or "after the demo", mean its next \
+occurrence in the calendar given: "just before" an event is 5 minutes before it starts, "before" it 15 minutes \
+before, "after" it when it ends. The time must lie after now. When the words name no time, or an event the calendar \
+lacks, leave `at` empty and say briefly in `unclear` what is missing, such as "no standup in the calendar"."""
 
 
 class Unread(Exception):
@@ -54,10 +57,10 @@ class Unread(Exception):
     dialog."""
 
 
-def read(text: str, zone: ZoneInfo, now: datetime) -> datetime:
-    """The moment `text` names, in UTC, read by an enabled provider."""
-    local = now.astimezone(zone)
-    prompt = f"Now: {local:%A %d %B %Y, %H:%M} ({zone.key}).\nThe words: {text}"
+def read(text: str, zone: ZoneInfo, now: datetime, events: list[Event]) -> datetime:
+    """The moment `text` names, in UTC, read by an enabled provider with the user's coming `events`."""
+    prompt = (f"Now: {now.astimezone(zone):%A %d %B %Y, %H:%M} ({zone.key}).\n{calendar_text(events, zone)}\n"
+              f"The words: {text}")
     if "claude" not in config.setup().providers:
         return moment(ask_codex(prompt), zone, now)
     chosen = accounts.usable(accounts.in_use(config.ACCOUNTS, []), now)
@@ -72,6 +75,18 @@ def read(text: str, zone: ZoneInfo, now: datetime) -> datetime:
             continue
         return moment(answer, zone, now)
     raise Unread(failures[-1])
+
+
+def calendar_text(events: list[Event], zone: ZoneInfo) -> str:
+    """The coming events as lines for the prompt, in the user's timezone."""
+    if not events:
+        return "Calendar: no events known."
+    lines = [
+        f"- {event.title}: {event.start.astimezone(zone):%a %d %b}, all day" if event.all_day
+        else f"- {event.title}: {event.start.astimezone(zone):%a %d %b %H:%M} to {event.end.astimezone(zone):%H:%M}"
+        for event in events
+    ]
+    return "Calendar for the coming week:\n" + "\n".join(lines)
 
 
 def moment(answer: dict[str, str], zone: ZoneInfo, now: datetime) -> datetime:
@@ -99,7 +114,8 @@ def ask(account: Account, prompt: str) -> dict[str, str]:
     """One `claude -p` run on `account` with no tools, no settings files and no MCP servers."""
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     args = [
-        "claude", "-p", "--model", MODEL, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+        "claude", "-p", "--model", MODEL, "--tools", "", "--setting-sources", "",
+        *accounts.api_server_flags(config.CLAUDE_SETTINGS), "--strict-mcp-config",
         "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
         "--system-prompt", SYSTEM_PROMPT,
     ]
@@ -107,6 +123,7 @@ def ask(account: Account, prompt: str) -> dict[str, str]:
         done = subprocess.run(
             sessions.claude_command(account, args), input=prompt, capture_output=True, text=True,
             timeout=TIMEOUT_SECONDS, cwd=WORK_DIR, check=False,
+            env=accounts.api_server_env(config.CLAUDE_SETTINGS),
         )
     except subprocess.TimeoutExpired as exc:
         log.error("%s: reading snooze words gave no answer within %d s", account.name, TIMEOUT_SECONDS)

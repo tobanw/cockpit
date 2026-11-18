@@ -9,7 +9,7 @@
 // - no page errors.
 // Saves a screenshot of the card per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/item_mentions.cjs
@@ -66,9 +66,9 @@ async function main() {
       path.join(work, "cockpit.db"), String(closed.id)], { encoding: "utf8" });
     if (aged.status !== 0) throw new Error(aged.stderr);
     const closedId = closed.id;
-    const copied = await call("GET", "/api/state", headers);
+    const initial = await call("GET", "/api/state", headers);
     // The fixture database's open steps are snoozed, so this run's step takes Next up.
-    await Promise.all([...copied.queue, ...copied.ready_next].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...initial.queue, ...initial.ready_next].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:item-mentions-${Date.now()}`;
     await call("PUT", "/api/items", AGENT, { key, title: "Item mentions test" });
     const body = `The coordinator (item ${withLogo.id}) and to-do ${ownWork.id} wait; your answer on step ${stepped.id} settles it. Step 1 stays text.`;

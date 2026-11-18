@@ -12,7 +12,6 @@
 #queue .group > summary::after,
 .prio::before,
 .row:is(.high, .urgent) > .row-head::before,
-.chip.goal > :is(.goal-sprite, .goal-paused),
 a:is(.src-github, .src-linear)::before {
   -webkit-mask: var(--glyph) 0 0 / 100% 100% no-repeat;
   mask: var(--glyph) 0 0 / 100% 100% no-repeat;
@@ -81,23 +80,16 @@ a:is(.src-github, .src-linear)::before {
 .row:is(.high, .urgent) > .row-head::before { width: 12px; height: 12px; background: currentColor; --glyph: var(--mark-prio-bars); }
 .row.urgent > .row-head::before { --glyph: var(--mark-prio-urgent); }
 
-/* Sessions: each session is a round dot in its state's colour wherever one is named (UI-25): filled
+/* Sessions: each session is the bot in the session grey, then a round dot in its state's colour, wherever one is
+   named (UI-25): filled
    while it works (blue), waits on the user (amber), has finished (green) or failed (red); a blue ring
    while its turn ended and a timer can wake it; a grey ring once stopped. The dot's rules are .dot's in
    look.css. */
 /* Where the line already leads with the session's dot, its name goes without a second one. */
 .session-entry .session-mark { display: none; }
-.session-mark { margin-right: 6px; vertical-align: 0; }
-
-/* Goals: a paused goal's place is the pause mark. The place's card names the goal and how many items
-   carry it. */
-/* An item's goal chip: the target and the goal's place, as the Goals panel numbers it; a paused goal's
-   chip shows the panel's pause mark, dim. */
-.chip.goal { gap: 4px; padding: 0 6px; cursor: help; }
-.chip.goal > .goal-sprite { flex-shrink: 0; width: 12px; height: 12px; background: currentColor; --glyph: var(--mark-target); }
-.chip.goal > .goal-paused { flex-shrink: 0; width: 12px; height: 12px; background: currentColor; --glyph: var(--mark-pause); }
-.chip.goal > b { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text); }
-.chip.goal.paused { color: var(--text-3); }
+.session-mark { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; vertical-align: -1px; }
+.session-mark > .icon, .session-entry > .icon.session-bot { width: 12px; height: 12px; }
+.session-entry > .icon.session-bot { margin-right: -5px; }
 
 /* Blocked and waiting: its heading is the list's ::after, so it shows only while something waits. */
 #blocked > .blocked-list {
@@ -286,8 +278,7 @@ a:is(.src-github, .src-linear)::before {
 
 /* A key's icon: 14 px beside its words, 16 px when it is the key's only content (style.css). */
 .button .icon,
-.sweep-summary .icon,
-.log-list button .icon { width: 14px; height: 14px; }
+.sweep-summary .icon { width: 14px; height: 14px; }
 /* Beside another icon the chevron's empty margins close up. */
 .button .icon + .icon-chevron { margin: 0 -2px 0 -4px; }
 /* Next up's Reorder key stands among its line's marks (pause, clock, info), so on a desktop its mark is
@@ -346,7 +337,7 @@ a:is(.src-github, .src-linear)::before {
 
 /* Readouts keep normal tracking in dark mode too: dark mode's extra tracking is for running text. */
 :where(.row-age, .rank, .stage, .time-chip, .timer-clock, .light-count, .light-age, .section-head .group-count,
-  .section-head .badge-count, .feedback-count, .log-count, .log-age, .late-mark, .chip.goal > b, .kind .badge) {
+  .feedback-count, .late-mark, .kind .badge) {
   letter-spacing: normal;
 }
 
@@ -357,6 +348,12 @@ a:is(.src-github, .src-linear)::before {
   background: currentColor;
 }
 a.src-github::before { --glyph: var(--mark-github); }
+/* A link to a pull request leads with its state's drawing in its state's colour instead (NEXT-66), as under a step. */
+a.src-github.pull::before { --glyph: var(--mark-pr); background: var(--pr-draft); }
+a.src-github.pr-open::before { --glyph: var(--mark-pr-open); background: var(--pr-open); }
+a.src-github.pr-draft::before { --glyph: var(--mark-pr-draft); }
+a.src-github.pr-merged::before { --glyph: var(--mark-pr-merged); background: var(--pr-merged); }
+a.src-github.pr-closed::before { --glyph: var(--mark-pr-closed); background: var(--pr-closed); }
 a.src-linear::before { --glyph: var(--mark-linear); }
 
 /* A mention of another item in text (SPEC UI-74): a link that leads with its project's mark at the mark's own size,

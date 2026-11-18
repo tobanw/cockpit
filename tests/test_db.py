@@ -13,6 +13,89 @@ from cockpit import db, store
 GUIDANCE = "my priority is finishing list sharing and writing the reminder guide"
 
 
+def test_row_allocates_fresh_empty_json_containers() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    records = conn.execute("SELECT '[]' AS sessions, '{}' AS details UNION ALL SELECT '[]', '{}'").fetchall()
+    conn.close()
+    first, second = db.rows(records)
+    repeated = db.row(records[0])
+    assert first == second == repeated == {"sessions": [], "details": {}}
+    first["sessions"].append("changed")
+    first["details"]["changed"] = True
+    assert second == repeated == {"sessions": [], "details": {}}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("null", None),
+        ("true", True),
+        ("false", False),
+        (" [ ] \n", []),
+        (" { } \t", {}),
+        (" null \n", None),
+        (" true \t", True),
+        (" false \n", False),
+        ('[1, "two", false]', [1, "two", False]),
+        ('{"nested": [1, true]}', {"nested": [1, True]}),
+        ('"hello"', "hello"),
+        ("42", 42),
+    ],
+)
+def test_row_decodes_json_and_preserves_sql_null(value, expected) -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    record = conn.execute("SELECT ? AS data, 'true' AS title", (value,)).fetchone()
+    conn.close()
+    decoded = db.row(record)
+    assert decoded == {"data": expected, "title": "true"}
+    assert type(decoded["data"]) is type(expected)
+
+
+@pytest.mark.parametrize("value", ["", "[", "{broken}", "True", "null trailing"])
+def test_row_rejects_malformed_json(value) -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    record = conn.execute("SELECT ? AS data", (value,)).fetchone()
+    conn.close()
+    with pytest.raises(json.JSONDecodeError):
+        db.row(record)
+
+
+@pytest.mark.parametrize("failing_pragma", ["journal_mode", "foreign_keys", "busy_timeout"])
+def test_failed_connection_setup_closes_the_database(tmp_path, monkeypatch, failing_pragma):
+    class FailingConnection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            if failing_pragma in sql:
+                raise sqlite3.OperationalError("connection setup failed")
+            return super().execute(sql, *args, **kwargs)
+
+    conn = sqlite3.connect(tmp_path / "setup.db", factory=FailingConnection)
+    monkeypatch.setattr(db.sqlite3, "connect", lambda *args, **kwargs: conn)
+    with pytest.raises(sqlite3.OperationalError, match="connection setup failed"):
+        db.connect(tmp_path / "setup.db")
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        conn.execute("SELECT 1")
+
+
+def test_a_connection_waits_30_seconds_for_a_lock_and_a_write_that_waited_it_out_reads_as_locked(tmp_path: Path) -> None:
+    conn = db.connect(tmp_path / "lock.db")
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30000
+    conn.execute("CREATE TABLE t (x)")
+    conn.execute("BEGIN IMMEDIATE")
+    other = sqlite3.connect(tmp_path / "lock.db", timeout=0, isolation_level=None)
+    with pytest.raises(sqlite3.OperationalError) as caught:
+        other.execute("INSERT INTO t VALUES (1)")
+    conn.execute("ROLLBACK")
+    other.close()
+    conn.close()
+    assert db.locked(caught.value)
+    assert not db.locked(sqlite3.OperationalError("disk I/O error"))
+    assert not db.locked(RuntimeError("database is locked"))
+
+
 def database_at(path: Path, version: int) -> sqlite3.Connection:
     """A database built by the first `version` migrations, the way older servers built it."""
     conn = sqlite3.connect(path, isolation_level=None)
@@ -687,8 +770,8 @@ def test_the_page_revision_migration_starts_every_page_at_revision_one(tmp_path:
 
 
 def test_the_codex_migration_runs_after_mains_and_a_database_that_ran_it_first_catches_up(tmp_path: Path) -> None:
-    """main's databases stop at 46 and take the Codex migration as 47. A local install from before the merge ran
-    it as 41: it gets main's 41-46 and keeps its Codex threads, with no second run of the Codex migration."""
+    """main's databases stop at 46 and take the Codex migration as 47. A database that recorded the Codex
+    migration as 41 gets main's 41-46 and keeps its Codex threads, with no second run of the Codex migration."""
     assert "codex_threads" in db.MIGRATIONS[db.CODEX_MIGRATION - 1]
     early = database_at(tmp_path / "early.db", db.CODEX_AHEAD - 1)
     early.executescript(f"BEGIN; {db.MIGRATIONS[db.CODEX_MIGRATION - 1]}; PRAGMA user_version = {db.CODEX_AHEAD}; COMMIT;")
@@ -825,7 +908,7 @@ def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_
             (version, at, ask, json.dumps(details), draft),
         )
     old_text = store._step_markdown(
-        {"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft", "closes": None, "reply_hint": ""}
+        {"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft", "closes": None, "reply_hint": "", "core_links": []}
     )
     for example, text in ((5, old_text), (6, "# Marked before step history")):
         old.execute(
@@ -896,6 +979,30 @@ def test_database_and_sidecars_are_private_without_changing_parent_mode(tmp_path
         os.umask(mask)
 
 
+def test_a_new_connection_keeps_the_others_locks_so_another_process_loses_no_write(tmp_path):
+    # The server holds connections open while each request opens another; `cockpit attach` and the browser tests'
+    # fixtures write from their own process. Opening the file outside SQLite and closing it dropped the held
+    # connections' locks, so the other process deleted the write-ahead log on closing and a write was lost.
+    import subprocess
+    import sys
+
+    path = tmp_path / "shared.db"
+    held = db.connect(path)
+    try:
+        held.execute("CREATE TABLE t (n INTEGER)")
+        outside = ("import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
+                   "c.execute('INSERT INTO t VALUES (0)'); c.commit()")
+        for n in range(1, 4):
+            db.connect(path).close()
+            subprocess.run([sys.executable, "-c", outside, str(path)], check=True)
+            held.execute("INSERT INTO t VALUES (?)", (n,))
+            assert Path(str(path) + "-wal").exists(), "another process deleted the write-ahead log under an open connection"
+        assert sorted(row[0] for row in held.execute("SELECT n FROM t")) == [0, 0, 0, 1, 2, 3]
+        assert held.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        held.close()
+
+
 def test_backups_are_private_even_when_replacing_a_public_file(tmp_path):
     import os
 
@@ -917,9 +1024,11 @@ def test_backups_are_private_even_when_replacing_a_public_file(tmp_path):
 
 def test_migration_of_archived_at_takes_the_close_not_the_last_put(tmp_path: Path, monkeypatch) -> None:
     number = next(index for index, script in enumerate(db.MIGRATIONS, 1) if "ADD COLUMN archived_at" in script)
-    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:number - 1])
-    conn = db.connect(tmp_path / "old.db")
-    db.migrate(conn)
+    # A patch of its own, so that ending it leaves the fixtures' patches (the test database, no network) in place.
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:number - 1])
+        conn = db.connect(tmp_path / "old.db")
+        db.migrate(conn)
     insert = (
         "INSERT INTO items (id, key, title, archived, created_at, updated_at, updated_by) VALUES"
         " (?, ?, 'Work', ?, '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z', 'agent:late')"
@@ -945,7 +1054,6 @@ def test_migration_of_archived_at_takes_the_close_not_the_last_put(tmp_path: Pat
         " ('item', 5, 5, 'archived', 'agent:later', '2026-01-08T00:00:00Z')"
     )
     conn.close()
-    monkeypatch.undo()
     conn = db.connect(tmp_path / "old.db")
     db.migrate(conn)
     rows = [tuple(row) for row in conn.execute("SELECT id, archived_at, archived_by FROM items ORDER BY id")]
@@ -958,3 +1066,77 @@ def test_migration_of_archived_at_takes_the_close_not_the_last_put(tmp_path: Pat
         (5, "2026-01-08T00:00:00Z", "agent:later"),
         (6, "2026-01-07T00:00:00Z", "user"),
     ]
+
+
+@pytest.mark.parametrize("names", [
+    ["id", "title", "sessions", "links"],
+    ["id", "id", "title"],
+    ["id", "ID", "title"],
+    ["sessions", "SESSIONS", "sessions"],
+    ["é", "É", "title"],
+    ["İ", "i", "title"],
+    ["", "", "title"],
+])
+def test_row_copy_preserves_sqlite_column_lookup(names: list[str]) -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        query = "SELECT " + ", ".join('? AS "' + name + '"' for name in names)
+        values = ["[]" if name in db.JSON_COLUMNS else str(index) for index, name in enumerate(names)]
+        record = conn.execute(query, values).fetchone()
+        expected = dict(record)
+        for name in db.JSON_COLUMNS & expected.keys():
+            expected[name] = json.loads(expected[name])
+        assert db.row(record) == expected
+    finally:
+        conn.close()
+
+
+def test_row_batches_preserve_mixed_layouts_and_independent_json() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        same = conn.execute("SELECT 1 AS id, '[]' AS sessions UNION ALL SELECT 2, '[]'").fetchall()
+        other = conn.execute("SELECT '{\"nested\":[1]}' AS data, NULL AS title").fetchone()
+        duplicate = conn.execute("SELECT 4 AS id, 5 AS ID, '[]' AS sessions").fetchone()
+        records = [*same, other, duplicate]
+        expected = [db.row(record) for record in records]
+        assert db.rows(records) == expected
+        assert db.rows(iter(records)) == expected
+        assert db.rows(conn.execute("SELECT 1 AS id, '[]' AS sessions UNION ALL SELECT 2, '[]'")) == expected[:2]
+        assert db.rows([duplicate, *same]) == [db.row(duplicate), *expected[:2]]
+        assert db.rows([]) == []
+        copied = db.rows(same)
+        copied[0]["sessions"].append("local edit")
+        assert copied[1]["sessions"] == []
+        assert db.rows(same)[0]["sessions"] == []
+        bad = conn.execute("SELECT 'not JSON' AS data").fetchone()
+        with pytest.raises(json.JSONDecodeError):
+            db.rows([other, bad])
+    finally:
+        conn.close()
+
+
+def test_migration_97_names_opus_5_5_for_claude_sessions_started_on_the_default(tmp_path: Path) -> None:
+    conn = database_at(tmp_path / "old.db", 96)
+    insert = ("INSERT INTO messages (id, author, text, state, created_at, via, session_id, new_options)"
+              " VALUES (?, 'user', 'go', 'sent', '2026-11-09T00:00:00Z', ?, ?, ?)")
+    picked = json.dumps({"model": "claude-sonnet-5-5", "effort": None, "account": None})
+    conn.execute(insert, (1, "new", "s-default", None))
+    conn.execute(insert, (2, "new", "s-effort", json.dumps({"model": None, "effort": "low", "account": "work"})))
+    conn.execute(insert, (3, "new", "s-picked", picked))
+    conn.execute(insert, (4, "new", "s-codex", None))
+    conn.execute(insert, (5, "resume", "s-default", None))
+    conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at) VALUES ('s-codex', 'c', '/', 'now')")
+    conn.close()
+    conn = db.connect(tmp_path / "old.db")
+    db.migrate(conn)
+    rows = {row[0]: row[1] and json.loads(row[1]) for row in conn.execute("SELECT id, new_options FROM messages")}
+    conn.close()
+    assert rows == {
+        1: {"model": "claude-opus-5-5", "effort": None, "account": None},
+        2: {"model": "claude-opus-5-5", "effort": "low", "account": "work"},
+        3: json.loads(picked),
+        4: None,
+        5: None,
+    }

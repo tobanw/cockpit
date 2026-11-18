@@ -37,7 +37,7 @@ def _complete(world: World) -> int:
 
 
 def _put_step(world: World, need: str) -> tuple[int, str]:
-    body = {"item_key": ITEM, "need": need, "ask": "read the export guide", "size": "small"}
+    body = {"item_key": ITEM, "need": need, "ask": "read the export guide", "size": "small", "changed": "Reworded."}
     response = _agent(world).post("/api/steps", json=body, headers=world.agent())
     return response.status_code, response.json().get("detail", "")
 
@@ -399,15 +399,18 @@ def test_a_retried_old_message_keeps_the_reopened_task_in_busy_until_it_goes(wor
 
 
 def test_an_ask_whose_snooze_ran_out_goes_too_and_a_running_snooze_stays(world: World) -> None:
-    item_id = _item(world)
-    woken = _step(world, "reply:woken", [CLOSING])
-    asleep = _step(world, "reply:asleep", [CLOSING])
-    run_sql(world, "UPDATE steps SET snoozed_until = '2026-01-01T00:00:00Z' WHERE id = ?", (woken["id"],))
-    run_sql(world, "UPDATE steps SET snoozed_until = '2099-01-01T00:00:00Z' WHERE id = ?", (asleep["id"],))
-    assert world.client.put("/api/items", json={"key": ITEM, "archived": True}, headers=world.user()).status_code == 200
-    assert _message(world, item_id, world.user()).status_code == 200
-    assert _step_state(world, woken["id"])["withdrawn_at"] is not None
-    assert _step_state(world, asleep["id"])["withdrawn_at"] is None
+    # Each ask on a task of its own, as one task shows one card (SPEC NEXT-55).
+    agent = _agent(world)
+    steps = {}
+    for key, until in (("note:woken", "2026-01-01T00:00:00Z"), ("note:asleep", "2099-01-01T00:00:00Z")):
+        item = agent.put("/api/items", json={"key": key, "title": key, "sessions": [SESSION_A]}, headers=world.agent()).json()
+        body = {"item_key": key, "need": "reply", "ask": "Is the reply out?", "answers": [CLOSING]}
+        steps[key] = agent.post("/api/steps", json=body, headers=world.agent()).json()["step"]
+        run_sql(world, "UPDATE steps SET snoozed_until = ? WHERE id = ?", (until, steps[key]["id"]))
+        assert world.client.put("/api/items", json={"key": key, "archived": True}, headers=world.user()).status_code == 200
+        assert _message(world, item["id"], world.user()).status_code == 200
+    assert _step_state(world, steps["note:woken"]["id"])["withdrawn_at"] is not None
+    assert _step_state(world, steps["note:asleep"]["id"])["withdrawn_at"] is None
 
 
 def test_an_agent_s_change_held_behind_the_timer_does_not_bring_a_withdrawn_ask_back(world: World) -> None:

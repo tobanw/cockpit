@@ -67,8 +67,8 @@ async function main() {
     const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const run = Date.now();
@@ -208,7 +208,7 @@ async function main() {
       if (await card.evaluate((el) => el.classList.contains("step-row") && !el.classList.contains("open"))) await card.locator(".row-head").click();
       const listed = await card.locator(".page-comments-pending summary").textContent().catch(() => "");
       check(`${at}: the step card lists the comments`, listed === "2 page comments go with this answer", listed);
-      const link = await card.locator(".step-menu .menu-list a[href*='/pages?id=']").first().getAttribute("href").catch(() => "");
+      const link = await card.locator(".core-links a[href*='/pages?id=']").first().getAttribute("href").catch(() => "");
       check(`${at}: the step card's page link opens the page for the step`, link === `${info.origin}/pages?id=${report.id}&step=${stepId}`, link);
       await home.close();
 

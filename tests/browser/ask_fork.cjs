@@ -59,8 +59,8 @@ async function main() {
     };
     // The fixture database's open steps are snoozed, so this run's step takes Next up.
     const user = { cookie, origin: info.origin, "content-type": "application/json" };
-    const copied = await getState();
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await getState();
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const itemKey = `note:ask-fork-${Date.now()}`;
     await call("PUT", "/api/items", AGENT, { key: itemKey, title: "Tasks reminder trial", sessions: [SESSION_B] });
     const { step: own } = await call("POST", "/api/steps", AGENT,
@@ -79,7 +79,7 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie });
       const page = await context.newPage();
-      // Generous: the host often runs model fits beside this test.
+      // Generous: other heavy work may run on the machine beside this test.
       page.setDefaultTimeout(90000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));

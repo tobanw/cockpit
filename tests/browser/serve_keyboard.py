@@ -23,7 +23,7 @@ from parent_watch import stop_with_parent, stopped
 
 from cockpit import auth, config, db, sessions
 from cockpit.app import create_app
-from tests.conftest import COOKIE_KEY, EMAIL, SESSION_A, world
+from tests.conftest import COOKIE_KEY, EMAIL, SESSION_A, make_spec_template, migrated_db, world
 
 
 def main(work: Path) -> None:
@@ -34,14 +34,34 @@ def main(work: Path) -> None:
         stopped(work, parent)
 
 
+class TempFolders:
+    """Stands in for pytest's tmp_path_factory when a session fixture is called directly."""
+
+    def __init__(self, work: Path) -> None:
+        self.work = work
+
+    def mktemp(self, name: str) -> Path:
+        folder = self.work / name
+        folder.mkdir()
+        return folder
+
+
+def parts_fixture() -> list:
+    """The parts the app runs with: none here. A fixture for an installation's own features replaces this."""
+    return []
+
+
 def serve(work: Path) -> None:
+    app_parts = parts_fixture()
     # Calling the fixture directly skips pytest's isolation fixtures.
     config.ACCOUNTS = (config.Account(name="personal", letter="P", folder=work / "accounts" / "claude",
                                      state=work / "accounts" / "claude.json", default=True),)
     config.CODEX_HOMES = (work / "codex",)
     config.DB_PATH = work / "configured.db"
     sessions.PROJECTS_DIR = work / "projects"
-    fixture = world.__wrapped__(work)
+    (work / "spec-template").mkdir()
+    make_spec_template(work / "spec-template")
+    fixture = world.__wrapped__(work, migrated_db.__wrapped__(TempFolders(work)), work / "spec-template", app_parts)
     for at, title in enumerate(("Alpha list reminders", "Beta CSV export", "Gamma list sharing")):
         key = f"note:keyboard-{at}"
         # Alpha's summary holds a to-do's second ask, which the switcher finds on the item and its session.
@@ -76,9 +96,12 @@ def serve(work: Path) -> None:
     sock.bind(("127.0.0.1", 0))
     origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
     settings = replace(fixture.settings, origin=origin)
-    app = create_app(settings, fixture.deliverer, fixture.cache, fixture.spend_index, fixture.codex_index)
+    app = create_app(settings, fixture.deliverer, fixture.cache, fixture.spend_index, fixture.codex_index, app_parts)
     cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 3600)
-    (work / "runtime.json").write_text(json.dumps({"origin": origin, "cookie": f"{auth.SESSION_COOKIE}={cookie}"}))
+    # The tests wait for this file and read it at once, so it appears whole: written beside, then moved into place.
+    written = work / "runtime.json.part"
+    written.write_text(json.dumps({"origin": origin, "cookie": f"{auth.SESSION_COOKIE}={cookie}"}))
+    written.replace(work / "runtime.json")
     uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[sock])
 
 

@@ -236,8 +236,8 @@ async function main() {
       }
     }
 
-    // A banked reset adds a week of room (UI-76): 70 % of a half-gone week is over its pace alone and under with one
-    // reset. The hover card's bar fills to 35 %, and its text keeps the reported 70 % beside the share of all the room.
+    // A banked reset adds no room (UI-76): 70 % of a half-gone week is over its pace though the account holds a reset
+    // that clears the week. The hover card lists the reset, and its bar fills to the reported 70 %.
     writeUsage(work, 10, 70, 0);
     const signedIn = fs.readdirSync(path.join(work, "accounts")).filter((file) => file.endsWith(".json"))
       .map((file) => JSON.parse(fs.readFileSync(path.join(work, "accounts", file))).oauthAccount.emailAddress);
@@ -250,14 +250,14 @@ async function main() {
     await routeMachine(page, LOW_MACHINE);
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`${info.origin}/classic`);
-    await page.waitForSelector("#usage .lane.claude .wk.under", { state: "attached", timeout: 15e3 });
+    await page.waitForSelector("#usage .lane.claude .wk.over", { state: "attached", timeout: 15e3 });
     await page.hover("#usage .lane.claude");
     await page.waitForSelector(".tip.tip-card .uc-window", { timeout: 15e3 });
     const card = await page.locator(".tip.tip-card").innerText();
-    check("usage card: the reported figure and the share of all the room", /70% used/.test(card) && /With 1 banked reset, that is 35% of all its room/.test(card), card.slice(0, 400));
+    check("usage card: the reported figure", /70% used/.test(card), card.slice(0, 400));
     check("usage card: the banked reset listed", /banked/i.test(card) && !/No banked usage-limit resets/.test(card), card.slice(0, 400));
     const barUsed = await page.evaluate(() => getComputedStyle(document.querySelector(".tip.tip-card .uc-graphic > *")).getPropertyValue("--used").trim());
-    check("usage card: the bar fills to that share", barUsed === "35%", barUsed);
+    check("usage card: the bar fills to the reported share", barUsed === "70%", barUsed);
     await page.unrouteAll({ behavior: "wait" });
     await context.close();
 

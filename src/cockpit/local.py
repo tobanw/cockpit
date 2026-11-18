@@ -1,4 +1,5 @@
-"""Bootstrap a local install and manage the macOS LaunchAgent. No Google account required."""
+"""Bootstrap a local install, manage the macOS LaunchAgent, and deploy to it or to the Linux systemd user service
+`cockpit`. No Google account required."""
 
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import webbrowser
 from pathlib import Path
 from typing import IO
 
-from cockpit import auth, cli, config
+from cockpit import auth, cli, config, parts
 
 LABEL = "cockpit.server"
 
@@ -62,7 +63,7 @@ def initialize(repo: Path, provider: str, name: str, timezone: str) -> Path:
     with tempfile.TemporaryDirectory() as folder:
         trial = Path(folder) / "setup.toml"
         trial.write_text(text)
-        config.read_setup(trial)
+        config.read_setup(trial, parts.setup_tables())
     config.CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(config.SETUP_PATH, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
         handle.write(text)
@@ -84,7 +85,7 @@ def service(action: str) -> str:
     if sys.platform != "darwin":
         raise ValueError("cockpit service manages macOS launchd; on Linux use cockpit-server or systemd")
     target = f"gui/{os.getuid()}"
-    plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    plist = _plist()
 
     def launchctl(*args: str, check: bool = True) -> subprocess.CompletedProcess:
         return subprocess.run(["launchctl", *args], capture_output=True, text=True, check=check)
@@ -168,7 +169,7 @@ def deploy() -> str:
     such a session any git command in the deploy checkout. It runs only while the checkout is on the
     deploy branch with no uncommitted changes to tracked files (CODE-8). A branch that split from origin's is
     refused, and so is a push origin rejects (the branch is behind or split from origin's), both before the service's
-    venv changes.
+    venv changes. A caught-up branch whose origin only moved on past it during the install still deploys.
     Only committed code is installed (git archive), so a checkout mid-edit never reaches the page. The commit is
     installed into a scratch venv and imported there first; if that fails the running Cockpit is left alone.
     The restart changes the page's build version, so open pages offer Reload (SPEC UI-13).
@@ -196,6 +197,14 @@ def _catch_up(git: list[str], repo: Path, branch: str) -> None:
     _run([*git, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], refused)
     _run([*git, "merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", f"refs/remotes/origin/{branch}"],
          refused)
+
+
+def _origin_moved_past(git: list[str], branch: str, commit: str) -> bool:
+    """Whether origin's branch, fetched again, holds `commit` with later commits on top."""
+    _run([*git, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
+         f"fetching origin/{branch} (nothing was deployed)")
+    return subprocess.run([*git, "merge-base", "--is-ancestor", commit, f"refs/remotes/origin/{branch}"],
+                          capture_output=True, check=False).returncode == 0
 
 
 def _deploy(lock: IO) -> str:
@@ -228,9 +237,15 @@ def _deploy(lock: IO) -> str:
         except ValueError as exc:
             raise ValueError(f"{branch} at {commit[:12]} does not start, so nothing was deployed. {exc}") from exc
         if has_origin:
-            # Before the live install: a push origin rejects means the branch split from origin's meanwhile.
-            _run([*git, "push", "-q", "origin", f"{commit}:refs/heads/{branch}"],
-                 f"pushing {branch} at {commit[:12]} to origin (nothing was deployed)")
+            # Before the live install: a push origin rejects means the branch split from origin's meanwhile, unless
+            # origin only moved on past the commit (other sessions' spec edits land during a slow install).
+            try:
+                _run([*git, "push", "-q", "origin", f"{commit}:refs/heads/{branch}"],
+                     f"pushing {branch} at {commit[:12]} to origin (nothing was deployed)")
+            except ValueError:
+                if current != branch or not _origin_moved_past(git, branch, commit):
+                    raise
+                notes.append(f"origin's {branch} moved past {commit[:12]} during the install; deploy again to run it.")
         _run([uv, "pip", "install", "-q", "--reinstall-package", "cockpit", "--python", str(python), str(source)],
              f"installing {branch} into {python.parent.parent}")
     if sys.platform == "darwin" and _plist().is_file():

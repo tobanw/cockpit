@@ -202,7 +202,7 @@ const stores = {
   const errors = [];
   page.on("pageerror", (err) => errors.push(String(err)));
   await run(page, cookie.origin, "/classic", ["#goals .goals-box", "#next h1"]);
-  await run(page, cookie.origin, "/usage", ["h1", ".page-tabs a[href='/spec']"]);
+  await run(page, cookie.origin, "/usage", ["h1", ".spend-periods button[data-period='7']"]);
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join("; ")}` : ""}`);
   await browser.close();
   process.exit(failures ? 1 : 0);

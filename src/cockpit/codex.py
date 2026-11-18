@@ -39,12 +39,13 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import resets, usage
+from cockpit import usage
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +104,19 @@ def email(home: Path) -> str:
         # The type only: a decode error's text quotes the file's bytes, which hold the tokens.
         log.error("reading the Codex sign-in in %s failed: %s", home, type(exc).__name__)
         return ""
+
+
+def on_own_provider(home: Path) -> bool:
+    """Whether Codex in `home` runs on a model provider its config.toml defines, which brings its own key: such a
+    folder holds no sign-in (auth.json) of its own and has none to lose."""
+    try:
+        settings = tomllib.loads((home / "config.toml").read_text())
+    except FileNotFoundError:
+        return False
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        log.error("reading Codex's config.toml in %s failed: %s", home, exc)
+        return False
+    return settings.get("model_provider") in settings.get("model_providers", {})
 
 
 def _weekly(limits: dict[str, Any]) -> list[dict[str, Any]]:
@@ -455,9 +469,10 @@ class AccountIndex:
             calls = pending.pop(week, [])
             tokens = [self._files[path].added[at][1] for path, at in calls]
             weights = [grew["fresh"] + grew["cached"] + grew["output"] for grew in tokens]
-            if sum(weights):
+            total_weight = sum(weights)
+            if total_weight:
                 for (path, at), weight in zip(calls, weights, strict=True):
-                    shares[path][at] += rise * weight / sum(weights)
+                    shares[path][at] += rise * weight / total_weight
         self._shares = shares
         return shares
 
@@ -544,9 +559,8 @@ class AccountIndex:
         resets_at = datetime.fromisoformat(week["resets_at"]).timestamp()
         # A week that reset since its last count has unknown use.
         if resets_at <= now.timestamp():
-            return week | {"used": None, "elapsed": None, "pace": None, "counted_until": None, "span": 100, "banked": 0, "room_used": None}
-        banked = resets.weeks_banked(week["resets"], now)
-        return week | usage.week_counted(self.email, week["used"], resets_at, now.timestamp(), banked)
+            return week | {"used": None, "elapsed": None, "pace": None, "counted_until": None, "span": 100}
+        return week | usage.week_counted(self.email, week["used"], resets_at, now.timestamp())
 
     def hours(self, since: datetime) -> list[dict[str, Any]]:
         """Codex use per hour since `since`: its calls, tokens and share of the weekly limit, for the graph per day."""
@@ -571,10 +585,12 @@ class CodexIndex:
 
     def __init__(self, homes: tuple[Path, ...]) -> None:
         self.accounts = [AccountIndex(home) for home in homes]
+        self.ready_at: str | None = None
 
     def refresh(self, now: datetime) -> None:
         for account in self.accounts:
             account.refresh(now)
+        self.ready_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def ask_accounts(self, command: str) -> None:
         """Ask Codex about every signed-in account: its banked resets, and whether its sign-in still works."""

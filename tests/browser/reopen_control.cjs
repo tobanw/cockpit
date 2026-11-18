@@ -1,4 +1,4 @@
-// A finished task has a Reopen control (SPEC CONTROL-29; the user, 6 Nov, step 1229, after having to send a message to
+// A finished task has a Reopen control (SPEC CONTROL-33; the user, 6 Nov, step 1229, after having to send a message to
 // reopen a task: "mmh okay ideally cockpit should have a way to do this"). For each of desktop light, desktop dark and
 // a phone width, picks a task in Finished this week and checks:
 // - its card shows Reopen beside Close, and an open task's card shows no Reopen;

@@ -7,7 +7,7 @@
 // - with a second step for the same session scored higher, the box keeps answering the step it opened on;
 // - no page errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/session_view_hands_off.cjs

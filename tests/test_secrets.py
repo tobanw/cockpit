@@ -8,7 +8,7 @@ import pytest
 
 from cockpit import db, delivery, secret_files, store
 from tests.conftest import SESSION_A, World
-from tests.test_api import agent_client, put_item, put_step
+from tests.test_api import agent_client, put_card, put_item, put_step
 
 VALUE = "tasks-test-token-aaaa111"
 
@@ -61,7 +61,7 @@ def test_a_secret_goes_to_a_file_only_the_user_reads_and_the_session_learns_wher
 def test_a_secret_of_the_same_name_replaces_the_file(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     first = put_step(world, need="first")["step"]
-    second = put_step(world, need="second", ask="Approve PR 10")["step"]
+    second = put_card(world, "second", ask="Approve PR 10")["step"]
     hand_secret(world, first["id"])
     message = hand_secret(world, second["id"], value="sk-new")
     assert (world.settings.secrets_dir / "tasks-export-key").read_text() == "sk-new"
@@ -113,7 +113,7 @@ def test_refusals_leave_no_file_and_no_message(world: World) -> None:
 def test_a_hand_off_that_fails_after_the_value_took_the_name_puts_the_secret_back(world: World, monkeypatch) -> None:
     put_item(world, sessions=[SESSION_A])
     first = put_step(world, need="first")["step"]
-    second = put_step(world, need="second", ask="Approve PR 10")["step"]
+    second = put_card(world, "second", ask="Approve PR 10")["step"]
     hand_secret(world, first["id"])
     publish = secret_files.Staged.publish
 

@@ -11,20 +11,33 @@
   const NAME_MAX = 200;
   const VALUE_MAX = 2000;
   const VALUES_MAX = 100;
+  // The longest label the server takes (app.py PageChoiceSet); it keeps the first 2000 characters.
+  const LABEL_MAX = 4000;
 
   const frameOf = (source) => [...document.querySelectorAll("iframe")].find((frame) => frame.contentWindow === source) || null;
   const pageOf = (frame) => Number(/\/pages\/(\d+)\/figure/.exec(frame.getAttribute("src") || "")?.[1]) || null;
   const stepOf = (frame) => Number(frame.dataset.step) || null;
-  const isValue = (value) => typeof value === "string" && value.length <= VALUE_MAX;
-  const validChosen = (chosen) => chosen === null || isValue(chosen)
-    || (Array.isArray(chosen) && chosen.length <= VALUES_MAX && chosen.every(isValue));
+  // The server counts characters, where `length` counts an emoji as two.
+  const within = (text, max) => text.length <= max || [...text].length <= max;
+  const isValue = (value) => typeof value === "string" && within(value, VALUE_MAX);
+
+  // A choice the server would refuse (store.set_page_choice), refused here in its words and with its status, so its
+  // save fails as one the server refused: the user sees it was not saved, and the step's answer waits for it.
+  function refusal(chosen) {
+    const values = chosen === null ? [] : Array.isArray(chosen) ? chosen : [chosen];
+    if (!values.every((value) => typeof value === "string")) {
+      return Object.assign(new Error("a choice is text, a list of texts or empty"), { status: 400 });
+    }
+    if (values.length > VALUES_MAX || !values.every(isValue)) {
+      return Object.assign(new Error(`a choice holds at most ${VALUES_MAX} values of ${VALUE_MAX} characters`), { status: 400 });
+    }
+    return null;
+  }
 
   async function put(pageId, body) {
-    const { response, data } = await sendAction(`/api/item-pages/${pageId}/choices`, {
+    return replyData(await sendAction(`/api/item-pages/${pageId}/choices`, {
       method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-    }, TRY_MS, null);
-    if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
-    return data;
+    }, TRY_MS, null));
   }
 
   // Tells the page the choice was saved: the `cockpit:choice` event, which the pages showing a step listen to.
@@ -81,13 +94,15 @@
   window.CockpitChoices = queue;
 
   function choose(frame, pageId, message) {
-    if (!isValue(message.name) || !message.name || message.name.length > NAME_MAX || !validChosen(message.chosen)) return;
+    if (typeof message.name !== "string" || !message.name || !within(message.name, NAME_MAX)) return;
     // A page loading ahead, hidden (pages.js): its choice waits until the user opens the page.
     if (window.cockpitHold) {
       window.cockpitHold.push(() => choose(frame, pageId, message));
       return;
     }
-    const body = { name: message.name, chosen: message.chosen, label: isValue(message.label) ? message.label : "", step_id: stepOf(frame) };
+    const text = typeof message.label === "string" ? message.label : "";
+    const label = within(text, LABEL_MAX) ? text : [...text].slice(0, LABEL_MAX).join("");
+    const body = { name: message.name, chosen: message.chosen, label, step_id: stepOf(frame) };
     queue.save(pageId, body, saved);
   }
 
@@ -104,6 +119,8 @@
       dispatchEvent(new CustomEvent("cockpit:choice-saved", { detail }));
     };
     try {
+      const refused = refusal(body.chosen);
+      if (refused) throw refused;
       await put(pageId, body);
       tell({ pageId, stepId: body.step_id, name: body.name, ok: true });
       return null;
@@ -126,8 +143,7 @@
 
   async function restore(frame, pageId) {
     try {
-      const { response, data } = await readThroughRestart(`/api/item-pages/${pageId}/choices`, { credentials: "same-origin" });
-      if (!response.ok) throw new Error(data.detail || `Cockpit answered ${response.status}`);
+      const data = replyData(await readThroughRestart(`/api/item-pages/${pageId}/choices`, { credentials: "same-origin" }));
       const choices = Object.fromEntries(data.choices.map((choice) => [choice.name, choice.chosen]));
       frame.contentWindow?.postMessage({ cockpitChoices: { type: "set", choices } }, "*");
     } catch (error) {

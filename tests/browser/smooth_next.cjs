@@ -83,8 +83,8 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, JSON.stringify(body));
     const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
       body === undefined ? undefined : JSON.stringify(body));
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const first = await agent("PUT", "/api/items", { key: `note:smooth-first-${run}`, title: "Smooth test first", priority: "urgent" });
     const second = await agent("PUT", "/api/items", { key: `note:smooth-next-${run}`, title: "Smooth test next", priority: "urgent" });

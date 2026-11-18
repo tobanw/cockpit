@@ -7,7 +7,7 @@
 // - Escape before a pick leaves no Add dialog open, and the F key does the same as the key;
 // - + clicked and closed leaves no focus ring on it; opened with the A key, focus returns to +;
 // - no page errors.
-// Saves a screenshot of the rail's top and of the dialog per width in the work dir.
+// Saves a screenshot of the two keys and of the dialog per width in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -59,14 +59,15 @@ async function main() {
       if (width < 640) await page.evaluate(() => setPhoneScreen(true, false));
       await page.locator("#sidebar .side-row").first().waitFor({ timeout: 30e3 });
 
-      const keys = await page.evaluate(() => [...document.querySelector(".rail-actions").children].map((el) => {
+      // Reload leads these keys only while a newer Cockpit runs (UI-13).
+      const keys = await page.evaluate(() => [...document.querySelector(".rail-actions").children].filter((el) => !el.hidden).map((el) => {
         const box = el.getBoundingClientRect();
         return { id: el.id || el.className, w: Math.round(box.width), h: Math.round(box.height), icon: el.querySelector("svg")?.getAttribute("class") };
       }));
       check(`${width} px: Feedback comes first, then +`, keys[0]?.id === "feedback-mode" && keys[1]?.id.includes("sidebar-add"), JSON.stringify(keys));
       check(`${width} px: Feedback is drawn as the crosshair`, keys[0]?.icon === "icon icon-pick", JSON.stringify(keys[0]));
       check(`${width} px: Feedback and + are the same size`, keys[0]?.w === keys[1]?.w && keys[0]?.h === keys[1]?.h && keys[0]?.w > 0, JSON.stringify(keys));
-      await page.locator(".rail-top").screenshot({ path: path.join(work, `rail-top-${width}.png`) });
+      await page.locator(".rail-actions").screenshot({ path: path.join(work, `rail-keys-${width}.png`) });
 
       // Escape before a pick leaves nothing open.
       await page.locator("#feedback-mode").click();

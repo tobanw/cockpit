@@ -45,7 +45,7 @@ async function main() {
     const target = state.items.find((item) => item.group === "busy" && !item.archived && !item.open_steps
       && (!/^todo-/.test(item.key) || Date.now() - Date.parse(item.created_at) > 31 * 60e3)
       && !handedItems.has(item.id) && item.waiting_on.some((entry) => entry.kind === "agent"));
-    if (!target) throw new Error("no Busy item without steps that waits on an agent in the copy");
+    if (!target) throw new Error("no Busy item without steps that waits on an agent in the fixture");
     const put = (waiting_on) => fetch(`${info.origin}/api/items`, { method: "PUT", headers: AGENT,
       body: JSON.stringify({ key: target.key, waiting_on }) }).then(async (response) => {
       if (!response.ok) throw new Error(`put ${response.status}: ${await response.text()}`);

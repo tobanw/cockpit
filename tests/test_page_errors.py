@@ -1,18 +1,25 @@
 from __future__ import annotations
 
+import signal
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import uvicorn
 from fastapi.testclient import TestClient
 
-from cockpit import cli, page_errors
+from cockpit import cli, page_errors, server_logs
+from cockpit import server as cockpit_server
 from tests.conftest import ORIGIN, World
 
 LOADED = "2026-01-14T10:00:00.000Z"
 
 
-def report(world: World, message: str, count: int = 1, loaded_at: str = LOADED, place: str = "action step:1") -> Any:
+def report(
+    world: World, message: str, count: int = 1, loaded_at: str = LOADED, place: str = "action step:1",
+    away_ms: int | None = None,
+) -> Any:
     body = {"page": "/", "place": place, "message": message, "stack": "TypeError\n  at render (app.js:10:5)",
-            "count": count, "loaded_at": loaded_at}
+            "count": count, "loaded_at": loaded_at, "away_ms": away_ms}
     return world.client.post("/api/page-errors", json=body, headers=world.user())
 
 
@@ -22,7 +29,7 @@ def listing(world: World, include_taken: bool) -> dict[str, Any]:
 
 def test_repeats_of_an_error_add_to_one_row(world: World) -> None:
     first = report(world, "Cannot read properties of undefined (reading 'ask') in step 10")
-    assert first.status_code == 200
+    assert first.status_code == 200, first.text
     report(world, "Cannot read properties of undefined (reading 'ask') in step 20", count=40)
     shown = listing(world, False)
     assert shown["total"] == 1
@@ -86,3 +93,55 @@ def test_a_load_time_without_a_utc_offset_is_refused(world: World) -> None:
     assert refused.status_code == 400
     assert "UTC offset" in refused.text
     assert listing(world, True)["total"] == 0
+
+
+def test_an_error_from_cockpit_away_is_not_logged_when_cockpit_started_after(world: World, caplog: Any) -> None:
+    caplog.set_level("INFO", logger="cockpit.page_errors")
+    state = world.client.app.state
+    # This process started two minutes ago: a page that met Cockpit away three minutes ago met its restart.
+    state.started_at = datetime.now(UTC) - timedelta(minutes=2)
+    assert report(world, "Cockpit answered 502", away_ms=180_000).json() == {"restart": True}
+    assert listing(world, True)["total"] == 0
+    assert [record.levelname for record in caplog.records if record.name == "cockpit.page_errors"] == ["INFO"]
+    # Away since well before the restart: a stall the restart does not explain.
+    assert "id" in report(world, "Cockpit answered 503", away_ms=10 * 60_000).json()
+    # Away since after this process started: no restart explains it.
+    assert "id" in report(world, "Cockpit answered 504", away_ms=60_000, place="loading presence").json()
+    # A report with no time away is the page's own error, or comes from a page loaded before away_ms.
+    assert "id" in report(world, "boom").json()
+    assert listing(world, True)["total"] == 3
+
+
+def test_an_error_from_cockpit_away_while_it_stops_is_not_logged(world: World) -> None:
+    state = world.client.app.state
+    state.started_at = datetime.now(UTC) - timedelta(hours=1)
+    state.stopping_at = datetime.now(UTC) - timedelta(seconds=30)
+    # Met away a minute before the stop began (the server slow as it went), or during the stop.
+    assert report(world, "Cockpit answered 503", away_ms=90_000).json() == {"restart": True}
+    assert report(world, "HTTP 502", away_ms=5_000).json() == {"restart": True}
+    assert "id" in report(world, "Cockpit answered 504", away_ms=10 * 60_000).json()
+    assert listing(world, True)["total"] == 1
+
+
+def test_a_restart_explains_a_page_meeting_cockpit_away_within_the_window() -> None:
+    start = datetime(2026, 11, 12, 5, 0, 0, tzinfo=UTC)
+    window = page_errors.RESTART_WINDOW
+    assert page_errors.met_restart(start - window, start, None)
+    assert page_errors.met_restart(start, start, None)
+    assert not page_errors.met_restart(start - window - timedelta(seconds=1), start, None)
+    assert not page_errors.met_restart(start + timedelta(seconds=1), start, None)
+    stop = start + timedelta(hours=3)
+    assert page_errors.met_restart(stop - window, start, stop)
+    assert page_errors.met_restart(stop + timedelta(minutes=1), start, stop)
+    assert not page_errors.met_restart(stop - window - timedelta(seconds=1), start, stop)
+
+
+def test_a_stop_signal_notes_when_cockpit_began_to_stop(world: World) -> None:
+    app = world.client.app
+    capture = server_logs.Capture(world.db_path, "2026-11-12T00:00:00Z")
+    server = cockpit_server.StopNoting(uvicorn.Config(app), app, capture)
+    server.handle_exit(signal.SIGTERM, None)
+    first = app.state.stopping_at
+    assert first is not None and server.should_exit and capture.stopping_at == first
+    server.handle_exit(signal.SIGTERM, None)
+    assert app.state.stopping_at == first

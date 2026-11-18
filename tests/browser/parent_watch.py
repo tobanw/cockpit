@@ -1,11 +1,11 @@
 """Ends a browser test's server together with the test that started it, and leaves nothing of its run behind.
 
-A test stopped before its own cleanup ran (SIGTERM to the test alone, a crash) used to leave its server running,
-holding its database copy. With stop_with_parent the server sends itself SIGTERM within a second of the process
-that started it ending, and after LIFETIME_HOURS at the latest. SIGTERM and SIGHUP raise SystemExit, so the server's
-`finally` runs; there `stopped` ignores any further signal, and when the test has ended it clears the work folder
-as work.cjs would, since the server may have written to it after the test's own cleanup ran. Copies left behind filled
-the host disk"""
+A test stopped before its own cleanup runs (SIGTERM to the test alone, a crash) would leave its server running,
+holding its database copy, and such copies add up on the disk. With stop_with_parent the server sends itself SIGTERM
+within a second of the process that started it ending, and after LIFETIME_HOURS at the latest. SIGTERM and SIGHUP
+raise SystemExit, so the server's `finally` runs; there `stopped` ignores any further signal, and when the test has
+ended it clears the work folder as work.cjs would, since the server may have written to it after the test's own
+cleanup ran."""
 
 from __future__ import annotations
 

@@ -19,7 +19,7 @@
 // - an empty list hides Matters most, and its items go back to their groups.
 // Saves a screenshot of the work below the queue per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/one_view.cjs
@@ -66,8 +66,8 @@ async function main() {
     };
     // The fixture database's open steps are snoozed, and five steps of this run's own fill the user's four places and
     // wait in Waiting next: the queue then has the groups Waiting next and Snoozed.
-    const copied = await call(headers, "GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(headers, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await call(headers, "GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call(headers, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     for (let n = 1; n <= 5; n += 1) {
       const key = `note:one-view-mine-${run}-${n}`;

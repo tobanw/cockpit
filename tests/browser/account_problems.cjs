@@ -2,7 +2,7 @@
 // says in plain words what is wrong, what it breaks and what to do, with no paths in its words; the paths sit under a
 // closed Details that opens on a click and stays open through a poll's redraw; nothing is wider than the window.
 // Makes the problems with accounts.link_problems on scratch account folders (work: its own transcripts folder and
-// settings file; lab: transcripts reached through a link), hands them to serve_preview.py in <work>/account-
+// settings file; spare: transcripts reached through a link), hands them to serve_preview.py in <work>/account-
 // problems.json, and drives a headless Chromium. Prints one line per check, saves each width's banners as
 // banners-<width>.png in the work folder, and exits 1 when one failed.  Usage, from the checkout: node
 // tests/browser/account_problems.cjs
@@ -35,12 +35,12 @@ home = base / "claude"
 for name in SHARED_ENTRIES:
     (home / name).mkdir(parents=True)
 folders = [Account(name="personal", letter="P", folder=home, state=base / "p.json", default=True)]
-for name in ("work", "lab"):
+for name in ("work", "spare"):
     folder = base / f"claude-{name}"
     folder.mkdir()
     for entry in SHARED_ENTRIES:
         (folder / entry).symlink_to(home / entry)
-    folders.append(Account(name=name, letter={"work": "W", "lab": "L"}[name], folder=folder, state=base / f"{name}.json", default=False))
+    folders.append(Account(name=name, letter={"work": "W", "spare": "S"}[name], folder=folder, state=base / f"{name}.json", default=False))
 (base / "claude-work" / "projects").unlink()
 (base / "claude-work" / "projects").mkdir()
 (base / "claude-work" / "settings.json").unlink()

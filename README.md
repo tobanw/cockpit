@@ -2,6 +2,8 @@
 
 # Cockpit
 
+**[Try the live demo](https://try-cockpit.pages.dev)** in your browser, with nothing to install.
+
 Cockpit is an inbox for one person directing many Claude Code and Codex sessions.
 You never choose which session to check on, and you never sit watching one work.
 Each session carries its task on its own and comes to you only when it needs you:
@@ -19,14 +21,15 @@ later, raise or lower a task's priority, or send a card back to its agent with a
 message. Everything else sits below the inbox: under Busy while agents work, and
 under Waiting while it depends on a person, a review or a set time.
 
-![The Cockpit inbox: four cards ready for you, the Busy and Waiting groups folded below, and usage meters for two Claude and two Codex accounts](docs/inbox.png)
+![The Cockpit inbox: tasks on the left, a prepared merge decision, and usage meters below](docs/inbox.png)
 
 The same list holds GitHub pull requests, Linear tickets and Slack threads beside
 the agent conversations. Agents update it through the `cockpit` command.
 
-Cockpit was built with Claude Code. It runs on your machine as a Python server
-with a SQLite database and a browser interface. Local sign-in is the default for a
-laptop. Google OAuth is available for an HTTPS deployment.
+Cockpit started as an internal project at [Keeper](https://keeper.ai), and was
+later open sourced. It runs on your machine as a Python server with a SQLite
+database and a browser interface. Local sign-in is the default for a laptop.
+Google OAuth is available for an HTTPS deployment.
 
 ## What it does
 
@@ -93,8 +96,8 @@ export PATH="$PWD/.venv/bin:$PATH"
 ```
 
 Make the same directory available in the environment that starts Cockpit and your
-agents. Install or link `src/cockpit/skills/cockpit` and `src/cockpit/skills/writing-style` into your agent's skills directory
-so it can load the bundled instructions. For Claude Code, the usual location is
+agents. Install or link `src/cockpit/skills/cockpit`, `src/cockpit/skills/writing-style` and
+`src/cockpit/skills/sign-in-links` into your agent's skills directory so it can load the bundled instructions. For Claude Code, the usual location is
 `~/.claude/skills/cockpit`; for Codex, it is `~/.codex/skills/cockpit`.
 
 Setup enables the selected provider. Edit `providers` and `default_provider` in
@@ -134,9 +137,13 @@ and Sol for Codex. The new-session menu can override model and effort; saved
 threads keep those choices. Cockpit supplies these defaults rather than using
 the CLI's default model.
 
-Saved threads resume after a restart. Other Codex terminal or desktop conversations
-can appear in usage views, but Cockpit controls only its registered threads.
-Restarting the server interrupts active Codex turns and clears pending approval requests.
+An independent local worker keeps active Codex work and approval requests running
+through web-server restarts. Other terminal or desktop conversations can appear
+in usage views, but Cockpit controls only its registered threads. Losing the worker
+or rebooting interrupts active work. When Cockpit cannot tell whether Codex received
+a message, check whether its requested work started or completed before retrying.
+The restart test covers Linux with a fake Codex process; the macOS launchd path
+still needs a live check.
 
 Claude permission prompts reach Cockpit through two hooks in your Claude Code
 settings. Add these entries to the existing `hooks` object, preserving other hooks:
@@ -156,8 +163,8 @@ file exists. Cockpit works without this file.
 
 `cockpit-standing-rules` is an optional installer for Claude Code settings. It adds
 allow rules for Cockpit commands without file arguments, Git status, GitHub pull
-request reads, and Linear reads and comments. It also installs a hook that checks
-GitHub posts and Linear comments for agent attribution and refuses Artifact
+request reads, Linear reads and comments, and Slack reads. It also installs a hook that checks
+GitHub posts, Linear comments and Slack posts for agent attribution and refuses Artifact
 publishes, directing shared HTML to `cockpit page`. It preserves other settings
 and saves a backup before its first change. Run it only if you want these rules:
 

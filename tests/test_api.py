@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
 import json
+import logging
+import logging.config
 import re
 import threading
 import time
@@ -8,13 +11,15 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import uvicorn.config
 from fastapi.testclient import TestClient
 
 from cockpit import app as app_module
-from cockpit import cli, db, delivery, store
+from cockpit import auth, cli, db, delivery, store
 from cockpit import sessions as sessions_module
+from cockpit.app import create_app
 from cockpit.sessions import Session
-from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
+from tests.conftest import COOKIE_KEY, EMAIL, ORIGIN, PUBLIC_ORIGIN, SESSION_A, SESSION_B, World, make_session
 
 LOOK_AGAIN = "2026-02-05T00:00:00Z"
 
@@ -31,10 +36,18 @@ def put_item(world: World, **fields) -> dict:
 
 
 def put_step(world: World, **fields) -> dict:
-    body = {"item_key": "gh:example-org/app#10", "need": "review@abc", "ask": "Approve PR 10", "score": 60} | fields
+    body = {"item_key": "gh:example-org/app#10", "need": "review@abc", "ask": "Approve PR 10", "score": 60, "changed": "Reworded."} | fields
     response = agent_client(world).post("/api/steps", json=body, headers=world.agent())
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def put_card(world: World, need: str, **fields) -> dict:
+    """A step on a task of its own, named after its need. One task shows one card at a time (SPEC NEXT-55), so
+    tests of the queue put each card on its own task."""
+    key = f"note:{need}"
+    put_item(world, key=key, title=need, sessions=[SESSION_A])
+    return put_step(world, item_key=key, need=need, **fields)
 
 
 def test_the_sweep_s_ranking_leaves_who_prepared_the_step(world: World) -> None:
@@ -85,7 +98,7 @@ def test_an_agents_title_names_the_item_in_a_few_words(world: World) -> None:
     too_wide = "Internationalization-and-localization audit"
     response = agent_client(world).put("/api/items", json={"key": "note:x", "title": too_wide}, headers=world.agent())
     assert response.status_code == 400
-    item = put_item(world, key="note:x", title="Export 99% complete")
+    item = put_item(world, key="note:x", title="Export 90% complete")
     # A put that keeps an older long title sends it again and is refused, so the session renames the item.
     conn = db.connect(world.db_path)
     try:
@@ -95,8 +108,18 @@ def test_an_agents_title_names_the_item_in_a_few_words(world: World) -> None:
         conn.close()
     response = agent_client(world).put("/api/items", json={"key": "note:x", "title": long, "summary": "s"}, headers=world.agent())
     assert response.status_code == 400
-    kept = agent_client(world).put("/api/items", json={"key": "note:x", "summary": "CI green"}, headers=world.agent())
-    assert kept.json()["title"] == long
+    # A put that leaves the long title out is refused too, and so is a step on the item, until a put renames it.
+    response = agent_client(world).put("/api/items", json={"key": "note:x", "summary": "CI green"}, headers=world.agent())
+    assert response.status_code == 400 and '"key": "note:x"' in response.json()["detail"]
+    response = agent_client(world).patch(f"/api/items/{item['id']}", json={"summary": "CI green"}, headers=world.agent())
+    assert response.status_code == 400 and "is still titled" in response.text
+    step = {"item_key": "note:x", "need": "read:dates", "ask": "dates now read in local time", "body": "Checks pass."}
+    response = agent_client(world).post("/api/steps", json=step, headers=world.agent())
+    assert response.status_code == 400 and "is still titled" in response.text
+    renamed = agent_client(world).put("/api/items", json={"key": "note:x", "title": "Local reminder dates"}, headers=world.agent())
+    assert renamed.status_code == 200 and renamed.json()["title"] == "Local reminder dates"
+    response = agent_client(world).post("/api/steps", json=step, headers=world.agent())
+    assert response.status_code == 200, response.text
     # A title the user sends is not checked.
     world.client.patch(f"/api/items/{item['id']}", json={"title": long + " today"}, headers=world.user()).raise_for_status()
 
@@ -154,30 +177,30 @@ def queue_ids(world: World) -> tuple[list[int], list[int]]:
 
 def test_queue_holds_four_steps_and_the_strongest_ready_step_takes_a_freed_place(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
     assert all(step["queued_at"] for step in steps)
-    weak = put_step(world, need="weak", ask="Weak step", score=20)["step"]
-    strong = put_step(world, need="strong", ask="Strong step", score=68)["step"]  # stronger, within PLACE_MARGIN
+    weak = put_card(world, need="weak", ask="Weak step", score=20)["step"]
+    strong = put_card(world, need="strong", ask="Strong step", score=68)["step"]  # stronger, within PLACE_MARGIN
     assert weak["queued_at"] is None and strong["queued_at"] is None
     queue, ready = queue_ids(world)
     assert sorted(queue) == [step["id"] for step in steps] and ready == [strong["id"], weak["id"]]
-    assert put_step(world, need="n0", ask="Step 0, reworded")["step"]["queued_at"] == steps[0]["queued_at"]
+    assert put_card(world, need="n0", ask="Step 0, reworded")["step"]["queued_at"] == steps[0]["queued_at"]
 
     world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.user())
     assert queue_ids(world)[1] == [weak["id"]]  # the strong step took the freed place
     world.client.post(f"/api/steps/{steps[1]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
     assert queue_ids(world)[1] == []
     agent_client(world).post(f"/api/steps/{weak['id']}/withdraw", json={}, headers=world.agent())
-    assert put_step(world, need="filler", ask="Filler step")["step"]["queued_at"]  # the withdrawn step's place
-    revived = put_step(world, need="weak", ask="Weak step again")["step"]
+    assert put_card(world, need="filler", ask="Filler step")["step"]["queued_at"]  # the withdrawn step's place
+    revived = put_card(world, need="weak", ask="Weak step again")["step"]
     assert revived["queued_at"] is None  # a withdrawn step comes back as ready next while the queue is full
 
 
 def test_undo_after_done_puts_the_queue_back_as_it_was(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
     run_sql(world, "UPDATE steps SET queued_at = '2026-01-05T08:00:00Z'")  # placed before this morning's work
-    ready = put_step(world, need="ready", ask="Ready step")["step"]
+    ready = put_card(world, need="ready", ask="Ready step")["step"]
     world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.user())
     assert ready["id"] in queue_ids(world)[0]
     world.client.post(f"/api/steps/{steps[0]['id']}/reopen", json={}, headers=world.user())
@@ -193,9 +216,9 @@ def test_undo_after_done_puts_the_queue_back_as_it_was(world: World) -> None:
 
 def test_undo_after_snooze_puts_the_queue_back_as_it_was(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
     run_sql(world, "UPDATE steps SET queued_at = '2026-01-05T08:00:00Z'")  # placed before this morning's work
-    ready = put_step(world, need="ready", ask="Ready step")["step"]
+    ready = put_card(world, need="ready", ask="Ready step")["step"]
     world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
     assert ready["id"] in queue_ids(world)[0]
     world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": None}, headers=world.user())
@@ -205,9 +228,9 @@ def test_undo_after_snooze_puts_the_queue_back_as_it_was(world: World) -> None:
 
 def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
-    weak = put_step(world, need="weak", ask="Weak step", why="Sam owns the call.", body="The full story.", score=40)
-    strong = put_step(world, need="strong", ask="Strong step", score=48)["step"]  # stronger, within PLACE_MARGIN
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
+    weak = put_card(world, need="weak", ask="Weak step", why="Sam owns the call.", body="The full story.", score=40)
+    strong = put_card(world, need="strong", ask="Strong step", score=48)["step"]  # stronger, within PLACE_MARGIN
     agent = agent_client(world)
 
     yielded = agent.post(f"/api/steps/{weak['step']['id']}/yield", json={}, headers=world.agent())
@@ -228,13 +251,13 @@ def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: Worl
 
 def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
-    weak = put_step(world, need="weak", ask="Weak step", score=40)["step"]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
+    weak = put_card(world, need="weak", ask="Weak step", score=40)["step"]
     # A step the user snoozed keeps its place; another takes the free one, and both are queued once it wakes.
     world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
-    put_step(world, need="late", ask="Late step", score=35)
+    put_card(world, need="late", ask="Late step", score=35)
     run_sql(world, "UPDATE steps SET snoozed_until = '2026-01-04T08:00:00Z' WHERE id = ?", (steps[0]["id"],))
-    strong = put_step(world, need="strong", ask="Strong step", score=42)["step"]  # within PLACE_MARGIN of both
+    strong = put_card(world, need="strong", ask="Strong step", score=42)["step"]  # within PLACE_MARGIN of both
     assert len(queue_ids(world)[0]) == 5 and strong["id"] in queue_ids(world)[1]
 
     yielded = agent_client(world).post(f"/api/steps/{weak['id']}/yield", json={}, headers=world.agent())
@@ -247,38 +270,38 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
 def test_a_clearly_stronger_step_takes_the_place_of_a_weaker_one(world: World) -> None:
     put_item(world)
     on, taken, long, weak = (
-        put_step(world, need=need, ask=need, size="large", score=score)["step"]
+        put_card(world, need=need, ask=need, size="large", score=score)["step"]
         for need, score in (("on", 90), ("taken", 85), ("long", 70), ("weak", 60))
     )
     start_timer(world, on["id"])
     run_sql(world, "UPDATE steps SET taken_at = queued_at WHERE id = ?", (taken["id"],))
     # A step scored below every one in the queue waits; one scored more than PLACE_MARGIN above the weakest
     # takes its place, whatever its size.
-    low = put_step(world, need="low", ask="Low quick step", size="small", score=20)["step"]
+    low = put_card(world, need="low", ask="Low quick step", size="small", score=20)["step"]
     assert low["queued_at"] is None
-    quick = put_step(world, need="quick", ask="Quick step", size="small", score=75)["step"]
+    quick = put_card(world, need="quick", ask="Quick step", size="small", score=75)["step"]
     queue, ready = queue_ids(world)
     assert quick["id"] in queue and weak["id"] in ready and low["id"] in ready
     # Next the step at 70 goes, and the step the user is on and the one the user took stay.
-    second = put_step(world, need="second", ask="Second step", size="large", score=85)["step"]
+    second = put_card(world, need="second", ask="Second step", size="large", score=85)["step"]
     queue, ready = queue_ids(world)
     assert set(queue) == {on["id"], taken["id"], quick["id"], second["id"]}
     assert ready[:2] == [long["id"], weak["id"]]
     # A step within PLACE_MARGIN of the weakest waits; one clearly stronger takes that place.
-    near = put_step(world, need="near", ask="Near step", size="medium", score=80)["step"]
+    near = put_card(world, need="near", ask="Near step", size="medium", score=80)["step"]
     assert queue_ids(world)[0] == queue and near["queued_at"] is None
-    medium = put_step(world, need="medium", ask="Medium step", size="medium", score=99)["step"]
+    medium = put_card(world, need="medium", ask="Medium step", size="medium", score=99)["step"]
     queue, ready = queue_ids(world)
     assert medium["id"] in queue and quick["id"] in ready
 
 
 def test_a_long_step_the_user_snoozed_keeps_its_place(world: World) -> None:
     put_item(world)
-    snoozed = put_step(world, need="snoozed", ask="Snoozed long step", size="large", score=10)["step"]
+    snoozed = put_card(world, need="snoozed", ask="Snoozed long step", size="large", score=10)["step"]
     world.client.post(f"/api/steps/{snoozed['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
-    filler = [put_step(world, need=f"f{n}", ask=f"Filler {n}", size="medium", score=95)["step"] for n in range(4)]
+    filler = [put_card(world, need=f"f{n}", ask=f"Filler {n}", size="medium", score=95)["step"] for n in range(4)]
     run_sql(world, "UPDATE steps SET snoozed_until = '2026-01-04T08:00:00Z' WHERE id = ?", (snoozed["id"],))
-    put_step(world, need="quick", ask="Quick step", size="small", score=90)
+    put_card(world, need="quick", ask="Quick step", size="small", score=90)
     assert snoozed["id"] in queue_ids(world)[0]  # a woken snooze keeps the place it held
     assert {step["id"] for step in filler} <= set(queue_ids(world)[0])
 
@@ -286,13 +309,13 @@ def test_a_long_step_the_user_snoozed_keeps_its_place(world: World) -> None:
 def test_a_long_step_the_user_started_and_paused_keeps_its_place(world: World) -> None:
     put_item(world)
     paused, long = (
-        put_step(world, need=need, ask=need, size="large", score=score)["step"] for need, score in (("paused", 30), ("long", 40))
+        put_card(world, need=need, ask=need, size="large", score=score)["step"] for need, score in (("paused", 30), ("long", 40))
     )
     for n in range(2):
-        put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)
+        put_card(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)
     start_timer(world, paused["id"])
     assert world.client.post(f"/api/steps/{paused['id']}/timer/pause", headers=world.user()).status_code == 200
-    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    quick = put_card(world, need="quick", ask="Quick step", size="small", score=90)["step"]
     queue, ready = queue_ids(world)
     assert paused["id"] in queue and quick["id"] in queue and ready == [long["id"]]
     # The page's Take reads the same rule from the state (`_take_place`).
@@ -301,27 +324,27 @@ def test_a_long_step_the_user_started_and_paused_keeps_its_place(world: World) -
 
 def test_a_long_step_the_user_started_in_ready_next_that_took_a_place_while_it_ran_keeps_it(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)["step"] for n in range(4)]
-    started = put_step(world, need="started", ask="Started step", size="large", score=30)["step"]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)["step"] for n in range(4)]
+    started = put_card(world, need="started", ask="Started step", size="large", score=30)["step"]
     start_timer(world, started["id"])
     run_sql(world, "UPDATE time_spans SET started_at = '2026-01-05T08:00:00Z'")  # started a while before a place freed
     agent_done = world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.agent())
     assert agent_done.status_code == 200
     assert started["id"] in queue_ids(world)[0]
     assert world.client.post(f"/api/steps/{started['id']}/timer/pause", headers=world.user()).status_code == 200
-    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    quick = put_card(world, need="quick", ask="Quick step", size="small", score=90)["step"]
     queue, ready = queue_ids(world)
     assert started["id"] in queue and ready == [quick["id"]]
 
 
 def test_undo_brings_a_long_step_back_past_a_quick_one(world: World) -> None:
     put_item(world)
-    long = put_step(world, need="long", ask="Long step", size="large", score=10)["step"]
+    long = put_card(world, need="long", ask="Long step", size="large", score=10)["step"]
     for n in range(3):
-        put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)
+        put_card(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)
     run_sql(world, "UPDATE steps SET queued_at = '2026-01-05T08:00:00Z'")  # placed before this morning's work
     world.client.post(f"/api/steps/{long['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
-    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    quick = put_card(world, need="quick", ask="Quick step", size="small", score=90)["step"]
     assert quick["queued_at"]
     world.client.post(f"/api/steps/{long['id']}/snooze", json={"until": None}, headers=world.user())
     queue, ready = queue_ids(world)
@@ -330,8 +353,8 @@ def test_undo_brings_a_long_step_back_past_a_quick_one(world: World) -> None:
 
 def test_take_brings_a_ready_next_step_to_the_top_and_the_weakest_waits(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
-    weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    weak = put_card(world, need="weak", ask="Weak step", score=10)["step"]
     assert queue_ids(world) == ([step["id"] for step in steps], [weak["id"]])
 
     taken = world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user())
@@ -341,16 +364,16 @@ def test_take_brings_a_ready_next_step_to_the_top_and_the_weakest_waits(world: W
     assert queue == [weak["id"]] + [step["id"] for step in steps[:3]] and ready == [steps[3]["id"]]
 
     # A clearly stronger step put later takes the weakest place; the taken step keeps the top.
-    strong = put_step(world, need="strong", ask="Strong step", score=95)["step"]
+    strong = put_card(world, need="strong", ask="Strong step", score=95)["step"]
     queue, ready = queue_ids(world)
     assert queue[0] == weak["id"] and strong["id"] in queue and steps[2]["id"] in ready
 
 
 def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
-    first = put_step(world, need="first", ask="First taken", score=20)["step"]
-    second = put_step(world, need="second", ask="Second taken", score=10)["step"]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    first = put_card(world, need="first", ask="First taken", score=20)["step"]
+    second = put_card(world, need="second", ask="Second taken", score=10)["step"]
     start_timer(world, steps[3]["id"])
     world.client.post(f"/api/steps/{first['id']}/take", json={}, headers=world.user())
     queue, ready = queue_ids(world)
@@ -364,7 +387,7 @@ def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: Wor
 def test_a_to_do_s_new_step_waits_when_the_user_took_every_place(world: World) -> None:
     """with the four places all taken to the top, a new step on a to-do the user added made a fifth."""
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(8)]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(8)]
     for step in steps[4:]:
         assert world.client.post(f"/api/steps/{step['id']}/take", json={}, headers=world.user()).status_code == 200
     todo = world.client.post("/api/items/add", json={"text": "Which lists have reminders?", "part": None, "pinned": False},
@@ -376,15 +399,15 @@ def test_a_to_do_s_new_step_waits_when_the_user_took_every_place(world: World) -
 
 def test_take_is_the_users_and_only_for_a_ready_next_step(world: World) -> None:
     put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
-    weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    weak = put_card(world, need="weak", ask="Weak step", score=10)["step"]
     queued = world.client.post(f"/api/steps/{steps[0]['id']}/take", json={}, headers=world.user())
     assert queued.status_code == 409 and "no longer waiting for a place in Inbox" in queued.text
     agent = agent_client(world)
     assert agent.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.agent()).status_code == 403
 
     world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user())
-    put_step(world, need="strong", ask="Strong step", score=95)
+    put_card(world, need="strong", ask="Strong step", score=95)
     kept = agent.post(f"/api/steps/{weak['id']}/yield", json={}, headers=world.agent())
     assert kept.status_code == 409 and "to the top" in kept.text
     # Undoing a snooze gives places back without moving the taken step.
@@ -395,15 +418,15 @@ def test_take_is_the_users_and_only_for_a_ready_next_step(world: World) -> None:
 
 def test_an_ordinary_place_ends_an_earlier_take(world: World) -> None:
     put_item(world)
-    [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n) for n in range(4)]
-    first, second = (put_step(world, need=f"w{n}", ask=f"Weak {n}", score=10 - n)["step"] for n in range(2))
+    [put_card(world, need=f"n{n}", ask=f"Step {n}", score=70 - n) for n in range(4)]
+    first, second = (put_card(world, need=f"w{n}", ask=f"Weak {n}", score=10 - n)["step"] for n in range(2))
     for step in (first, second):
         world.client.post(f"/api/steps/{step['id']}/take", json={}, headers=world.user())
     # The second take in the same second is a second ahead; a refill in that second must not make it a take again.
     taken_at = shown_step(world, second["id"])["taken_at"]
     agent = agent_client(world)
     assert agent.post(f"/api/steps/{second['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
-    put_step(world, need="w1", ask="Weak 1", score=99)
+    put_card(world, need="w1", ask="Weak 1", score=99)
     run_sql(world, "UPDATE steps SET status = 'done' WHERE id = ?", (queue_ids(world)[0][-1],))
     conn = db.connect(world.db_path)
     try:
@@ -428,7 +451,7 @@ def shown_step(world: World, step_id: int) -> dict:
 def test_an_agent_s_change_to_the_step_user_is_on_waits_until_user_pauses(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world, need="decide", ask="Decide the edge cases")["step"]
-    other = put_step(world, need="other", ask="Another step")["step"]
+    other = put_card(world, need="other", ask="Another step")["step"]
     start_timer(world, step["id"])
     assert shown_step(world, step["id"])["user_on_it"] and not shown_step(world, other["id"])["user_on_it"]
 
@@ -439,7 +462,7 @@ def test_an_agent_s_change_to_the_step_user_is_on_waits_until_user_pauses(world:
         response = agent.post(f"/api/steps/{step['id']}/{action}", json=body, headers=world.agent())
         assert response.status_code == 200 and response.json()["held"], response.text
     assert shown_step(world, step["id"])["body"] == ""
-    assert put_step(world, need="other", ask="Another step, reworded")["held"] is None  # other steps change at once
+    assert put_card(world, need="other", ask="Another step, reworded")["held"] is None  # other steps change at once
 
     assert world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user()).status_code == 200
     # In the order they came: the put, the yield (no stronger step waits, so it is dropped), the close.
@@ -465,6 +488,9 @@ def test_an_agent_s_archive_of_the_item_user_is_on_leaves_the_step_running(world
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
     start_timer(world, step["id"])
+    # The agent's close waits for the timer, so the task's card counts as gone for the finish step (SPEC NEXT-55).
+    closing = agent_client(world).post(f"/api/steps/{step['id']}/done", json={"note": "merged"}, headers=world.agent())
+    assert closing.status_code == 200 and closing.json()["held"], closing.text
     finish = put_step(world, need="complete", ask="PR 10 merged; nothing left")["step"]
     archive = {"key": "gh:example-org/app#10", "archived": True, "note": "merged"}
     asked = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
@@ -475,7 +501,7 @@ def test_an_agent_s_archive_of_the_item_user_is_on_leaves_the_step_running(world
 
 def test_an_agent_puts_a_step_rather_than_naming_the_user_in_waiting_on(world: World) -> None:
     #: an item read as waiting on the user while their queue was empty (SPEC STATE-1).
-    item = put_item(world, key="note:x", title="Export 99% complete")
+    item = put_item(world, key="note:x", title="Export 90% complete")
     for who in ("Sam", "sam", " Sam ", "Sam: review of app#10", "Sam (review)", "Sam - review", "you", "the user"):
         body = {"key": "note:x", "waiting_on": [{"kind": "person", "until": LOOK_AGAIN, "who": who}]}
         response = agent_client(world).put("/api/items", json=body, headers=world.agent())
@@ -499,7 +525,7 @@ def test_an_agent_puts_a_step_rather_than_naming_the_user_in_waiting_on(world: W
 
 def test_the_users_full_name_in_waiting_on_is_the_user(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "user_name", lambda: "Sam Tasks")
-    put_item(world, key="note:x", title="Export 99% complete")
+    put_item(world, key="note:x", title="Export 90% complete")
     for who, status in (("Sam Tasks", 400), ("Sam", 400), ("Alex", 200)):
         body = {"key": "note:x", "waiting_on": [{"kind": "person", "until": LOOK_AGAIN, "who": who}]}
         assert agent_client(world).put("/api/items", json=body, headers=world.agent()).status_code == status, who
@@ -508,8 +534,10 @@ def test_the_users_full_name_in_waiting_on_is_the_user(world: World, monkeypatch
 def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
-    put_step(world, need="complete", ask="PR 10 merged; nothing left")
     start_timer(world, step["id"])
+    closing = agent_client(world).post(f"/api/steps/{step['id']}/done", json={"note": "merged"}, headers=world.agent())
+    assert closing.status_code == 200 and closing.json()["held"], closing.text
+    put_step(world, need="complete", ask="PR 10 merged; nothing left")
     # Held by a Cockpit that did not check titles yet: it replays as it was accepted.
     archive = {"key": "gh:example-org/app#10", "title": "Task reminders accept dates in local time", "archived": True, "note": "merged"}
     conn = db.connect(world.db_path)
@@ -525,7 +553,7 @@ def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> N
     # It replays under the rule of today: the user finishes the item (SPEC CONTROL-17).
     item = world.client.get("/api/items", params={"key": "gh:example-org/app#10"}).json()
     assert not item["archived"] and item["title"] == "Task reminders accept dates in local time"
-    assert [entry["need"] for entry in item["steps"] if entry["status"] == "open"] == ["review@abc", "complete"]
+    assert [entry["need"] for entry in item["steps"] if entry["status"] == "open"] == ["complete"]
 
 
 def test_a_held_close_with_no_finish_step_is_dropped_as_an_error(world: World, caplog: pytest.LogCaptureFixture) -> None:
@@ -567,22 +595,30 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
         ({"why": "y" * 161}, "why is 161 characters"),
         ({"reply_hint": "h" * 81}, "reply_hint is 81 characters"),
         ({"reply_hint": "> " + "h" * 79}, "reply_hint is 81 characters"),
-        ({"body": "z" * 1801}, "body is 1801 characters"),
+        ({"body": "z" * 901}, "body is 901 characters"),
+        ({"body": "word " * 81}, "body is 81 words; the limit is 80"),
+        # Another person's words quoted on a step that is no reply are read too, so they count as words.
+        ({"body": "> Alex said\n" + "word " * 79}, "body is 81 words; the limit is 80"),
         ({"body": "The export guide uses commit `bbbb222`."}, "body contains bbbb222"),
         ({"why": "Session a0a0a003-0000-4000-8000-000000000003 asked."}, "why contains a0a0a003"),
         ({"details": [{"title": f"Part {n}", "body": "More."} for n in range(4)]}, "details has 4 sections; the limit is 3"),
         ({"details": [{"title": "Evidence", "body": "e" * 2501}]}, "details section 'Evidence' is 2501 characters"),
+        ({"body": f"{BEHALF}\n\nThe export works."}, "body opens with the line saying an agent posted it"),
+        ({"details": [{"title": "Evidence", "body": f"\n{BEHALF}\nRan it."}]}, "details section 'Evidence' opens with the line"),
+        ({"body": "**[Claude Code]** _written by Claude Code on Sam's behalf_\n\nI measured it."}, "body opens with the line"),
     ]:
         body = {"item_key": "gh:example-org/app#10", "need": "review@abc", "ask": "Approve PR 10"} | fields
         response = agent_client(world).post("/api/steps", json=body, headers=world.agent())
         assert response.status_code == 400 and problem in response.json()["detail"], response.text
     # The message a reply answers is quoted in full: its lines count toward no limit and may hold ids.
     quote = "\n".join(["> Alex: bbbb222 adds the CSV header example."] + ["> " + "w" * 99] * 12)
-    quoted = put_step(world, need="reply:1.2", body=f"**What changes.** Alex wrote:\n{quote}\nThe draft answers it.")
+    # The reply is a task of its own, as one task shows one card (SPEC NEXT-55).
+    put_item(world, key="note:reply", title="Reply to Alex")
+    quoted = put_step(world, item_key="note:reply", need="reply:1.2", body=f"**What changes.** Alex wrote:\n{quote}\nThe draft answers it.")
     assert quoted["skipped"] is None
-    too_long = {"item_key": "gh:example-org/app#10", "need": "reply:1.3", "ask": "Reply", "body": f"{quote}\n{'z' * 1801}"}
+    too_long = {"item_key": "note:reply", "need": "reply:1.2", "ask": "Reply", "body": f"{quote}\n{'z' * 901}"}
     response = agent_client(world).post("/api/steps", json=too_long, headers=world.agent())
-    assert response.status_code == 400 and "body is 1801 characters" in response.json()["detail"], response.text
+    assert response.status_code == 400 and "body is 901 characters" in response.json()["detail"], response.text
     details = [{"title": "Evidence", "body": "Export guide at bbbb222; session a0a0a003."}]
     details += [{"title": "Options set aside", "body": "B."}, {"title": "The PR in plain words", "body": "It."}]
     assert put_step(world, details=details)["skipped"] is None
@@ -590,12 +626,70 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     long_link = f"[the PR](https://github.com/example-org/app/pull/10/{'x' * 2000})"
     full = [{"title": "Evidence", "body": f"{'e' * 1400} {long_link}\n{quote}"}]
     assert put_step(world, details=full)["skipped"] is None
+    # The attribution line belongs in the draft the user posts, and may appear quoted (SPEC NEXT-62).
+    assert put_step(world, draft=f"{BEHALF}\n\nThanks, merged.", body=f"> {BEHALF}\n\nAlex's note.")["skipped"] is None
+    # Card text may name the line mid-sentence, as when it explains the rule.
+    assert put_step(world, body='Only drafts open with the "written and posted by Claude Code on Sam\'s behalf" line.')["skipped"] is None
+
+
+BEHALF = "**[Claude Code]** _written and posted by Claude Code on Sam's behalf_"
+
+
+def test_a_step_names_at_most_three_core_links_and_keeps_them_until_sent_again(world: World) -> None:
+    put_item(world)
+    core = [{"label": "  Merge app#10 ", "url": "https://github.com/example-org/app/pull/10"},
+            {"label": "The plan", "url": "https://example.test/plan"}]
+    step = put_step(world, core_links=core)["step"]
+    stored = [{"label": "Merge app#10", "url": "https://github.com/example-org/app/pull/10"}, core[1]]
+    assert step["core_links"] == stored
+    put_step(world, ask="Approve PR 10 now")
+    assert shown_step(world, step["id"])["core_links"] == stored
+    fourth = [*core, {"label": "CI", "url": "https://example.test/ci"}, {"label": "Docs", "url": "https://example.test/docs"}]
+    for links, problem in [
+        (fourth, "core_links has 4 links; the limit is 3"),
+        ([{"label": "   ", "url": "https://example.test/a"}], "label"),
+        ([{"label": "x" * 41, "url": "https://example.test/a"}], "label"),
+        ([{"label": "Run it", "url": "javascript:alert(1)"}], "url"),
+        ([{"label": "One", "url": "https://example.test/a"}, {"label": "Two", "url": "https://example.test/a"}],
+         "core_links names https://example.test/a twice"),
+    ]:
+        body = {"item_key": "gh:example-org/app#10", "need": "review@abc", "ask": "Approve PR 10", "core_links": links}
+        response = agent_client(world).post("/api/steps", json=body, headers=world.agent())
+        assert response.status_code == 400 and problem in response.json()["detail"], response.text
+    assert shown_step(world, step["id"])["core_links"] == stored
+    put_step(world, core_links=[])
+    assert shown_step(world, step["id"])["core_links"] == []
+
+
+def test_an_item_in_the_state_lists_the_links_written_in_its_steps_and_the_user_s_messages(world: World) -> None:
+    put_item(world, sessions=[SESSION_A], links=[{"label": "app#10", "url": "https://github.com/example-org/app/pull/10"}])
+    earlier = put_step(world, need="first", ask="Read the plan", core_links=[{"label": "The draft", "url": "https://example.test/draft"}], body=(
+        "See [the  plan](https://example.test/plan) and https://example.test/raw. Not `https://example.test/code`,"
+        " nor ``https://example.test/two``.\n\n~~~\nhttps://example.test/fenced\n~~~\n\n"
+        "[Functions](https://example.test/wiki/Function_(mathematics)) and the draft, https://example.test/draft."
+    ), details=[{"title": "More", "body": "[Slack: thread](https://example.slack.com/archives/C1/p1) and https://example.test/plan"}])["step"]
+    assert world.client.post(f"/api/steps/{earlier['id']}/done", json={}, headers=world.user()).status_code == 200
+    step = put_step(world, need="second", ask="Approve PR 10", body="Merge it.", details=[
+        {"title": "The situation from scratch", "body": "It follows [the plan](https://example.test/plan)."},
+    ])["step"]
+    hand_off(world, step["id"], text="Look at https://example.test/msg, please. Again: https://example.test/msg")
+    item = next(item for item in world.client.get("/api/state").json()["items"] if item["key"] == "gh:example-org/app#10")
+    # A link shows once per step, so one the shown step repeats stays in the list for the earlier step that wrote it.
+    assert item["mentioned_links"] == [
+        {"label": "The draft", "url": "https://example.test/draft", "step_id": earlier["id"]},
+        {"label": "the plan", "url": "https://example.test/plan", "step_id": earlier["id"]},
+        {"label": "example.test/raw", "url": "https://example.test/raw", "step_id": earlier["id"]},
+        {"label": "Functions", "url": "https://example.test/wiki/Function_(mathematics)", "step_id": earlier["id"]},
+        {"label": "Slack: thread", "url": "https://example.slack.com/archives/C1/p1", "step_id": earlier["id"]},
+        {"label": "the plan", "url": "https://example.test/plan", "step_id": step["id"]},
+        {"label": "example.test/msg", "url": "https://example.test/msg", "step_id": None},
+    ]
 
 
 def test_controls_and_queue_order(world: World) -> None:
     put_item(world)
-    low = put_step(world, need="a", ask="low", score=10)["step"]
-    high = put_step(world, need="b", ask="high", score=90)["step"]
+    low = put_card(world, need="a", ask="low", score=10)["step"]
+    high = put_card(world, need="b", ask="high", score=90)["step"]
     queue = [step["ask"] for step in world.client.get("/api/state").json()["queue"]]
     assert queue == ["high", "low"]
     world.client.post(
@@ -612,7 +706,7 @@ def test_controls_and_queue_order(world: World) -> None:
 def test_withdraw_frees_the_need_and_leaves_user_controls_alone(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
-    feedback = world.client.post("/api/feedback", json={"step_id": step["id"], "text": "too long", "target": "", "quote": "", "seconds": 40}, headers=world.user())
+    feedback = world.client.post("/api/feedback", json={"step_id": step["id"], "text": "too long", "target": "", "quote": "", "detail": "", "seconds": 40}, headers=world.user())
     assert feedback.status_code == 200, feedback.text
     withdrawn = agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent())
     assert withdrawn.json()["withdrawn_at"]
@@ -648,6 +742,13 @@ def test_a_reworded_goal_keeps_its_id_and_items_and_a_dropped_one_takes_none(wor
     assert agent_client(world).put(f"/api/goals/{goal['id']}", json={"text": "x"}, headers=world.agent()).status_code == 403
     reworded = world.client.put(f"/api/goals/{goal['id']}", json={"text": "Ship A by Friday "}, headers=world.user()).json()
     assert (reworded["id"], reworded["text"]) == (goal["id"], "Ship A by Friday")
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE events SET at = '2099-01-01T00:00:00Z' WHERE kind = 'goal.edited'")
+    finally:
+        conn.close()
+    listed = world.client.get("/api/goals").json()[0]
+    assert (listed["created_at"] != listed["changed_at"], listed["changed_at"]) == (True, "2099-01-01T00:00:00Z")
     assert put_item(world)["goal_id"] == goal["id"]
     world.client.post(f"/api/goals/{goal['id']}/drop", headers=world.user())
     assert world.client.put(f"/api/goals/{goal['id']}", json={"text": "y"}, headers=world.user()).status_code == 409
@@ -675,10 +776,10 @@ def test_feedback_is_user_only(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
     assert agent_client(world).post(
-        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": "", "seconds": 40}, headers=world.agent()
+        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": "", "detail": "", "seconds": 40}, headers=world.agent()
     ).status_code == 403
     assert world.client.post(
-        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": "", "seconds": 40}, headers=world.user()
+        "/api/feedback", json={"text": "more like this", "step_id": step["id"], "target": "", "quote": "", "detail": "", "seconds": 40}, headers=world.user()
     ).status_code == 200
     unread = agent_client(world).get("/api/feedback", headers=world.agent()).json()
     assert unread[0]["step_ask"] == "Approve PR 10"
@@ -691,7 +792,7 @@ def test_feedback_is_user_only(world: World) -> None:
 
 
 def test_feedback_says_how_long_user_wrote_it(world: World) -> None:
-    feedback = {"text": "timed", "target": "", "quote": ""}
+    feedback = {"text": "timed", "target": "", "quote": "", "detail": ""}
     for seconds in ({}, {"seconds": None}, {"seconds": -1}, {"seconds": 86_401}):
         response = world.client.post("/api/feedback", json={**feedback, **seconds}, headers=world.user())
         assert response.status_code == 400, (seconds, response.text)
@@ -732,7 +833,7 @@ def test_waiting_session_carries_its_last_message(world: World, monkeypatch) -> 
 def test_the_quick_list_names_what_the_state_lists(world: World) -> None:
     # A page back from the background checks its cards against /api/listed before the state comes (SPEC UI-60).
     put_item(world)
-    steps = [put_step(world, need=f"decide:{n}", ask=f"Decide {n}?")["step"] for n in range(6)]
+    steps = [put_card(world, need=f"decide:{n}", ask=f"Decide {n}?")["step"] for n in range(6)]
     world.client.post(f"/api/steps/{steps[2]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
     world.cache.sessions = [make_session(SESSION_A, pid=None), at_dialog(SESSION_B)]
     body = {"kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/dev/app", "tool_name": "Bash",
@@ -749,6 +850,19 @@ def test_the_quick_list_names_what_the_state_lists(world: World) -> None:
     assert listed["permission_requests"] == [response.json()["id"]]
     assert listed["waiting_sessions"] == [session["session_id"] for session in state["waiting_sessions"]] == [SESSION_B]
     assert sorted(listed["items"]) == sorted(item["id"] for item in state["items"])
+
+
+def test_the_state_and_the_page_script_come_compressed(world: World) -> None:
+    put_item(world)
+    for n in range(4):
+        put_card(world, need=f"decide:{n}", ask=f"Decide {n}?")
+    for path in ("/api/state", "/static/app.js"):
+        response = world.client.get(path, headers={"Accept-Encoding": "gzip"})
+        assert response.status_code == 200, path
+        assert response.headers["content-encoding"] == "gzip", path
+        assert response.json() if path == "/api/state" else "function startCatchUp" in response.text
+    # A client that takes no compression gets the answer as it is.
+    assert "content-encoding" not in world.client.get("/api/state", headers={"Accept-Encoding": "identity"}).headers
 
 
 def test_a_background_tab_state_is_no_sign_the_user_is_here(world: World) -> None:
@@ -896,13 +1010,14 @@ def run_sql(world: World, sql: str, params: tuple = ()) -> None:
 
 
 def test_concurrent_requests(world: World) -> None:
-    put_item(world)
+    for worker in range(4):  # each worker's card on a task of its own, as one task shows one card (SPEC NEXT-55)
+        put_item(world, key=f"note:n{worker}", title=f"Work {worker}")
     errors: list[str] = []
 
     def work(worker: int) -> None:
         client = agent_client(world)
         for n in range(10):
-            body = {"item_key": "gh:example-org/app#10", "need": f"n{worker}", "ask": f"x{n}"}
+            body = {"item_key": f"note:n{worker}", "need": f"n{worker}", "ask": f"x{n}"}
             posted = client.post("/api/steps", json=body, headers=world.agent())
             for response in (posted, client.get("/api/state", headers=world.agent())):
                 if response.status_code != 200:
@@ -977,7 +1092,7 @@ def test_goals_are_added_ordered_paused_and_dropped_by_user(world: World) -> Non
         (service["id"], "Lists first", 1),
         (ship["id"], "Ship A", 2),
     ]
-    assert set(listed[0]) == {"id", "text", "position", "created_at", "paused_at"}
+    assert set(listed[0]) == {"id", "text", "position", "created_at", "paused_at", "changed_at"}
     assert world.client.get("/api/state").json()["goals"] == listed
 
     # Order: a move puts the goal at the place asked for; past the end is the bottom.
@@ -1047,21 +1162,23 @@ def test_user_attaches_a_part_of_the_page_to_an_item(world: World) -> None:
     def add(part: object) -> object:
         return world.client.post("/api/items/add", json={"text": "Fix this\nIt reads wrong", "part": part, "pinned": False}, headers=world.user())
 
-    added = add({"target": "page:next/step 10/reply", "quote": "  Reply to\n the  session "})
+    added = add({"target": "page:next/step 10/reply", "quote": "  Reply to\n the  session ", "detail": "button.reply · at 10,20 size 80×24"})
     assert added.status_code == 200, added.text
     assert (added.json()["title"], added.json()["summary"]) == (
         "Fix this", 'Fix this\nIt reads wrong\n\nAttached part of the page (page:next/step 10/reply): "Reply to the session"'
+        "\nHow to find it: button.reply · at 10,20 size 80×24"
     )
-    no_text = add({"target": "page:header/icon", "quote": ""}).json()
+    no_text = add({"target": "page:header/icon", "quote": "", "detail": ""}).json()
     assert no_text["summary"] == "Fix this\nIt reads wrong\n\nAttached part of the page (page:header/icon), which shows no text"
-    for part in ({"target": "next/step 10", "quote": "x"}, {"target": "page:next", "quote": None},
-                 {"target": "page:next"}, {"target": "page:next", "quote": "x" * 2001}):
+    for part in ({"target": "next/step 10", "quote": "x", "detail": ""}, {"target": "page:next", "quote": None, "detail": ""},
+                 {"target": "page:next"}, {"target": "page:next", "quote": "x" * 2001, "detail": ""},
+                 {"target": "page:next", "quote": "x"}, {"target": "page:next", "quote": "x", "detail": "x" * 2001}):
         assert add(part).status_code == 400, part
 
 
 def test_user_adds_a_long_text_that_goes_whole_on_a_page(world: World) -> None:
     words = "<b>pasted</b> & logged line\n" * 200  # 5,400 characters
-    added = world.client.post("/api/items/add", json={"text": f"Read this log\n{words}", "part": {"target": "page:header/icon", "quote": ""},
+    added = world.client.post("/api/items/add", json={"text": f"Read this log\n{words}", "part": {"target": "page:header/icon", "quote": "", "detail": ""},
                               "pinned": False}, headers=world.user()).json()
     text = f"Read this log\n{words}".strip()
     [page] = added["pages"]
@@ -1092,7 +1209,9 @@ def test_user_adds_an_item_whose_text_stays_user_s(world: World) -> None:
 
     text = "Review the reminder guide\n\nhttps://docs.example/reminders, comments by Friday"
     added = add_item(world, f"  {text}\n")
-    assert added == state_item(world, added["id"])  # the page can show it at once
+    # The page can show it at once. The answer says its agent is starting; the state reads the activity from the
+    # item's sessions, and it has none yet.
+    assert added == state_item(world, added["id"]) | {"activity": "Agent starting"}
     assert added["key"] == f"todo-{added['id']}"
     assert (added["todo"], added["title"], added["summary"], added["user_fields"]) == (
         1, "Review the reminder guide", text, ["summary"]
@@ -1392,8 +1511,8 @@ def test_an_agent_shares_an_html_page_on_an_item_that_user_opens_sandboxed(
     assert "sandbox allow-scripts" in served.headers["content-security-policy"]
     assert "allow-same-origin" not in served.headers["content-security-policy"]
     assert served.headers["cache-control"] == "no-cache"
-    # Cockpit's own pages keep Cockpit's policy.
-    assert world.client.get("/usage").headers["content-security-policy"] == app_module.SECURITY_HEADERS["Content-Security-Policy"]
+    # Cockpit's own helper pages keep Cockpit's policy, which lets only Cockpit frame them.
+    assert world.client.get("/usage").headers["content-security-policy"] == app_module.FRAMED_BY_COCKPIT
     signed_out = anonymous.get(f"/pages/{page['id']}", follow_redirects=False)
     assert signed_out.status_code == 302
     assert world.client.get("/pages/999").status_code == 404
@@ -1432,6 +1551,247 @@ def test_an_agent_shares_an_html_page_on_an_item_that_user_opens_sandboxed(
     finally:
         conn.close()
     assert kinds == ["item.page_added", "item.page_updated"] + ["item.page_added"] * 9 + ["item.page_removed"]
+
+
+def public_path(page: dict) -> str:
+    return page["public_url"].removeprefix(PUBLIC_ORIGIN)
+
+
+def test_the_user_makes_a_page_public_and_anyone_with_the_link_can_read_it(world: World, anonymous: TestClient,
+                                                                           visitor: TestClient) -> None:
+    item = put_item(world, title="Secret plans")
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    assert page["public_url"] is None
+    assert "public_token" not in page
+    route = f"/api/item-pages/{page['id']}/public"
+
+    # Only the user makes it public, and only at the version they are reading.
+    refused = agent_client(world).post(route, json={"revision": page["revision"]}, headers=world.agent("app-pr"))
+    assert refused.status_code == 403
+    stale = world.client.post(route, json={"revision": page["revision"] + 1}, headers=world.user())
+    assert stale.status_code == 409 and "read the new version" in stale.json()["detail"]
+    assert anonymous.post(route, json={"revision": page["revision"]}, headers=world.user(),
+                          follow_redirects=False).status_code in {302, 401}
+
+    made = world.client.post(route, json={"revision": page["revision"]}, headers=world.user())
+    assert made.status_code == 200, made.text
+    public = made.json()
+    assert "public_token" not in public
+    assert re.fullmatch(rf"{re.escape(PUBLIC_ORIGIN)}/p/[A-Za-z0-9_-]{{43}}", public["public_url"])
+    # Pressing it again keeps the link already shared.
+    assert world.client.post(route, json={"revision": page["revision"]}, headers=world.user()).json()["public_url"] == public["public_url"]
+
+    # A stranger gets the page, in its sandbox, and nothing about its item.
+    served = visitor.get(public_path(public))
+    assert served.status_code == 200
+    assert served.text == REPORT
+    assert "Secret plans" not in served.text
+    assert served.headers["content-security-policy"] == app_module.PUBLIC_PAGE_CSP
+    assert "allow-same-origin" not in served.headers["content-security-policy"]
+    assert "http" not in served.headers["content-security-policy"]
+    assert served.headers["cache-control"] == "no-store"
+    assert served.headers["x-robots-tag"] == "noindex, nofollow"
+    assert visitor.head(public_path(public)).status_code == 200
+
+    # The public address answers that one route and nothing else.
+    assert visitor.get(f"/pages/{page['id']}").status_code == 404
+    assert visitor.get(f"/pages/{page['id']}/figure").status_code == 404
+    assert visitor.post(public_path(public)).status_code == 404
+    assert visitor.get(public_path(public) + "/").status_code == 404
+    assert visitor.get(public_path(public) + "/figure").status_code == 404
+    for wrong in ("/p/" + "a" * 43, "/p/short", "/p/" + "a" * 44):
+        assert visitor.get(wrong).status_code == 404
+    assert visitor.get("/p/" + "a" * 43).text == app_module.PUBLIC_PAGE_GONE
+
+    # Cockpit's own address never shows a public page, so a hostile one can't run there, signed in or not.
+    assert anonymous.get(public_path(public)).status_code == 302
+    assert world.client.get(public_path(public)).status_code == 404
+    assert anonymous.get(f"/pages/{page['id']}").status_code == 302
+
+
+def test_the_public_address_ignores_cookies_and_tokens(world: World, visitor: TestClient) -> None:
+    item = put_item(world, title="Secret plans")
+    add_page(world, item["id"], "app-pr", "Report", REPORT)
+    cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 3600)
+    signed_in = {"cookie": f"{auth.SESSION_COOKIE}={cookie}"}
+    for headers in ({}, signed_in, world.agent()):
+        for path in ("/", "/api/state", "/api/pages", "/pages", "/healthz", "/static/app.js", "/auth/google"):
+            answer = visitor.get(path, headers=headers)
+            assert answer.status_code == 404, path
+            assert answer.text == "Not found"
+            assert answer.headers["x-content-type-options"] == "nosniff"
+    made = visitor.post("/api/items", json={"key": "note:x", "title": "No"}, headers=signed_in | world.user())
+    assert made.status_code == 404
+
+
+def test_public_pages_stay_off_without_a_public_address(world: World) -> None:
+    app = create_app(replace(world.settings, public_origin=""), world.deliverer, world.cache, world.spend_index,
+                     world.codex_index, [])
+    browser = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    browser.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 3600))
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    assert browser.get("/api/pages").json()["public_pages"] is False
+    refused = browser.post(f"/api/item-pages/{page['id']}/public", json={"revision": page["revision"]}, headers=world.user())
+    assert refused.status_code == 409 and "public_origin" in refused.json()["detail"]
+    assert world.client.get("/api/pages").json()["public_pages"] is True
+
+
+@pytest.mark.parametrize("title", ["two\nlines", "tab\there", "\u202ereversed", "hidden\u200bspace", "\u2066isolate"])
+def test_a_page_title_cant_hold_marks_that_rewrite_the_question(world: World, title: str) -> None:
+    item = put_item(world)
+    assert add_page(world, item["id"], "app-pr", title, REPORT).status_code == 400
+
+
+def test_making_a_page_public_leaves_no_link_in_the_table_of_past_presses(world: World) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    public = world.client.post(f"/api/item-pages/{page['id']}/public", json={"revision": page["revision"]},
+                               headers={**world.user(), "x-cockpit-action": "publish-press-1"}).json()
+    renewed = world.client.post(f"/api/item-pages/{page['id']}/public/new-link",
+                                headers={**world.user(), "x-cockpit-action": "new-link-press-1"}).json()
+    # The route reads "+1" and " 1" as page 1 too, so those spellings stay out of the table as well.
+    odd = [world.client.post(f"/api/item-pages/{spelling}{page['id']}/public/new-link",
+                             headers={**world.user(), "x-cockpit-action": f"new-link-press-{n}"}).json()
+           for n, spelling in ((2, "+"), (3, "%20"))]
+    tokens = [public_path(answer).removeprefix("/p/") for answer in (public, renewed, *odd)]
+    assert len(set(tokens)) == 4
+    conn = db.connect(world.db_path)
+    try:
+        kept = [json.dumps([str(value) for value in row]) for row in conn.execute("SELECT * FROM page_actions")]
+    finally:
+        conn.close()
+    assert not any(token in row for row in kept for token in tokens)
+
+
+def test_the_servers_request_log_hides_public_links() -> None:
+    logger = logging.getLogger("uvicorn.access")
+    hide = app_module.HidePublicLinks()
+    logger.addFilter(hide)
+    try:
+        # uvicorn.run sets up its logging after server.py adds the filter.
+        logging.config.dictConfig(uvicorn.config.LOGGING_CONFIG)
+        assert hide in logger.filters
+    finally:
+        logger.removeFilter(hide)
+    token = "a" * 43
+    record = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+                               ("10.0.0.1:5", "GET", f"/p/{token}?from=mail", "1.1", 200), None)
+    assert hide.filter(record) is True
+    assert record.getMessage() == '10.0.0.1:5 - "GET /p/… HTTP/1.1" 200'
+
+
+def test_the_gate_reads_the_same_path_as_the_router(anonymous: TestClient) -> None:
+    assert anonymous.get("/healthz").status_code == 200
+    assert anonymous.get("/healthz%0A").status_code == 302
+
+
+def test_a_public_page_stays_as_the_user_read_it_until_they_stop_sharing(world: World, visitor: TestClient) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    route = f"/api/item-pages/{page['id']}/public"
+    public = world.client.post(route, json={"revision": page["revision"]}, headers=world.user()).json()
+    changed = REPORT.replace("exports work", "something else")
+
+    # The agent that added it can't change what strangers see, though it can still stop sharing it.
+    refused = agent_client(world).put(f"/api/item-pages/{page['id']}", json={"title": "Now", "html": changed},
+                                      headers=world.agent("app-pr"))
+    assert refused.status_code == 409 and "page unpublish" in refused.json()["detail"]
+    assert visitor.get(public_path(public)).text == REPORT
+
+    assert page["link_kept"] is False and public["link_kept"] is False
+    stopped = agent_client(world).delete(route, headers=world.agent("sweep"))
+    assert stopped.status_code == 200 and stopped.json()["public_url"] is None
+    # Make public warns that the link sent before would work again.
+    assert stopped.json()["link_kept"] is True
+    gone = visitor.get(public_path(public))
+    assert (gone.status_code, gone.text) == (404, app_module.PUBLIC_PAGE_GONE)
+    assert agent_client(world).delete(route, headers=world.agent("sweep")).status_code == 200
+
+    # The agent can change it again. Sharing it again brings back the same link, so links already sent work again,
+    # now with the version the user read.
+    updated = agent_client(world).put(f"/api/item-pages/{page['id']}", json={"title": "Now", "html": changed},
+                                      headers=world.agent("app-pr")).json()
+    assert visitor.get(public_path(public)).status_code == 404
+    assert world.client.post(route, json={"revision": page["revision"]}, headers=world.user()).status_code == 409
+    again = world.client.post(route, json={"revision": updated["revision"]}, headers=world.user()).json()
+    assert again["public_url"] == public["public_url"]
+    assert visitor.get(public_path(again)).text == changed
+
+    # Removing the page ends its link too.
+    assert agent_client(world).delete(f"/api/item-pages/{page['id']}", headers=world.agent("app-pr")).status_code == 200
+    assert visitor.get(public_path(again)).status_code == 404
+
+    conn = db.connect(world.db_path)
+    try:
+        rows = conn.execute("SELECT kind, data FROM events WHERE kind IN ('item.page_shared', 'item.page_unshared') ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    assert [row["kind"] for row in rows] == ["item.page_shared", "item.page_unshared", "item.page_shared"]
+    assert not any(public_path(public).removeprefix("/p/") in row["data"] for row in rows)
+
+
+def test_new_link_ends_a_leaked_link_for_good(world: World, visitor: TestClient) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    route = f"/api/item-pages/{page['id']}/public"
+    renew = f"{route}/new-link"
+
+    # A page never shared has no link to replace.
+    never = world.client.post(renew, headers=world.user())
+    assert never.status_code == 200 and never.json()["public"] is False and never.json()["public_url"] is None
+
+    leaked = world.client.post(route, json={"revision": page["revision"]}, headers=world.user()).json()
+
+    # Only the user asks, since the answer holds the link.
+    assert agent_client(world).post(renew, headers=world.agent("app-pr")).status_code == 403
+    assert visitor.get(public_path(leaked)).text == REPORT
+
+    # The page stays public at the new link, and the old one is dead.
+    renewed = world.client.post(renew, headers=world.user()).json()
+    assert renewed["public"] is True and renewed["public_url"] not in (None, leaked["public_url"])
+    assert visitor.get(public_path(leaked)).status_code == 404
+    assert visitor.get(public_path(renewed)).text == REPORT
+
+    # Stopped and shared again, the page comes back at the new link, never the leaked one.
+    world.client.delete(route, headers=world.user())
+    again = world.client.post(route, json={"revision": page["revision"]}, headers=world.user()).json()
+    assert again["public_url"] == renewed["public_url"]
+    assert visitor.get(public_path(leaked)).status_code == 404
+
+    # A New link on a private page ends the link it would have come back with.
+    world.client.delete(route, headers=world.user())
+    private = world.client.post(renew, headers=world.user()).json()
+    assert private["public"] is False and private["public_url"] is None
+    third = world.client.post(route, json={"revision": page["revision"]}, headers=world.user()).json()
+    assert third["public_url"] not in (leaked["public_url"], renewed["public_url"])
+    assert visitor.get(public_path(renewed)).status_code == 404
+
+    conn = db.connect(world.db_path)
+    try:
+        kinds = [row["kind"] for row in conn.execute("SELECT kind FROM events WHERE kind = 'item.page_link_renewed'")]
+    finally:
+        conn.close()
+    assert kinds == ["item.page_link_renewed", "item.page_link_renewed"]
+
+
+def test_a_public_link_appears_only_where_someone_can_hand_it_on(world: World) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    public = world.client.post(f"/api/item-pages/{page['id']}/public", json={"revision": page["revision"]},
+                               headers=world.user()).json()
+    token = public_path(public).removeprefix("/p/")
+
+    # The Pages tab's list has the link. The item's record, and so the board and agents reading an item, don't.
+    assert [listed["public_url"] for listed in world.client.get("/api/pages").json()["pages"]] == [public["public_url"]]
+    assert token not in world.client.get("/api/state").text
+    assert token not in agent_client(world).get("/api/items", params={"key": item["key"]}, headers=world.agent()).text
+    assert "public_token" not in state_item(world, item["id"])["pages"][0]
+
+    # A session sees that the page is public, but never its link.
+    listed = agent_client(world).get("/api/pages", headers=world.agent())
+    assert token not in listed.text
+    assert listed.json()["pages"][0]["public"] is True and listed.json()["pages"][0]["public_url"] is None
 
 
 def test_the_pages_tab_links_an_item_only_while_all_work_shows_it(world: World) -> None:
@@ -1644,6 +2004,8 @@ def test_a_read_step_leaves_the_work_with_the_agents_and_a_step_that_asks_puts_i
     assert state_item(world, item["id"])["asks_user"] is False
     put_item(world, stage="building", sessions=[SESSION_A])
     world.cache.sessions = [working]
+    # One task shows one card (SPEC NEXT-55): the agent withdraws the result to read before it asks.
+    assert agent_client(world).post(f"/api/steps/{read['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
     put_step(world, need="decide:inputs", ask="Include completed tasks?")
     assert (state_item(world, item["id"])["ball"], state_item(world, item["id"])["asks_user"]) == ("you", True)
 
@@ -1740,14 +2102,14 @@ def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
     later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
     assert wait(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "check the reminders"}]) == ("waiting", "resumes")
-    assert wait(waiting_on=[]) == ("waiting", "stopped")
+    assert wait(waiting_on=[]) == ("waiting", "stuck")
     assert wait(waiting_on=[{"kind": "person", "until": LOOK_AGAIN, "who": "Alex", "what": "review"}]) == ("waiting", "person")
     assert wait(waiting_on=[{"kind": "bot", "until": LOOK_AGAIN, "who": "review-bot"}]) == ("waiting", "bot")
     assert wait(waiting_on=[{"kind": "release", "until": LOOK_AGAIN, "who": "Tasks release"}], stage="staging") == ("waiting", "staging")
     assert wait(waiting_on=[], stage="dev") == ("waiting", "dev")
     assert wait(waiting_on=[{"kind": "release", "until": LOOK_AGAIN, "who": "Tasks release"}], stage="review") == ("waiting", "release")
-    assert wait(waiting_on=[], stage="planning", sessions=[]) == ("waiting", "nobody")
-    assert set(store.WAIT_KINDS) == {"nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes"}
+    assert wait(waiting_on=[], stage="planning", sessions=[]) == ("waiting", "stuck")
+    assert set(store.WAIT_KINDS) == {"stuck", "blocked", "person", "bot", "staging", "dev", "release", "resumes"}
 
 
 def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(world: World) -> None:
@@ -1880,11 +2242,23 @@ def set_sweep_started(world: World, minutes_ago: int) -> None:
 
 def test_silent_sweep_counts_as_abandoned(world: World) -> None:
     client = agent_client(world)
-    client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweeper"))
+    sweep = client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweeper")).json()
     set_sweep_started(world, 30)
     state = world.client.get("/api/state").json()
     assert not state["sweep_running"]
-    assert any("stopped without finishing" in warning for warning in state["warnings"])
+    # Cockpit restarts a stopped sweep itself (sweeper.wake_due); the page warns once that restart has had its time.
+    assert not any("stopped without finishing" in warning for warning in state["warnings"])
+    restarted = datetime.now(UTC) - timedelta(minutes=store.CHECK_IN_MINUTES + 1)
+    conn = db.connect(world.db_path)
+    try:
+        db.kv_set(conn, "sweep_recovery", {"stopped": sweep["id"], "at": iso(restarted)})
+    finally:
+        conn.close()
+    warnings = world.client.get("/api/state").json()["warnings"]
+    assert any(
+        f"stopped without finishing, and the restart Cockpit sent at {restarted:%H:%M} UTC has started no new sweep." in warning
+        for warning in warnings
+    )
     assert client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweeper")).status_code == 200
 
 
@@ -1990,9 +2364,11 @@ def test_closed_recently_keeps_every_close_of_the_day(world: World) -> None:
     last hours of the 24 . The page folds all but the newest 8."""
     put_item(world)
     agent = agent_client(world)
-    steps = [put_step(world, need=f"check:{n}")["step"] for n in range(25)]
-    for step in steps:
+    steps = []
+    for n in range(25):  # put and closed in turn, as one task shows one card (SPEC NEXT-55)
+        step = put_step(world, need=f"check:{n}")["step"]
         assert agent.post(f"/api/steps/{step['id']}/done", json={"note": "handled"}, headers=world.agent()).status_code == 200
+        steps.append(step)
     closed = world.client.get("/api/state").json()["closed_recently"]["steps"]
     assert sorted(entry["id"] for entry in closed) == sorted(step["id"] for step in steps)
 
@@ -2021,10 +2397,14 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
     The user moved there is not listed."""
     _item = put_item(world)
     agent = agent_client(world)
-    merged, replied, withdrawn, users = (put_step(world, need=need, answers=["Go ahead"])["step"] for need in ("merge", "reply", "decide", "own"))
+    # Each step is put and closed in turn, as one task shows one card (SPEC NEXT-55).
+    merged = put_step(world, need="merge", answers=["Go ahead"])["step"]
     assert agent.post(f"/api/steps/{merged['id']}/done", json={"note": "merged"}, headers=world.agent("app-1")).status_code == 200
+    replied = put_step(world, need="reply", answers=["Go ahead"])["step"]
     assert agent.post(f"/api/steps/{replied['id']}/dismiss", json={}, headers=world.agent()).status_code == 200
+    withdrawn = put_step(world, need="decide", answers=["Go ahead"])["step"]
     assert agent.post(f"/api/steps/{withdrawn['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
+    users = put_step(world, need="own", answers=["Go ahead"])["step"]
     assert world.client.post(f"/api/steps/{users['id']}/done", json={}, headers=world.user()).status_code == 200
     # An agent moved an item to stage done before only the user could (SPEC CONTROL-17): it stays listed for the day.
     other = put_item(world, key="note:other", title="Other work")
@@ -2087,9 +2467,11 @@ def test_a_hand_off_waits_for_a_put_that_passed_the_check_for_handed_steps(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """the check and the put share a transaction, so a hand-off that arrives between them lands after
-    the put, never before the new step it would have refused."""
+    the put, never before the new step it would have refused. The step handed is a permission ask: an ordinary open
+    card already refuses a second ask on its own (SPEC NEXT-55), and a permission ask does not."""
     put_item(world, sessions=[SESSION_A], stage="review")
-    asked = put_step(world, need="complete", ask="Is this task done?")["step"]
+    permission = {"list": "allow", "rule": "Bash(ls build *)"}
+    asked = put_step(world, need="allow:ls", ask="Let the session list build files", permission=permission)["step"]
     check, upsert = store.refuse_answer_elsewhere, store.upsert_step
     # "put" goes in before the put's transaction commits, "hand-off" once the hand-off's has: with the lock held
     # from the check to the put, the hand-off cannot commit in between.
@@ -2133,14 +2515,15 @@ def test_a_new_step_on_an_item_waits_until_the_step_handed_to_an_agent_is_answer
         f"/api/steps/{asked['id']}/return", json={"note": "answered: daily reminders are enabled"}, headers=world.agent()
     )
     assert returned.status_code == 200, returned.text
-    # Once it is back with the user, a new step may follow.
-    put_step(world, need="decide:release", ask="Enable weekly reminders?")
+    # Back with the user, it is the task's one open card, so a new ask goes on it too (SPEC NEXT-55).
+    again = agent_client(world).post("/api/steps", json=body, headers=world.agent())
+    assert again.status_code == 409 and f"step {asked['id']} (need complete" in again.json()["detail"]
 
 
 def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) -> None:
     put_item(world, sessions=[SESSION_A], stage="review")
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
-    waiting = put_step(world, need="next", ask="Next step", score=10)["step"]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
+    waiting = put_card(world, need="next", ask="Next step", score=10)["step"]
 
     message = hand_off(world, steps[0]["id"])
     assert (message["author"], message["step_id"], message["session_id"]) == ("user", steps[0]["id"], SESSION_A)
@@ -2152,7 +2535,7 @@ def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) 
     assert state["counts"]["with_agents"] == 1
 
     # A put keeps it with the agent: the sweep may rescore it; only return or a close brings it back.
-    put_step(world, need="n0", score=99)
+    put_card(world, need="n0", score=99)
     assert [step["id"] for step in world.client.get("/api/state").json()["with_agents"]] == [steps[0]["id"]]
     # Returned, it answers the user, so it leads their queue at once and the weakest step waits again
     returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json={}, headers=world.agent("app"))
@@ -2166,10 +2549,10 @@ def test_a_returned_step_leaves_a_step_the_user_started_and_paused_in_its_place(
     put_item(world, sessions=[SESSION_A], stage="review")
     # The user starts and pauses the weakest step in its place. The step put next ranks above it by more than
     # PLACE_MARGIN, yet waits, and takes the place the hand-off frees.
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((80, 79, 78, 30))]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((80, 79, 78, 30))]
     start_timer(world, steps[3]["id"])
     assert world.client.post(f"/api/steps/{steps[3]['id']}/timer/pause", headers=world.user()).status_code == 200
-    waiting = put_step(world, need="next", ask="Next step", score=50)["step"]
+    waiting = put_card(world, need="next", ask="Next step", score=50)["step"]
     assert queue_ids(world) == ([step["id"] for step in steps], [waiting["id"]])
     # A second between the pause and the hand-off, as on a busy machine: the hold must not depend on the clock.
     time.sleep(1.1)
@@ -2183,8 +2566,8 @@ def test_a_returned_step_leaves_a_step_the_user_started_and_paused_in_its_place(
 
 def test_a_take_when_the_user_started_every_step_in_the_queue_sends_back_the_weakest(world: World) -> None:
     put_item(world, sessions=[SESSION_A], stage="review")
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
-    waiting = put_step(world, need="next", ask="Next step", score=10)["step"]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
+    waiting = put_card(world, need="next", ask="Next step", score=10)["step"]
     for step in steps:
         start_timer(world, step["id"])
         assert world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user()).status_code == 200
@@ -2196,9 +2579,9 @@ def test_a_take_when_the_user_started_every_step_in_the_queue_sends_back_the_wea
 def test_returned_steps_come_back_by_score_and_the_queue_keeps_four(world: World) -> None:
     """: every returned answer reaches the user; since RANK-18 by the sweeper's score, not on top."""
     put_item(world, sessions=[SESSION_A])
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
-    spare = [put_step(world, need=f"s{n}", ask=f"Spare {n}", score=50 - n)["step"] for n in range(2)]
-    late = put_step(world, need="late", ask="Late step", score=10)["step"]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
+    spare = [put_card(world, need=f"s{n}", ask=f"Spare {n}", score=50 - n)["step"] for n in range(2)]
+    late = put_card(world, need="late", ask="Late step", score=10)["step"]
     agent = agent_client(world)
 
     hand_off(world, steps[0]["id"])
@@ -2219,7 +2602,7 @@ def test_returned_steps_come_back_by_score_and_the_queue_keeps_four(world: World
 
 def test_a_returned_step_the_user_snoozed_stays_snoozed_and_pushes_no_step_out(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(5)]
+    steps = [put_card(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(5)]
     world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
     hand_off(world, steps[0]["id"])
     before = queue_ids(world)
@@ -2336,33 +2719,321 @@ def test_a_session_log_shows_its_words_as_html_to_the_user_only(world: World, mo
 
 def test_the_whole_goal_list_is_written_at_once_and_unchanged_lines_keep_their_goal(world: World) -> None:
     agent = agent_client(world)
-    assert agent.put("/api/goals", json={"texts": ["x"]}, headers=world.agent()).status_code == 403
+    body = {"goals": [{"id": None, "text": "x", "paused": False}]}
+    assert agent.put("/api/goals", json=body, headers=world.agent()).status_code == 403
 
-    def set_goals(texts: list[str]):
-        return world.client.put("/api/goals", json={"texts": texts}, headers=world.user())
+    def set_goals(entries: list[tuple[int | None, str, bool]]):
+        goals = [{"id": goal_id, "text": text, "paused": paused} for goal_id, text, paused in entries]
+        return world.client.put("/api/goals", json={"goals": goals}, headers=world.user())
 
-    first = set_goals(["Lists first", " ", "Ship A ", "Reviews"])
+    first = set_goals([(None, "Lists first", False), (None, " ", False), (None, "Ship A ", False), (None, "Reviews", False)])
     assert first.status_code == 200, first.text
     ids = {goal["text"]: goal["id"] for goal in first.json()}
     assert goal_order(world) == ["Lists first", "Ship A", "Reviews"]
     put_item(world, goal_id=ids["Ship A"])
     world.client.post(f"/api/goals/{ids['Reviews']}/pause", headers=world.user())
 
-    # Lists first, reworded in its place, keeps its id; Reviews and Ship A swap and keep theirs, with Ship A's item;
-    # Reviews, paused before, holds again, as the box shows no pause; the new line is added.
-    listed = set_goals(["Lists first, then reminders", "Reviews", "Ship A", "Slack replies"]).json()
+    # Lists first, reworded, keeps its id; Reviews and Ship A swap and keep theirs, with Ship A's item; Reviews, paused
+    # before, holds again as its entry says; the new entry is added already paused.
+    listed = set_goals([(ids["Lists first"], "Lists first, then reminders", False), (ids["Reviews"], "Reviews", False),
+                        (ids["Ship A"], "Ship A", False), (None, "Slack replies", True)]).json()
     assert [(goal["text"], goal["position"]) for goal in listed] == [
         ("Lists first, then reminders", 1), ("Reviews", 2), ("Ship A", 3), ("Slack replies", 4),
     ]
     assert [goal["id"] for goal in listed[:3]] == [ids["Lists first"], ids["Reviews"], ids["Ship A"]]
-    assert listed[1]["paused_at"] is None
+    assert [goal["paused_at"] is not None for goal in listed] == [False, False, False, True]
     assert put_item(world)["goal_id"] == ids["Ship A"]
+    slack = listed[3]["id"]
 
-    # A line both moved and reworded is a new goal: the old one is dropped rather than its items carried to other words.
-    moved = set_goals(["Reviews", "Ship A", "Lists first, then reminders and exports", "Slack replies"]).json()
-    assert moved[2]["id"] not in ids.values() and goal_order(world)[2] == "Lists first, then reminders and exports"
+    # A kept goal pauses and resumes with its entry, keeping its place and id while paused.
+    paused = set_goals([(ids["Lists first"], "Lists first, then reminders", False), (ids["Reviews"], "Reviews", False),
+                        (ids["Ship A"], "Ship A", True), (slack, "Slack replies", False)]).json()
+    assert [goal["paused_at"] is not None for goal in paused] == [False, False, True, False]
+    assert paused[2]["id"] == ids["Ship A"] and paused[2]["position"] == 3
 
-    # A line taken out drops its goal; an empty list drops them all.
-    assert [goal["text"] for goal in set_goals(["Reviews", "Ship A"]).json()] == ["Reviews", "Ship A"]
+    # A goal both moved and reworded keeps its id and items.
+    moved = set_goals([(ids["Reviews"], "Reviews", False), (ids["Ship A"], "Ship A", True),
+                       (ids["Lists first"], "Lists first, then reminders and exports", False),
+                       (slack, "Slack replies", False)]).json()
+    assert [goal["id"] for goal in moved] == [ids["Reviews"], ids["Ship A"], ids["Lists first"], slack]
+    assert goal_order(world)[2] == "Lists first, then reminders and exports"
+
+    # Two goals with the same words keep their own pause when dragged past each other.
+    twins = set_goals([(ids["Reviews"], "Reviews", False), (ids["Ship A"], "Ship A", True), (None, "Ship A", False)]).json()
+    other = twins[2]["id"]
+    swapped = set_goals([(ids["Reviews"], "Reviews", False), (other, "Ship A", False), (ids["Ship A"], "Ship A", True)]).json()
+    assert [(goal["id"], goal["paused_at"] is not None) for goal in swapped] == [
+        (ids["Reviews"], False), (other, False), (ids["Ship A"], True),
+    ]
+
+    # An entry without an id, as a page kept it before the editor sent ids, is the goal with its words, else new; an id
+    # that names no current goal is read the same way. Of the two Ship A goals it takes the first.
+    legacy = set_goals([(None, "Reviews", False), (999_999, "Ship A", True), (None, "Exports", False)]).json()
+    assert [goal["id"] for goal in legacy[:2]] == [ids["Reviews"], other]
+    assert legacy[2]["id"] not in {*ids.values(), other, slack} and legacy[2]["text"] == "Exports"
+
+    # An entry taken out drops its goal; an empty list drops them all.
+    assert [goal["text"] for goal in set_goals([(ids["Reviews"], "Reviews", False)]).json()] == ["Reviews"]
     assert world.client.get("/api/goals").json()[0]["id"] == ids["Reviews"]
     assert set_goals([]).json() == []
+    assert world.client.put("/api/goals", json={"texts": ["x"]}, headers=world.user()).status_code == 400
+    assert world.client.put("/api/goals", json={"goals": [{"text": "x", "paused": False}]}, headers=world.user()).status_code == 400
+
+
+# Sharing with specific people (SPEC API-7, API-8).
+
+def visitor_claims(email: str, **more) -> dict:
+    return {"iss": "https://accounts.google.com", "aud": "client-id", "exp": time.time() + 600,
+            "email_verified": True, "email": email} | more
+
+
+def id_token_for(claims: dict) -> str:
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    return f"header.{payload}.signature"
+
+
+def signed_in_visitor(world: World, email: str) -> TestClient:
+    client = TestClient(world.client.app, base_url=PUBLIC_ORIGIN, follow_redirects=False)
+    value = auth.visitor_cookie_value(auth.visitor_key(COOKIE_KEY), email, int(time.time()) + 3600)
+    client.cookies.set(auth.VISITOR_COOKIE, value)
+    return client
+
+
+def share(world: World, page: dict, access: str, people: list[str] | None = None, client: TestClient | None = None,
+          headers: dict | None = None):
+    body: dict = {"access": access, "revision": page["revision"]}
+    if people is not None:
+        body["people"] = people
+    return (client or world.client).put(f"/api/item-pages/{page['id']}/sharing", json=body,
+                                        headers=headers or world.user())
+
+
+def test_the_user_shares_a_page_with_specific_people_and_only_they_get_in(world: World, visitor: TestClient) -> None:
+    item = put_item(world, title="Secret plans")
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    assert page["access"] == "me" and page["public"] is False
+
+    # Specific people needs someone on the list, and a real address.
+    assert share(world, page, "people").status_code == 400
+    assert share(world, page, "people", ["not an address"]).status_code == 400
+    assert share(world, page, "people", ["a@b.c"] * 51).status_code in {400, 422}
+
+    shared = share(world, page, "people", ["Ana.Lee+work@Gmail.com", "analee@googlemail.com", "kim@example.org"])
+    assert shared.status_code == 200, shared.text
+    body = shared.json()
+    # One person however Gmail spells them; kept as first typed, lowercased.
+    assert body["access"] == "people" and body["people"] == ["ana.lee+work@gmail.com", "kim@example.org"]
+    assert body["public"] is True and body["public_url"].startswith(f"{PUBLIC_ORIGIN}/p/")
+    path = public_path(body)
+
+    # Not signed in: a sign-in page that doesn't name the page or its item.
+    door = visitor.get(path)
+    assert door.status_code == 401
+    assert "Report" not in door.text and "Secret plans" not in door.text and REPORT not in door.text
+    assert f"{path}/sign-in" in door.text
+    assert door.headers["content-security-policy"] == app_module.PUBLIC_DOOR_CSP
+    assert door.headers["cache-control"] == "no-store"
+    # So the Sign out form sends its real Origin rather than "null".
+    assert door.headers["referrer-policy"] == "same-origin"
+
+    # Signed in as someone not on the list: told so, with a way to switch.
+    stranger = signed_in_visitor(world, "eve@example.net").get(path)
+    assert stranger.status_code == 403 and REPORT not in stranger.text
+    assert "eve@example.net" in stranger.text and app_module.PUBLIC_SIGN_OUT_PATH in stranger.text
+
+    # The people on the list get in, however Gmail spells them, and so does the user.
+    for email in ("analee@gmail.com", "a.n.a.lee@googlemail.com", "kim@example.org", EMAIL):
+        served = signed_in_visitor(world, email).get(path)
+        assert served.status_code == 200, email
+        assert served.text == REPORT
+        assert served.headers["content-security-policy"] == app_module.PUBLIC_PAGE_CSP
+    # Gmail's rules don't stretch to other domains.
+    assert signed_in_visitor(world, "k.im@example.org").get(path).status_code == 403
+
+    # A forged or expired cookie counts as not signed in.
+    forged = TestClient(world.client.app, base_url=PUBLIC_ORIGIN, follow_redirects=False)
+    forged.cookies.set(auth.VISITOR_COOKIE, auth.visitor_cookie_value(b"x" * 32, "kim@example.org",
+                                                                      int(time.time()) + 3600))
+    assert forged.get(path).status_code == 401
+    expired = TestClient(world.client.app, base_url=PUBLIC_ORIGIN, follow_redirects=False)
+    expired.cookies.set(auth.VISITOR_COOKIE, auth.visitor_cookie_value(auth.visitor_key(COOKIE_KEY), "kim@example.org",
+                                                                       int(time.time()) - 1))
+    assert expired.get(path).status_code == 401
+    # The user's Cockpit session cookie isn't a visitor's.
+    session = TestClient(world.client.app, base_url=PUBLIC_ORIGIN, follow_redirects=False)
+    session.cookies.set(auth.VISITOR_COOKIE, auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 3600))
+    assert session.get(path).status_code == 401
+
+    # Anyone with the link: the same link, and nobody signs in. The list is kept for later.
+    anyone = share(world, page, "anyone").json()
+    assert anyone["public_url"] == body["public_url"] and anyone["people"] == body["people"]
+    assert visitor.get(path).text == REPORT
+    assert visitor.get(f"{path}/sign-in").status_code == 404
+    back = share(world, page, "people").json()
+    assert back["access"] == "people" and back["people"] == body["people"]
+
+    # Removing the last person means only the user can open it, and the link stops working.
+    alone = share(world, page, "me", [])
+    assert alone.status_code == 200 and alone.json()["access"] == "me" and alone.json()["people"] == []
+    assert signed_in_visitor(world, "kim@example.org").get(path).status_code == 404
+
+    conn = db.connect(world.db_path)
+    try:
+        kinds = [row["kind"] for row in conn.execute(
+            "SELECT kind FROM events WHERE kind LIKE 'item.page_%' AND kind != 'item.page_added' ORDER BY id")]
+        data = " ".join(row["data"] for row in conn.execute("SELECT data FROM events WHERE kind LIKE 'item.page_%'"))
+    finally:
+        conn.close()
+    assert kinds == ["item.page_people_changed", "item.page_shared", "item.page_shared", "item.page_shared",
+                     "item.page_people_changed", "item.page_unshared"]
+    # Events hold neither the link nor the addresses.
+    assert path.removeprefix("/p/") not in data and "kim@" not in data and "gmail" not in data
+
+
+def test_a_session_can_stop_sharing_but_never_sees_or_changes_whom_a_page_is_shared_with(world: World) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    shared = share(world, page, "people", ["kim@example.org"]).json()
+    agent = agent_client(world)
+    headers = world.agent("app-pr")
+    for access, people in (("anyone", None), ("people", None), ("people", ["kim@example.org"]), ("me", [])):
+        refused = share(world, page, access, people, client=agent, headers=headers)
+        assert refused.status_code == 403, (access, people)
+
+    listed = agent.get("/api/pages", headers=world.agent()).json()["pages"][0]
+    assert listed["access"] == "people" and listed["public"] is True
+    assert listed["people"] is None and listed["public_url"] is None
+    assert "kim@" not in agent.get("/api/pages", headers=world.agent()).text
+    assert public_path(shared).removeprefix("/p/") not in agent.get("/api/pages", headers=world.agent()).text
+
+    stopped = share(world, page, "me", client=agent, headers=headers)
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["access"] == "me" and stopped.json()["people"] is None
+    # The list stays for the user.
+    assert world.client.get("/api/pages").json()["pages"][0]["people"] == ["kim@example.org"]
+
+
+def test_sharing_refuses_a_page_that_changed_and_a_missing_list(world: World) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    stale = world.client.put(f"/api/item-pages/{page['id']}/sharing",
+                             json={"access": "anyone", "revision": page["revision"] + 1}, headers=world.user())
+    assert stale.status_code == 409
+    null = world.client.put(f"/api/item-pages/{page['id']}/sharing",
+                            json={"access": "people", "revision": page["revision"], "people": None},
+                            headers=world.user())
+    assert null.status_code == 400
+    assert share(world, page, "everyone").status_code in {400, 422}
+
+
+def test_a_visitor_signs_in_with_google_and_comes_back_to_the_page(world: World) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    path = public_path(share(world, page, "people", ["kim@example.org"]).json())
+    browser = TestClient(world.client.app, base_url=PUBLIC_ORIGIN, follow_redirects=False)
+
+    start = browser.get(f"{path}/sign-in")
+    assert start.status_code == 303
+    location = start.headers["location"]
+    assert location.startswith(auth.GOOGLE_AUTHORIZATION_ENDPOINT)
+    assert "redirect_uri=" + "https%3A%2F%2Fpages.example.test%2Fp%2Fgoogle%2Fcallback" in location
+    assert "hd=" not in location and "login_hint" not in location
+    cookie = start.cookies[auth.VISITOR_SIGN_IN_COOKIE]
+    assert "Secure" in start.headers["set-cookie"] and "HttpOnly" in start.headers["set-cookie"]
+    state = cookie.split(".")[0]
+
+    # A callback that this browser didn't start is refused.
+    other = TestClient(world.client.app, base_url=PUBLIC_ORIGIN, follow_redirects=False)
+    assert other.get(auth.VISITOR_CALLBACK_PATH, params={"state": state, "code": "c"}).status_code == 400
+    browser.cookies.set(auth.VISITOR_SIGN_IN_COOKIE, cookie)
+    assert browser.get(auth.VISITOR_CALLBACK_PATH, params={"state": "x" * len(state), "code": "c"}).status_code == 400
+    assert browser.get(auth.VISITOR_CALLBACK_PATH, params={"error": "access_denied"}).status_code == 400
+    # A state that isn't plain text is refused, not a server error.
+    assert browser.get(auth.VISITOR_CALLBACK_PATH, params={"state": "\u00e9" * len(state), "code": "c"}).status_code == 400
+
+    # Google's answer for an address it hasn't confirmed, or a Workspace domain that isn't the address's, is refused.
+    for claims in (visitor_claims("kim@example.org", email_verified=False),
+                   visitor_claims("kim@example.org", hd="evil.example"),
+                   visitor_claims("kim@example.org", aud="someone-else")):
+        world.exchange_result.clear()
+        world.exchange_result.update({"id_token": id_token_for(claims)})
+        browser.cookies.set(auth.VISITOR_SIGN_IN_COOKIE, cookie)
+        failed = browser.get(auth.VISITOR_CALLBACK_PATH, params={"state": state, "code": "c"})
+        assert failed.status_code == 502, claims
+        assert auth.VISITOR_COOKIE + "=" not in failed.headers.get("set-cookie", "").replace(
+            auth.VISITOR_COOKIE + "=;", "")
+
+    world.exchange_result.clear()
+    world.exchange_result.update({"id_token": id_token_for(visitor_claims("Kim@Example.org", hd="example.org"))})
+    browser.cookies.set(auth.VISITOR_SIGN_IN_COOKIE, cookie)
+    done = browser.get(auth.VISITOR_CALLBACK_PATH, params={"state": state, "code": "c"})
+    assert done.status_code == 303 and done.headers["location"] == path
+    set_cookies = done.headers.get_list("set-cookie")
+    visitor_cookie = next(value for value in set_cookies if value.startswith(auth.VISITOR_COOKIE + "="))
+    assert "Secure" in visitor_cookie and "HttpOnly" in visitor_cookie and "SameSite=Lax" in visitor_cookie
+    assert any(value.startswith(auth.VISITOR_SIGN_IN_COOKIE + "=;") for value in set_cookies)
+    browser.cookies.set(auth.VISITOR_COOKIE, done.cookies[auth.VISITOR_COOKIE])
+    assert browser.get(path).text == REPORT
+
+    # Signing out needs the public host's own page to ask.
+    assert browser.post(app_module.PUBLIC_SIGN_OUT_PATH).status_code == 404
+    assert browser.post(app_module.PUBLIC_SIGN_OUT_PATH, headers={"origin": "https://evil.example"}).status_code == 404
+    out = browser.post(app_module.PUBLIC_SIGN_OUT_PATH, headers={"origin": PUBLIC_ORIGIN})
+    assert out.status_code == 200 and out.headers["set-cookie"].startswith(auth.VISITOR_COOKIE + "=;")
+
+
+def test_sign_in_on_the_public_host_answers_only_for_a_page_shared_with_people(world: World, visitor: TestClient,
+                                                                              anonymous: TestClient) -> None:
+    item = put_item(world)
+    page = add_page(world, item["id"], "app-pr", "Report", REPORT).json()
+    path = public_path(share(world, page, "anyone").json())
+    assert visitor.get(f"{path}/sign-in").status_code == 404
+    assert visitor.get("/p/" + "a" * 43 + "/sign-in").status_code == 404
+    assert visitor.post(f"{path}/sign-in").status_code == 404
+    assert visitor.get("/p/google/callback/").status_code == 404
+    assert visitor.get(app_module.PUBLIC_SIGN_OUT_PATH).status_code == 404
+    # Cockpit's own address doesn't answer them.
+    assert world.client.get(auth.VISITOR_CALLBACK_PATH).status_code == 404
+    assert world.client.get(f"{path}/sign-in").status_code == 404
+
+
+def test_a_visitor_on_the_users_own_workspace_domain_must_come_from_that_workspace() -> None:
+    # The user signs in as sam@example.com, a Workspace address. A personal Google account made with that address, or
+    # with a colleague's address on the same domain, is refused, as the user's own Cockpit sign-in refuses it.
+    def email(address: str, **more) -> str | None:
+        return auth.visitor_email(visitor_claims(address, **more), "client-id", time.time(), EMAIL)
+
+    assert email(EMAIL) is None
+    assert email(EMAIL, hd="example.com") == EMAIL
+    assert email("lee@example.com") is None
+    assert email("Lee@Example.com", hd="example.com") == "lee@example.com"
+    # Other addresses: a Workspace account must come from its own domain; a personal account is taken at Google's word.
+    assert email("kim@example.org", hd="example.net") is None
+    assert email("kim@example.org") == "kim@example.org"
+    assert email("ana@gmail.com") == "ana@gmail.com"
+    # An address with characters outside plain ASCII, such as the Kelvin sign that lowercases to "k", is refused.
+    assert email("\u212aim@example.org") is None
+    # A user on Gmail has no Workspace, so nothing extra applies.
+    assert auth.visitor_email(visitor_claims("sam@example.com"), "client-id", time.time(), "sam@gmail.com") \
+        == "sam@example.com"
+
+
+def test_canonical_email_folds_gmail_spellings_only() -> None:
+    assert auth.canonical_email(" A.n.a+x@GoogleMail.com ") == "ana@gmail.com"
+    assert auth.canonical_email("a.na@gmail.com") == "ana@gmail.com"
+    assert auth.canonical_email("a.na+x@example.org") == "a.na+x@example.org"
+    assert auth.canonical_email("Kim@Example.org") == "kim@example.org"
+
+
+def test_the_visitor_cookie_is_signed_and_expires() -> None:
+    key = auth.visitor_key(COOKIE_KEY)
+    assert key != COOKIE_KEY
+    value = auth.visitor_cookie_value(key, "kim@example.org", 2_000_000_000)
+    assert auth.visitor_cookie_email(value, key, 1_999_999_999) == "kim@example.org"
+    assert auth.visitor_cookie_email(value, key, 2_000_000_001) is None
+    assert auth.visitor_cookie_email(value, COOKIE_KEY, 1_999_999_999) is None
+    assert auth.visitor_cookie_email(value[:-1] + ("0" if value[-1] != "0" else "1"), key, 1_999_999_999) is None
+    encoded, expires, signature = value.split(".")
+    assert auth.visitor_cookie_email(f"{encoded}.{int(expires) + 1}.{signature}", key, 1_999_999_999) is None
+    for junk in (None, "", "x", "a.b.c"):
+        assert auth.visitor_cookie_email(junk, key, 1_999_999_999) is None

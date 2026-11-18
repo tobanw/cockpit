@@ -120,8 +120,8 @@ async function main() {
         JSON.stringify({ refused, reports, state }));
     }
     // Cockpit answers, then the connection breaks off while the page reads the body (a reload, a laptop
-    // waking): the poll tries again with no error. It once read such a body as {} and threw on the
-    // missing permission_requests (page error 3).
+    // waking): the poll tries again with no error. Read as {}, such a body would throw on the
+    // missing permission_requests.
     reports = [];
     await page.evaluate(() => {
       const real = window.fetch;

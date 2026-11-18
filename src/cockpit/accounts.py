@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import sys
 from dataclasses import dataclass
@@ -54,6 +55,71 @@ def claude_env(account: Account) -> list[str]:
 def retired(account: Account) -> bool:
     """Whether the setup file took the account out of use for good (SPEC UI-78)."""
     return account.name in config.setup().retired_accounts
+
+
+def _settings(settings_path: Path) -> dict[str, Any]:
+    """Claude Code's settings in `settings_path`; empty when the file is missing, or unreadable (logged)."""
+    try:
+        settings = json.loads(settings_path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.error("reading Claude Code's settings in %s failed: %s", settings_path, exc)
+        return {}
+    return settings if isinstance(settings, dict) else {}
+
+
+def _api_server(settings: dict[str, Any]) -> str:
+    """The address of the API server the settings send sessions to (`env.ANTHROPIC_BASE_URL`); "" for none."""
+    env = settings.get("env")
+    url = env.get("ANTHROPIC_BASE_URL") if isinstance(env, dict) else None
+    return url if isinstance(url, str) else ""
+
+
+def on_api_server(settings_path: Path) -> bool:
+    """Whether Claude Code's settings (`settings_path`, shared by every account) send its sessions to an API server of
+    their own through `env.ANTHROPIC_BASE_URL`. Sessions then run through that server, so the folders' sign-ins and
+    weekly limits go unused."""
+    return bool(_api_server(_settings(settings_path)))
+
+
+def api_server_flags(settings_path: Path) -> list[str]:
+    """The `claude` words that send a one-shot `claude -p` run to the API server sessions go to (on_api_server),
+    signed in there by the settings' `apiKeyHelper`; none while the settings name no API server. A one-shot run
+    loads no settings file (`--setting-sources ""`, so no hooks, instructions or MCP servers), which would leave it
+    on the folder's own sign-in and its weekly limit; these words carry over only the server and its key."""
+    settings = _settings(settings_path)
+    url = _api_server(settings)
+    if not url:
+        return []
+    chosen: dict[str, Any] = {"env": {"ANTHROPIC_BASE_URL": url}}
+    if isinstance(settings.get("apiKeyHelper"), str):
+        chosen["apiKeyHelper"] = settings["apiKeyHelper"]
+    return ["--settings", json.dumps(chosen)]
+
+
+# The settings' `env` entries that hold the API server's key itself, in place of an `apiKeyHelper` command.
+API_SERVER_KEYS = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
+
+
+def api_server_env(settings_path: Path) -> dict[str, str]:
+    """The environment for a one-shot run that api_server_flags sends to the API server: Cockpit's own, plus the
+    server's key when the settings' `env` holds it (API_SERVER_KEYS), since the run loads no settings file. The key
+    goes in the environment, which only this user's processes can read, as the command line is visible to every user
+    through `ps`. Cockpit's own environment alone while the settings name no API server."""
+    settings = _settings(settings_path)
+    env = settings.get("env")
+    keys = {
+        name: env[name] for name in API_SERVER_KEYS if isinstance(env, dict) and isinstance(env.get(name), str)
+    } if _api_server(settings) else {}
+    return os.environ | keys
+
+
+def sign_ins_unused() -> bool:
+    """Whether this machine's Claude sign-ins go unused, because Claude Code's settings send every session to an API
+    server (on_api_server). Local login is then off: no account counts as signed out (signed_out), none
+    warns (sign_ins), and nothing asks Anthropic about them (server.signed_in)."""
+    return on_api_server(config.CLAUDE_SETTINGS)
 
 
 def current_name(name: str) -> str:
@@ -113,7 +179,10 @@ def sign_in_changed(account: Account) -> datetime | None:
 
 def signed_out(account: Account, now: datetime) -> bool:
     """Whether every call on the account answers "Login expired" until the user signs in again (SPEC UI-37): Claude
-    emptied its sign-in (_emptied), or the sign-in ended (sign_in_expires). False without a sign-in file."""
+    emptied its sign-in (_emptied), or the sign-in ended (sign_in_expires). False without a sign-in file, and while
+    the sign-ins go unused (sign_ins_unused): calls then run through the API server."""
+    if sign_ins_unused():
+        return False
     expires = sign_in_expires(account)
     return _emptied(account) or (expires is not None and expires <= now)
 
@@ -126,7 +195,10 @@ def usable(accounts: list[Account], now: datetime) -> list[Account]:
 def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any]]:
     """For the top of the page, each account that is signed out (signed_out), or whose sign-in ends within
     SIGN_IN_WARNING (SPEC UI-37, UI-40): its name, whether it is signed out, when its sign-in ends or ended, what that
-    means in words, and the command that signs it in again from a terminal."""
+    means in words, and the command that signs it in again from a terminal. None while the sign-ins go unused
+    (sign_ins_unused)."""
+    if sign_ins_unused():
+        return []
     found = []
     others = usable(in_use(accounts, []), now)
     for account in accounts:

@@ -1,4 +1,4 @@
-// Finished this week (SPEC VIEW-20). On a copy of the live data, per width (1440 and 390 px) and colour scheme (light
+// Finished this week (SPEC VIEW-20). On a synthetic database, per width (1440 and 390 px) and colour scheme (light
 // and dark):
 // - All work has one group of finished work, Finished this week, and no Closed or Done this week group;
 // - it lists a task the user closed as not needed, with "Closed as not needed by you" and the reason, and Unarchive;
@@ -9,7 +9,7 @@
 // Then Unarchive takes the closed task out of the group and back to open work.
 // Saves a screenshot of the group per width and scheme in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/finished_this_week.cjs

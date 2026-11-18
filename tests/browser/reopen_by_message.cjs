@@ -10,7 +10,7 @@
 //   it; a reply from a page says the task reopened.
 // Saves screenshots in the work dir.
 //
-// Starts serve_preview.py with this checkout's Cockpit on a copy of the live database (README.md lists its
+// Starts serve_preview.py with this checkout's Cockpit on a synthetic database (README.md lists its
 // requirements; nothing reaches a real session) and drives a headless Chromium. Prints one line per check and exits 1
 // when one failed.
 //

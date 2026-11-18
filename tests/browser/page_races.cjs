@@ -177,13 +177,15 @@ let browser;
     let failFirst = false;
     await page.route("**/api/goals", async (route) => {
       if (route.request().method() !== "PUT") return route.continue();
-      sent.push(JSON.parse(route.request().postData()).texts);
+      sent.push(JSON.parse(route.request().postData()).goals.map((goal) => goal.text));
       if (sent.length > 1) return route.continue();
       await delay(800);
       if (failFirst) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "busy" }) });
       await route.continue();
     });
-    await page.evaluate(() => { saveGoals("Ship the race fixes"); saveGoals("Ship the race fixes\nReviews"); });
+    const entries = (...texts) => texts.map((text) => ({ text, paused: false }));
+    await page.evaluate((lists) => { saveGoals(lists[0]); saveGoals(lists[1]); },
+      [entries("Ship the race fixes"), entries("Ship the race fixes", "Reviews")]);
     for (let at = 0; sent.length < 2 && at < 40; at++) await delay(100);
     assert.deepEqual(sent, [["Ship the race fixes"], ["Ship the race fixes", "Reviews"]]);
     await page.waitForFunction(() => !ui.busy.has("goals:set") && ui.goalsNext === null);
@@ -192,14 +194,14 @@ let browser;
     // A first save that fails while a newer one waits: the newer one is saved, and the editor opens on the saved list.
     sent.length = 0;
     failFirst = true;
-    await page.evaluate(() => { saveGoals("Failed words"); saveGoals("Kept words"); });
+    await page.evaluate((lists) => { saveGoals(lists[0]); saveGoals(lists[1]); }, [entries("Failed words"), entries("Kept words")]);
     for (let at = 0; sent.length < 2 && at < 40; at++) await delay(100);
     assert.deepEqual(sent, [["Failed words"], ["Kept words"]]);
     await page.waitForFunction(() => !ui.busy.has("goals:set") && ui.goalsNext === null);
     assert.deepEqual(await listed(), ["Kept words"]);
     assert.equal(await page.evaluate(() => ui.goalsUnsaved), null);
     await page.unroute("**/api/goals");
-    await page.evaluate(() => fetch("/api/goals", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texts: [] }) }));
+    await page.evaluate(() => fetch("/api/goals", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ goals: [] }) }));
   });
 
   // A spec editor while its save waits.

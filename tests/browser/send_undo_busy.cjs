@@ -1,5 +1,5 @@
-// After Send on the page with the list at its left, the Undo sits in Busy, not on a notice at the foot. On a copy of
-// the live data, at 1440 px:
+// After Send on the page with the list at its left, the Undo sits in Busy, not on a notice at the foot. On a synthetic
+// database, at 1440 px:
 // - Send shows no notice at the foot;
 // - Busy, folded, lights up, its count rolls up by one, and an Undo sits at its heading's right;
 // - while the Undo is on offer the message waits (no release request);
@@ -10,7 +10,7 @@
 // - no page errors.
 // Saves screenshots of the heading and the row, light and dark, in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/send_undo_busy.cjs
@@ -54,8 +54,8 @@ async function main() {
       return JSON.parse(text);
     };
     // The fixture database's open steps are snoozed, so this run's step is the queue's first.
-    const copied = await call("GET", "/api/state", user);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await call("GET", "/api/state", user);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:send-undo-${Date.now()}`;
     const title = "Send undo test";
     const itemId = (await call("PUT", "/api/items", agent, { key, title, stage: "building", priority: "urgent", sessions: [SESSION] })).id;
@@ -105,7 +105,10 @@ async function main() {
       await card.locator(".composer:not(.feedback-box) button.send").first().click();
       return at;
     };
-    const setOpen = (open) => busy.evaluate((el, want) => { el.open = want; }, open);
+    // Opens or folds Busy as the user does, with a click on its name: the page remembers the choice on that click.
+    // Setting `open` alone is remembered on the later toggle event, and a redraw before it draws the group as it was.
+    // The click runs inside the page, in one turn of its script, so no redraw comes between reading and clicking.
+    const setOpen = (open) => busy.evaluate((el, want) => { if (el.open !== want) el.querySelector(":scope > summary .sidebar-group-name").click(); }, open);
     const wordsBack = (words) => page.waitForFunction(([key, words]) => document.querySelector(`#next textarea[data-key="${key}"]`)?.value === words,
       [`msg:step:${step.id}`, words], { timeout: 20000 }).then(() => true, () => false);
 
@@ -120,13 +123,6 @@ async function main() {
     const counts = await heading.locator(".count-roll").evaluate((el) => [el.querySelector(".count-was").textContent, el.querySelector(".count-now").textContent]);
     check("its count rolls up by one", Number(counts[1]) === Number(counts[0]) + 1, JSON.stringify(counts));
     check("the Undo names who the message goes to", /^Take back your message to /.test(await headingUndo.getAttribute("aria-label")), await headingUndo.getAttribute("aria-label"));
-    await sleep(1800);
-    await page.screenshot({ path: path.join(work, "page-1440.png") });
-    await heading.screenshot({ path: path.join(work, "heading-light.png") });
-    await page.emulateMedia({ colorScheme: "dark" });
-    await sleep(200);
-    await heading.screenshot({ path: path.join(work, "heading-dark.png") });
-    await page.emulateMedia({ colorScheme: "light" });
     check("the message waits while the Undo is on offer", releases.length === 0, `${releases.length} releases`);
     await headingUndo.click();
     let state = await settle(backInQueue);
@@ -165,8 +161,17 @@ async function main() {
     await setOpen(false);
     const pressedAt = await send("Third words, which go");
     await headingUndo.waitFor();
-    await sleep(4000);
-    check("the message still waits after 4 s", releases.length === 0, `released after ${releases[0] - pressedAt} ms`);
+    // The pictures of the heading are taken here, where no press has to land within the Undo time: on a slow machine
+    // they take seconds. The count has finished rolling after 1.8 s.
+    await sleep(1800);
+    await page.screenshot({ path: path.join(work, "page-1440.png") });
+    await heading.screenshot({ path: path.join(work, "heading-light.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await sleep(200);
+    await heading.screenshot({ path: path.join(work, "heading-dark.png") });
+    await page.emulateMedia({ colorScheme: "light" });
+    await sleep(Math.max(0, pressedAt + 4000 - Date.now()));
+    check("the message still waits after 4 s", releases.every((at) => at - pressedAt >= 4000), `released after ${releases[0] - pressedAt} ms`);
     await headingUndo.waitFor({ state: "detached", timeout: 12000 });
     check("after the Undo time the heading is plain", await heading.evaluate((el) => !el.classList.contains("holding")), await heading.getAttribute("class"));
     for (let tries = 0; tries < 20 && !releases.length; tries += 1) await sleep(250);
@@ -181,9 +186,14 @@ async function main() {
     check("the step's row in Busy is plain again", !(await plainRow.evaluate((el) => el.classList.contains("held-hand"))), await plainRow.getAttribute("class"));
 
     // 4. An item with another step in Inbox: the list draws the item there, not in Busy, so the notice offers Take back.
+    // The other step is a permission ask: an item shows one card at a time (SPEC NEXT-55), and a permission ask is not
+    // a card of its own.
     const key2 = `${key}-two`;
     const itemId2 = (await call("PUT", "/api/items", agent, { key: key2, title: "Send undo two steps", stage: "building", priority: "urgent", sessions: [SESSION] })).id;
-    const other = (await call("POST", "/api/steps", agent, { item_key: key2, need: "decide:send-undo-other", ask: "Decide the other part", score: 90, session_id: SESSION })).step;
+    const other = (await call("POST", "/api/steps", agent, {
+      item_key: key2, need: "allow:send-undo-other", ask: "Let the session list the other part", score: 90, session_id: SESSION,
+      permission: { list: "allow", rule: "Bash(ls /tmp/send-undo-other *)" },
+    })).step;
     const step2 = (await call("POST", "/api/steps", agent, { item_key: key2, need: "decide:send-undo-2", ask: "Decide the send undo test again", score: 100, session_id: SESSION })).step;
     await page.waitForFunction(([a, b]) => ui.state && [a, b].every((id) => ui.state.queue.some((one) => one.id === id)), [other.id, step2.id], { timeout: 20000 });
     await page.evaluate((id) => selectItem(id), itemId2);

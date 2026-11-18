@@ -12,7 +12,7 @@
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 
 // Browser dependencies can be selected through the environment (README.md).
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
@@ -38,15 +38,15 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
-    // The state says sweeps stopped at 03:10, and carries one warning banner, until Restart sweeps is pressed.
+    // The state says sweeps stopped at 10:00 UTC, and carries one warning banner, until Restart sweeps is pressed.
     let paused = true;
     let resumed = 0;
     await context.route("**/api/state**", async (route) => {
-      const response = await route.fetch();
-      const state = await response.json();
+      const full = await fullState(route);
+      const state = await full.response.json();
       state.sweeps_paused = paused ? { at: "2026-01-15T10:00:00Z", away_since: "2026-01-15T08:00:00Z" } : null;
       state.warnings = ["A warning the server sends"];
-      await route.fulfill({ response, json: state });
+      await route.fulfill({ ...full, json: state });
     });
     await context.route("**/api/sweeps/resume", async (route) => {
       resumed += 1;
@@ -111,7 +111,7 @@ async function main() {
     await page.evaluate(() => {
       const section = document.createElement("section");
       section.className = "loose-section";
-      Object.assign(section.style, { position: "fixed", left: "560px", top: "360px", padding: "24px", zIndex: 5 });
+      Object.assign(section.style, { position: "fixed", left: "820px", top: "360px", padding: "24px", zIndex: 5 });
       const box = document.createElement("div");
       box.className = "loose-box";
       // Through the style object: the page's content policy drops style attributes.

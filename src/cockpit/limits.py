@@ -6,14 +6,9 @@ Cockpit closes it for being idle (delivery.py). A session waits on the limit unt
 stop, from Cockpit or anyone else, for at most a week, the longest a limit lasts. The user has nothing to do
 here, so Cockpit puts no step for it.
 
-Each session waits on the account it runs on (SPEC SESSION-17): a reading of the other account
-says nothing about it. Usage is back for an account when Claude's newest answer to any of its sessions after the
-first stop that waits on it went through (sessions.last_answer), or every window its latest record in
-`~/.claude/rate-limits.json` (usage.py, accounts.readings) reported used up has reset since. A record's time is no
-sign by itself: the status line writes the record again, at the time it runs, with the last numbers Claude Code
-handed it, also after the limit stopped the turn . A session is also free once the reset time its stop names has passed ("resets 10:00am
-(UTC)"), which frees it when no session on its account runs. Cockpit then sends each such session a message to
-continue, and resumes it on its account.
+The newest answer on the same account and model frees older stops only when it succeeded. A quota stop can also resume when its stated reset or the account's exhausted windows have reset.
+A model cooldown stop has no quota reset time: Cockpit retries after 10, 20, 40, then 80 minutes,
+capped at 80, counting consecutive failures in the transcript. Account-wide readings cannot free these stops.
 """
 
 from __future__ import annotations
@@ -26,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import db, rank, store
-from cockpit.sessions import Session, last_answer, limit_stop
+from cockpit.sessions import Session, limit_stop, transcript_usage
 
 log = logging.getLogger(__name__)
 
@@ -34,9 +29,18 @@ ACTOR = "cockpit"
 # A weekly limit lasts at most a week: a session that stopped on one longer ago and that no one has continued
 # was left on purpose.
 LONGEST_WAIT = timedelta(days=7)
+# Quota recovery shares ten working places with sessions already running.
+RECOVERY_CAPACITY = 10
+RECOVERY_START_SECONDS = 120
 CONTINUE = (
     "Claude's usage works again: {why}. Your last turn ended on the usage limit."
     " Continue the task you were on from where it stopped."
+)
+
+RETRY = (
+    "Claude's model cooldown retry: {why}. Your last turn ended on a rate limit that names no end: a cooldown on the"
+    " model, or the account's rate limit."
+    " Try continuing the task from where it stopped."
 )
 
 
@@ -54,18 +58,56 @@ def sync(
     """
     waiting_now = waiting(conn, sessions, now)
     message_ids = []
-    for account in sorted({session.account for session, _ in waiting_now}):
-        on_account = [(session, stop) for session, stop in waiting_now if session.account == account]
-        since = min(stop.at for _, stop in on_account)
+    queued = conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE author = 'cockpit' AND state IN ('queued', 'sending')"
+        " AND (text LIKE 'Claude''s usage works again:%' OR text LIKE 'Claude''s model cooldown retry:%')"
+    ).fetchone()[0]
+    # Socket delivery returns before the cached session listing observes the resumed turn.
+    by_id = {session.session_id: session for session in sessions}
+    sent = conn.execute(
+        "SELECT session_id, sent_at FROM messages WHERE author = 'cockpit' AND state = 'sent'"
+        " AND (text LIKE 'Claude''s usage works again:%' OR text LIKE 'Claude''s model cooldown retry:%') AND sent_at >= ?",
+        ((now - timedelta(seconds=RECOVERY_START_SECONDS)).strftime("%Y-%m-%dT%H:%M:%SZ"),),
+    ).fetchall()
+    for row in sent:
+        session = by_id.get(row["session_id"])
+        if session is None:
+            queued += 1
+        elif not session.working_now:
+            updated, delivered = rank.parse_time(session.updated_at), rank.parse_time(row["sent_at"])
+            if updated is None or delivered is None or updated <= delivered:
+                queued += 1
+    room = max(0, RECOVERY_CAPACITY - sum(session.working_now for session in sessions) - queued)
+    if not waiting_now or not room:
+        return message_ids
+    # Keep model and answer from one transcript snapshot, including a model switch during this poll.
+    usages = {session.session_id: transcript_usage(session.session_id) for session in sessions
+              if session.provider == "claude"}
+    models = {sid: usage.model for sid, usage in usages.items()}
+    for account, model in sorted({(session.account, models[session.session_id]) for session, _ in waiting_now}):
+        on_model = [(session, stop) for session, stop in waiting_now
+                    if session.account == account and models[session.session_id] == model]
+        since = min(stop.at for _, stop in on_model)
         answers = [
-            answer for session in sessions if session.account == account
-            if (answer := last_answer(session.session_id, since)) is not None
+            answer for session in sessions if session.provider == "claude" and session.account == account
+            and model and models[session.session_id] == model
+            if (answer := usages[session.session_id].answer) is not None and answer[0] > since
             # An answer from before the user moved the session here came on the account it was on then.
             and not ((moved := moved_at(conn, session.session_id)) is not None and answer[0] <= moved)
         ]
-        back = usage_back(readings.get(account), since, now, max(answers) if answers else None)
-        for session, stop in on_account:
-            why = back
+        for session, stop in on_model:
+            if len(message_ids) >= room:
+                return message_ids
+            # A newer failure outweighs an older success: that model is still limited.
+            newer = [answer for answer in answers if answer[0] > stop.at]
+            why = usage_back(None if stop.cooldown_stops else readings.get(account), stop.at, now,
+                             max(newer) if newer else None)
+            template = CONTINUE
+            if why is None and stop.cooldown_stops:
+                delay = timedelta(minutes=10 * 2 ** (stop.cooldown_stops - 1))
+                if stop.at + delay <= now:
+                    why = f"{int(delay.total_seconds() // 60)} minutes have passed since the last rate-limit stop"
+                    template = RETRY
             if why is None and stop.resets is not None and stop.resets <= now:
                 why = f"the limit it stopped on ended at {stop.resets.astimezone(now.tzinfo):%H:%M} UTC"
             if why is None:
@@ -77,9 +119,9 @@ def sync(
                 if not unreached(conn, session, stop.at):
                     log.info("session %s got a message since it was found waiting on the limit", session.session_id)
                     continue
-                message_ids.append(store.create_message(conn, ACTOR, CONTINUE.format(why=why), target, checkouts_dir)["id"])
+                message_ids.append(store.create_message(conn, ACTOR, template.format(why=why), target, checkouts_dir)["id"])
             log.info(
-                "usage is back for session %s on the %s account (%s); queued message %s",
+                "quota recovery for session %s on the %s account (%s); queued message %s",
                 session.session_id, account, why, message_ids[-1],
             )
     return message_ids
@@ -112,6 +154,7 @@ def ended_on_purpose(conn: sqlite3.Connection, session_id: str, since: datetime)
 class Stop:
     at: datetime
     resets: datetime | None
+    cooldown_stops: int
 
 
 def usage_back(
@@ -136,17 +179,17 @@ def usage_back(
 
 def waiting(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> list[tuple[Session, Stop]]:
     """(session, its stop) for each session the limit stopped in the last week that no message reached since. The
-    session is `blocked`, or `stopped` once Cockpit closed it for being idle , but not one that ended on purpose."""
+    session is `blocked`, or `stopped` once Cockpit closed it for being idle, but not one that ended on purpose."""
     found = []
     for session in sessions:
-        if session.state not in ("blocked", "stopped"):
+        if session.provider != "claude" or session.state not in ("blocked", "stopped"):
             continue
         stop = limit_stop(session.session_id)
         stopped_at = rank.parse_time(stop.at) if stop else None
         if stop is None or stopped_at is None or stopped_at < now - LONGEST_WAIT:
             continue
         if unreached(conn, session, stopped_at):
-            found.append((session, Stop(at=stopped_at, resets=stop.resets)))
+            found.append((session, Stop(at=stopped_at, resets=stop.resets, cooldown_stops=stop.cooldown_stops)))
     return found
 
 

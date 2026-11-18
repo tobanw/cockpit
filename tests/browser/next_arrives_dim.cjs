@@ -1,15 +1,20 @@
 // After a close or a Send on Next up, the step that comes next starts a shade darker under the leaving card's
-// animation and lightens into place. On a synthetic database, each round snoozes the steps there, puts three
-// queued steps and, in light and in dark, presses Task done on the first (a close: Tear, which builds its pieces late
-// and keeps them in sight longest), then a one-press answer on the second (a Send). Checks: - the shade comes on at
-// full strength over the whole window, with the leaving copy over it and the   next step under it; - clicks go
-// through it; - it only lightens, eased over at least 400 ms, and is off the page 500 ms after the leaving card is
-// out of sight; - it darkens the pixels of the card, the margin beside the column and the header, and a press
-// anywhere lifts it   at once; - the page threw no errors. Saves screenshots of the page about 100 ms and 500 ms into
-// the shade, and after it, in the test's work folder.  Starts serve_slow.py (this checkout's Cockpit on a copy of the
-// a synthetic database, every non-GET /api/ request held 2 s; README.md says what it needs) and drives a headless Chromium
-// at 1280 px on the page at /. Prints one line per check and exits 1 when one failed.  Usage, from the checkout: node
-// tests/browser/next_arrives_dim.cjs
+// animation and lightens into place. On a synthetic database, each round snoozes the steps there, adds three items
+// with one step each and, in light and in dark, presses Task done on the first (a close, played as Tear, which builds
+// its pieces late and keeps them in sight longest), then a one-press answer on the second (a Send). Checks:
+// - the shade comes on at full strength over the whole window, with the leaving copy over it and the next step under it;
+// - clicks go through it;
+// - it only lightens, eased over at least 400 ms; it lasts 0.65 to 2.5 s, at least 1.2 s for Tear, and is off the
+//   page when it ends;
+// - it darkens the pixels of the card, the margins beside it and the rail, and a press anywhere lifts it at once;
+// - the page threw no errors.
+// Saves screenshots of the page about 100 ms and 500 ms into the shade, and after it, in the test's work folder.
+//
+// Starts serve_slow.py (this checkout's Cockpit on a synthetic database, every non-GET /api/ request held 2 s;
+// README.md says what it needs) and drives a headless Chromium at 1280 px on the page at /. Prints one line per check
+// and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/next_arrives_dim.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");
@@ -60,22 +65,25 @@ async function main() {
 
 async function round({ browser, info, user, call, check, work, scheme }) {
   const named = (words) => `${scheme}: ${words}`;
-  const copied = await call(user, "GET", "/api/state");
-  await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  const initial = await call(user, "GET", "/api/state");
+  await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
   // A blocked call seeded in the fixture database would show on Next up above the queue.
-  await Promise.all(copied.permission_requests.map((request) =>
+  await Promise.all(initial.permission_requests.map((request) =>
     call(AGENT, "POST", `/api/permissions/requests/${request.id}/withdraw`, { session_id: request.session_id })));
   const stamp = `${scheme}-${Date.now()}`;
-  const keys = { finish: `note:next-dim-finish-${stamp}`, work: `note:next-dim-work-${stamp}` };
-  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Weekly reminder selector", stage: "prod", sessions: [SESSION_B] });
-  await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Shared list exports", stage: "building", sessions: [SESSION_B] });
+  // One item per step: an item shows one card at a time (SPEC NEXT-55).
+  const keys = { finish: `note:next-dim-finish-${stamp}`, lists: `note:next-dim-lists-${stamp}`, completed: `note:next-dim-completed-${stamp}` };
+  // A new item goes on prod only with its next move open (SPEC STATE-5), so the finish item waits at building.
+  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Weekly reminder selector", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.lists, title: "Shared list exports", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.completed, title: "Completed tasks in exports", stage: "building", sessions: [SESSION_B] });
   const put = async (body) => (await call(AGENT, "POST", "/api/steps", { session_id: SESSION_B, ...body })).step;
   const finish = await put({ item_key: keys.finish, need: "complete", ask: "Weekly reminders are ready: confirm it is done", score: 90,
     body: "Tasks now lets you choose a weekly reminder on each list." });
-  const send = await put({ item_key: keys.work, need: "n1", ask: "Show shared lists in exports?", score: 70,
+  const send = await put({ item_key: keys.lists, need: "n1", ask: "Show shared lists in exports?", score: 70,
     body: "The export selector now includes shared lists. Choose which lists to include in the CSV.",
     answers: [{ text: "Show it", closes: false }] });
-  const third = await put({ item_key: keys.work, need: "n2", ask: "Export completed tasks too?", score: 68,
+  const third = await put({ item_key: keys.completed, need: "n2", ask: "Export completed tasks too?", score: 68,
     body: "Completed tasks can be included or left out of the CSV export." });
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });

@@ -144,6 +144,7 @@ A requested full sweep checks every configured available source. A wake-up speci
 Start with new steps, replies, feedback, goals, to-dos and agent requests in that message.
 A light sweep skips broad source collection, but still checks assigned PRs and review requests through available GitHub access.
 When queue plus ready next has fewer than four steps, also collect available GitHub and Linear work.
+Collect the same way when no queued step serves the top goal that holds now, from the sources that goal's work comes from.
 Exclude handed steps from that count. Repair wake conditions in every sweep, including light ones.
 Cockpit requests a full sweep after roughly three hours without one. Only summaries beginning `Full:` count as full.
 After an hour of inactivity, wake-ups slow. After two hours, Pause stops ordinary wake-ups and checks.
@@ -159,6 +160,9 @@ Your own sweep writes do not wake you again.
 Read `cockpit get --json`, `cockpit goals`, `cockpit inbox-settings`, feedback and `cockpit patterns --days 14`.
 Inbox settings define ranking factors and sources to check. Follow the user's wording and order ahead of defaults.
 Goals hold in priority order; set paused goals aside. Preserve lasting feedback after marking it read.
+A goal's own words say what work it covers and when it holds: a goal that names hours or days holds only then.
+Read the user's time from `local_now` in `cockpit get --json` or the clock line in Cockpit's message; leave UTC conversion to Cockpit.
+A goal the user changed recently (`last changed` in `cockpit goals`) is their freshest instruction: rescore every step against it.
 Treat comments about Cockpit's behavior as feedback, including ones entered as goals. The user removes misplaced goals.
 Treat feedback about the user's work priorities as ranking guidance. Apply step-specific feedback to that step now.
 Record Cockpit feedback and spec comments as requirements. Handle skill comments in the configured skills repository under its policy.
@@ -167,6 +171,8 @@ Group comments on one skill into one owning session, including the user's words 
 Use `note:cockpit-improvements` for repeated problems. Check existing open and closed needs before proposing `improve:<subject>`.
 Say what repeats, what it suggests and the proposed fix. Write and reader-check these steps yourself.
 Read `cockpit errors list` for unclaimed page errors. Send them to one fix session, then mark their IDs taken.
+Errors on page `server` are the server's own logged errors; the fix session reads their stack as a Python traceback.
+For a problem a pattern names, `cockpit logs`, `cockpit requests` and `cockpit presses` show the server's warnings, how each route answered, and the user's presses in order.
 Send a repeated error to its previous session when still active. Keep one error-fixing session per sweep.
 Full sweeps also inspect two weeks of feedback and replies for recurring confusion, ineffective controls and recurring requirements.
 Check failed sends, queued messages over 30 minutes, sessions without progress and unclear handed steps.
@@ -261,6 +267,13 @@ For planned rest, require agent `until` and `why`, plus `by_user` when appropria
 If a recent wake stalled again, read the last message and act on the blocker yourself.
 Replace a gone session in its checkout. Bring low-priority stalled work forward while the queue is low.
 
+#### Work no one moves
+
+`cockpit get` lists open work no one has the next move on beyond untriaged to-dos, such as an agent's note left with no session, wait or step.
+Give each a next move in this run, as for an untriaged item: ask its session or start one in the project's checkout when agent work can move it.
+Put the step only the user can take, or the finish step when the work is done.
+This work and stalled work fill the page's Stuck heading; an item still there after a sweep was missed.
+
 #### Waiting work and wake conditions
 
 Every full sweep checks Waiting items unchanged for a day against live reviews, replies, releases and agent rests.
@@ -290,6 +303,7 @@ For failed messages: dismiss superseded deliveries; fix and retry your own neede
 Dismiss an old failure only after successful replacement or when a prepared step carries the remaining user decision.
 When a queued user message was already relayed, dismiss it with that explanation so it is not delivered twice.
 Failures needing sign-in or another user choice become prepared steps on their item's owning session.
+That session prepares a sign-in by the bundled `sign-in-links` skill.
 For blocked calls, ask owners to withdraw obsolete calls or use an authorized alternative.
 Only-user permission needs get a narrow `permission` step with context. Leave live terminal permission dialogs for the user's answer.
 
@@ -372,18 +386,22 @@ Finish with `cockpit sweep finish ID --as sweep --summary "Reorder: what moved; 
 
 Score is a zero-to-100 judgment of attention deserved now. Only the sweeper sets score and reasons.
 New steps start at 50. Cockpit adds no special points; judge steps together afresh.
-User-taken steps lead, newest take first. Other steps follow score, ties favoring older steps.
+Cockpit puts a step whose `expires_at` is still ahead first in the queue and keeps it there; score it as you would with no time.
+User-taken steps follow, newest take first. Other steps follow score, ties favoring older steps.
 The strongest ready-next fills a place; more than ten points above an unprotected step can displace it.
 Returned answers compete by score. Early looks yield to ordinary waiting steps regardless of score.
 
-Follow Inbox factors in their order. Weigh all applicable factors together, with higher factors carrying more weight.
-Several lower factors can outweigh one higher factor. Removed defaults stay removed. The usual factors are:
+The user's Inbox factors replace the usual factors below. Weigh every factor that applies, by its place in their list:
+a higher factor counts clearly more than a lower one, and lower factors outweigh it only when several add up to a clear case.
+Removed defaults stay removed. The usual factors, for a user who set none, are:
 
 - Urgency: deadlines, serious failures and someone blocked on the user.
 - Someone waits: quick Add answers, returned replies, prepared questions and promised results. Bring quick answers forward promptly.
 - Morning briefing: judge the day's prepared briefing with other work; its starting score is only a starting point.
 - Quick to finish: one-press answers, merges and finish steps. Longer work gains weight when already underway.
-- User priorities: higher goals count more. Cockpit work serves a priority when that priority actually names it.
+- User priorities: work serving a goal that holds now gains the most for the top goal, less for later ones.
+  Work outside every goal holding now gains nothing here, also when it serves a goal for other hours.
+  Work serves a goal when the goal's words cover what the work is, whatever project or goal link it carries.
 - Close to done and fresh in mind: recent user effort and the last action before shipping or closure.
 - Not forgotten: older valid work can rise enough to remain visible.
 
@@ -391,6 +409,6 @@ Weigh consequences, due dates within two days and assigned work. Keep nearby top
 When a better task outranks work the user is doing, score it clearly higher and explain the proposed switch in its first reason.
 Let the user choose Reorder or Take it. Preserve their current place and timer.
 Owners set size and progress. Fill only missing estimates on queued or ready-next steps, counting the user's time alone.
-Use up to four reasons of at most 60 characters, naming actual deciding factors rather than repeating goal and priority tags.
+Use up to four reasons of at most 60 characters, naming the actual deciding factors. When a goal lifts a step, or a goal for other hours holds it back, say which goal.
 Examples: "question for you", "assigned to you", "last action before completion" and "unblocks a teammate".
 Prepare the user's action on assigned work. Offer reassignment only when they cannot act, with the ownership and consequence clear.

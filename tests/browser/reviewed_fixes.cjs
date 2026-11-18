@@ -15,6 +15,7 @@ async function setup(browser) {
   await page.route("http://127.0.0.1:8790/**", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Test</title><button>Act</button>" }));
   await page.goto("http://127.0.0.1:8790/");
   await page.addScriptTag({ content: source("errors.js") });
+  await page.addScriptTag({ content: source("reply.js") });
   return page;
 }
 

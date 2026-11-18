@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 const { spawn } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
@@ -145,8 +145,8 @@ let page;
   // which push Beta past the 60 results listed while the matches on the page keep their place.
   let many = false;
   await page.route("**/api/state**", async (route) => {
-    const response = await route.fetch();
-    const state = await response.json();
+    const full = await fullState(route);
+    const state = await full.response.json();
     const first = state.sessions.find((session) => session.session_id.startsWith("11111111"));
     const copy = (digits) => ({ ...first, session_id: `${digits}${first.session_id.slice(digits.length)}`, name: `session ${digits}` });
     const extra = many ? Array.from({ length: 60 }, (_, at) => copy(String(5000 + at))) : [];
@@ -156,7 +156,7 @@ let page;
       if (item.title === "Alpha list reminders") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
       if (item.title === "Beta CSV export") Object.assign(item, { summary: "Check the export skill instructions", sessions: [copy("2222").session_id] });
     }
-    await route.fulfill({ response, json: state });
+    await route.fulfill({ ...full, json: state });
   });
   await page.reload();
   await page.locator("#next [data-step]").waitFor();
@@ -247,7 +247,7 @@ let page;
   assert.deepEqual(timerWrites.filter((pathname) => pathname !== "/api/steps/1/timer/start"), []);
   assert.ok(timerWrites.filter((pathname) => pathname === "/api/steps/1/timer/start").length <= 1, JSON.stringify(timerWrites));
   writes.length = 0;
-  // Focus can reach the reply box a moment after the key: 1 run in 8 read it too soon, and found it there right after.
+  // Focus can reach the reply box a moment after the key, so the check waits for it.
   const reply = page.locator(`#queue [data-step="${selected}"] .composer textarea`);
   for (let at = 0; !(await reply.evaluate((node) => node === document.activeElement)); at++) {
     if (at > 20) throw new Error("R did not focus the highlighted row's reply box");
@@ -304,6 +304,7 @@ let page;
 
   await press("g"); await press("u");
   await page.waitForURL(origin + "/usage");
+  await page.getByRole("button", { name: "Search commands", exact: true }).waitFor();
   await press(`${mod}+k`);
   await search.fill("skill");
   await palette.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
@@ -327,6 +328,33 @@ let page;
     await page.waitForURL(origin + "/");
   }
   console.log("PASS Shared keyboard navigation and help work on Spec, Skills, Briefing and Usage");
+
+  // An install whose part serves a helper page lists it in its state, so the menu on a helper page lists it too, and
+  // choosing it goes there. A part can also give one of Cockpit's own pages more search words.
+  await page.route("**/api/state**", async (route) => {
+    const full = await fullState(route);
+    const state = await full.response.json();
+    state.helper_pages = [{ path: "/a-part-page", title: "A part's page", mark: "radar", words: "example helper" }];
+    state.page_words = { "/usage": "ledger" };
+    await route.fulfill({ ...full, json: state });
+  });
+  // The part's page, which takes part in the page-to-page transition as Cockpit's own pages do.
+  await page.route("**/a-part-page", (route) => route.fulfill({
+    contentType: "text/html", body: "<!doctype html><style>@view-transition { navigation: auto; }</style><title>A part's page</title>",
+  }));
+  await page.goto(origin + "/usage");
+  await page.getByRole("button", { name: "Search commands", exact: true }).waitFor();
+  await press(`${mod}+k`);
+  await search.fill("ledger");
+  await palette.getByRole("option").filter({ hasText: "Usage" }).waitFor();
+  await search.fill("example helper");
+  await palette.getByRole("option").filter({ hasText: "A part's page" }).filter({ hasText: "Go to" }).waitFor();
+  await press("Enter");
+  await page.waitForURL(origin + "/a-part-page");
+  await page.unrouteAll({ behavior: "wait" });
+  await page.goto(origin + "/");
+  await page.getByRole("button", { name: "Search commands", exact: true }).waitFor();
+  console.log("PASS The menu lists the helper pages of the install's parts, also on another page, and goes to them; a part's search words find Usage");
 
   await press(`${mod}+k`);
   await search.fill("no-matching-command-zzzzzz");

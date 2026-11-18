@@ -173,6 +173,18 @@ def test_sessions_that_did_not_lose_a_turn_or_are_working_or_archived_are_left_a
     assert len(sent) == 1
 
 
+def test_a_key_the_api_server_refused_is_no_sign_out(
+    world: World, transcripts: Path, claude_accounts: tuple[config.Account, config.Account],
+) -> None:
+    personal, _ = claude_accounts
+    sign_in(personal, NOW - timedelta(minutes=1))
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    refused = login_expired(STOPPED)
+    refused["message"]["content"][0]["text"] = 'Please run /login \u00b7 API Error: 401 {"error":"Invalid API key"}'
+    transcript(transcripts, SESSION_A, refused)
+    assert sync(world) == ([], None)
+
+
 def test_a_session_an_agent_closed_after_its_stop_stays_closed(
     world: World, transcripts: Path, claude_accounts: tuple[config.Account, config.Account],
 ) -> None:
@@ -234,17 +246,22 @@ def test_the_sweeper_gets_a_full_sweep_in_place_of_the_wake_up_it_lost(
 # Signing in from the page
 
 
+def login_command(account: config.Account, default: config.Account) -> list[str]:
+    """The command the app runs to sign `account` in, with fake_claude.py as Claude Code."""
+    return [*accounts.claude_env(account), sys.executable, str(FAKE_CLAUDE), str(default.folder), "auth", "login", "--claudeai"]
+
+
 def test_a_sign_in_gives_claude_s_link_and_the_code_signs_the_account_in(
     claude_accounts: tuple[config.Account, config.Account],
 ) -> None:
     _, work = claude_accounts
     sign_in(work, STOPPED, emptied=True)
     assert accounts.signed_out(work, NOW)
-    sign_ins = logins.SignIn([sys.executable, str(FAKE_CLAUDE), str(claude_accounts[0].folder)])
-    started = sign_ins.start(work)
+    sign_ins = logins.SignIn(False)
+    started = sign_ins.start("work", login_command(work, claude_accounts[0]))
     assert started["url"] == LINK
     assert sign_ins.waiting() == ["work"]
-    sign_ins.finish(work, started["attempt"], GOOD_CODE)
+    sign_ins.finish("work", started["attempt"], GOOD_CODE)
     assert not accounts.signed_out(work, datetime.now(UTC))
     assert sign_ins.waiting() == []
 
@@ -253,12 +270,12 @@ def test_a_wrong_code_says_what_claude_said_and_the_next_try_starts_over(
     claude_accounts: tuple[config.Account, config.Account],
 ) -> None:
     personal, _ = claude_accounts
-    sign_ins = logins.SignIn([sys.executable, str(FAKE_CLAUDE), str(personal.folder)])
-    attempt = sign_ins.start(personal)["attempt"]
+    sign_ins = logins.SignIn(False)
+    attempt = sign_ins.start("personal", login_command(personal, personal))["attempt"]
     with pytest.raises(store.Invalid, match="Request failed with status code 400"):
-        sign_ins.finish(personal, attempt, "wrong-code")
+        sign_ins.finish("personal", attempt, "wrong-code")
     with pytest.raises(store.Invalid, match="no sign-in of the personal account waits for this code"):
-        sign_ins.finish(personal, attempt, GOOD_CODE)
+        sign_ins.finish("personal", attempt, GOOD_CODE)
     assert not (personal.folder / ".credentials.json").exists()
 
 
@@ -283,14 +300,14 @@ def test_a_code_goes_only_to_the_sign_in_whose_link_the_user_opened(
     claude_accounts: tuple[config.Account, config.Account],
 ) -> None:
     personal, _ = claude_accounts
-    sign_ins = logins.SignIn([sys.executable, str(FAKE_CLAUDE), str(personal.folder)])
-    first = sign_ins.start(personal)["attempt"]
-    second = sign_ins.start(personal)["attempt"]
+    sign_ins = logins.SignIn(False)
+    first = sign_ins.start("personal", login_command(personal, personal))["attempt"]
+    second = sign_ins.start("personal", login_command(personal, personal))["attempt"]
     with pytest.raises(store.Invalid, match="waits for this code"):
-        sign_ins.finish(personal, first, GOOD_CODE)
+        sign_ins.finish("personal", first, GOOD_CODE)
     # The newer sign-in still waits, and takes its own code.
     assert sign_ins.waiting() == ["personal"]
-    sign_ins.finish(personal, second, GOOD_CODE)
+    sign_ins.finish("personal", second, GOOD_CODE)
     assert (personal.folder / ".credentials.json").exists()
 
 

@@ -22,10 +22,10 @@ function world(extra) {
   const handlers = new Map();
   const storage = new Map();
   const context = vm.createContext({
-    console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: noop, URLSearchParams, CustomEvent,
+    console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: noop, URLSearchParams, CustomEvent, performance,
     holding: new Set(), TRY_MS: 30000, errors: [],
-    ui: { busy: new Set(), finishing: new Set(), removedByUser: new Map(), leftAt: new Map(), state: {},
-      snoozing: new Map(), inFlight: new Map(), sendCount: 0 },
+    ui: { busy: new Set(), finishing: new Set(), removedByUser: new Map(), tookAway: new Map(), leftAt: new Map(), state: {},
+      snoozing: new Map(), inFlight: new Map(), closesSkip: new Map(), sendCount: 0 },
     refresh: async () => {}, render: noop, toast: noop, logError: noop,
     PageComments: { settled: async () => {} }, Icons: { setProjects: noop },
     optimistic: async (_apply, work, undo) => { try { return await work(); } catch (e) { if (undo) undo(); throw e; } },
@@ -37,6 +37,8 @@ function world(extra) {
   });
   context.window = context;
   vm.runInContext(part("errors.js", "  function holdLeave(sent)", "  function fetchThroughRestart"), context);
+  // The shared reader of Cockpit's replies; an older copy has each script read its own.
+  if (fs.existsSync(path.join(folder, "reply.js"))) vm.runInContext(source("reply.js"), context);
   return { context, handlers, storage, run: (text, options) => vm.runInContext(text, context, options) };
 }
 function actionWorld(extra) {
@@ -53,12 +55,12 @@ check("P1", async () => {
   const w = actionWorld({
     followQueue: noop, drawn: (s) => s, itemOthers: () => 0, beforeFinish: () => [], beforeIds: () => [],
     closeAnimation: noop, stepCard: () => null, track: noop, closedWords: (s) => s, closedNotice: () => null,
-    sessionEndWords: () => "", choicesSaved: async () => {},
+    sessionEndWords: () => "", choicesSaved: async () => {}, uploadStaged: async () => [],
     api: async (_method, url) => { sent.push(url); if (sent.length === 1) await first.promise; return {}; },
   });
   w.run(part("app.js", "let finishRequests =", "// The words of the notice after"));
-  const a = w.run('finishItem({id:1,item_id:1,item:{title:"A"}}, "complete", null, "", "", null, null)');
-  const b = w.run('finishItem({id:2,item_id:2,item:{title:"B"}}, "complete", null, "", "", null, null)');
+  const a = w.run('finishItem({id:1,item_id:1,item:{title:"A"}}, "complete", null, "", [], "", null, null)');
+  const b = w.run('finishItem({id:2,item_id:2,item:{title:"B"}}, "complete", null, "", [], "", null, null)');
   await tick();
   try {
     assert.equal(sent.length, 1);
@@ -109,6 +111,7 @@ check("P2", async () => {
     const start = source("app.js").includes("const commentDeletions =") ? "const commentDeletions =" : "function deletePageComment(comment)";
     w.run(part("app.js", start, "// A delivery state as a mark"));
     w.run(part("app.js", "function pressStepButton(", "function runCommand("));
+    w.run(part("app.js", "function takenByUser(id)", "// A held step missing from the state"));
     const removing = w.run("deletePageComment({id:1,step_id:7})");
     const pressing = w.run(`pressStepButton({id:7,target:{session_id:"test"}}, ${JSON.stringify(action)}, {}, "Go", "Refused", null, null)`);
     await tick();
@@ -149,6 +152,70 @@ check("P5", async () => {
   assert.equal(w.context.holding.size, 0);
 });
 
+// A page's frame tells Cockpit's page of choices the server cannot keep: each shows as not saved and holds back the
+// step's answer. A label goes up as its first 4000 characters, the most the server takes.
+function choicesWorld() {
+  const sent = [], notes = [];
+  const frame = { contentWindow: {}, getAttribute: () => "/pages/3/figure", dataset: { step: "7" } };
+  const w = world({ document: { querySelectorAll: () => [frame] }, sendAction: async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return { response: { ok: true, status: 200 }, data: { choices: [] } };
+  } });
+  w.run(source("page-choices.js"));
+  w.context.addEventListener("cockpit:choice", (event) => notes.push(event.detail));
+  // Resolves to the error that holds back the step's answer, or null when the answer may go.
+  const choose = async (chosen, label) => {
+    const event = { source: frame.contentWindow, data: { cockpitChoices: { type: "chose", name: "field", chosen, label } } };
+    for (const handle of w.handlers.get("message")) handle(event);
+    return w.run("CockpitChoices.settled(7)").then(() => null, (error) => error);
+  };
+  return { sent, notes, choose };
+}
+check("F3: a choice the server would refuse shows as not saved and holds the answer", async () => {
+  const refused = { 5: /text, a list of texts or empty/, '{"text":"x"}': /text, a list of texts or empty/,
+    '["a",5]': /text, a list of texts or empty/, [JSON.stringify("x".repeat(2001))]: /at most 100 values of 2000 characters/,
+    [JSON.stringify(Array(101).fill("a"))]: /at most 100 values of 2000 characters/ };
+  for (const [chosen, reason] of Object.entries(refused)) {
+    const { sent, notes, choose } = choicesWorld();
+    const held = await choose(JSON.parse(chosen), "");
+    const shown = chosen.slice(0, 30);
+    assert.equal(notes.at(-1)?.ok, false, `${shown}: no "Choice not saved"`);
+    assert.match(notes.at(-1).error, reason);
+    assert.match(held?.message || "", /was not saved/, `${shown}: the answer went without the choice`);
+    assert.equal(sent.length, 0);
+  }
+  const { sent, notes, choose } = choicesWorld();
+  await choose("x".repeat(2001), "");
+  assert.equal(await choose("x".repeat(2000), "Long words ".repeat(300)), null, "a good choice did not clear the failure");
+  assert.equal(notes.at(-1).ok, true);
+  assert.equal(sent.at(-1).label.length, 3300);
+  await choose("again", "x".repeat(4001));
+  assert.equal(sent.at(-1).label.length, 4000);
+  await choose("once more", 5);
+  assert.equal(sent.at(-1).label, "");
+  // The limits count characters as the server does: an emoji is one.
+  assert.equal(await choose("😀".repeat(2000), "😀".repeat(4001)), null, "2000 emoji were refused");
+  assert.equal(sent.at(-1).chosen, "😀".repeat(2000));
+  assert.equal(sent.at(-1).label, "😀".repeat(4000));
+  assert.match((await choose("😀".repeat(2001), ""))?.message || "", /was not saved/);
+});
+
+// With the sign-in run out, Cockpit answers a choice's save, and the read of a page's saved choices, with a 401: the
+// page goes to sign in, as it does from the Pages view, page comments and the Spec page.
+check("F9: a page choice met with a 401 sends the page to sign in", async () => {
+  for (const type of ["chose", "ready"]) {
+    const frame = { contentWindow: { postMessage: noop }, getAttribute: () => "/pages/3/figure", dataset: { step: "7" } };
+    const signedOut = async () => ({ response: { ok: false, status: 401 }, data: { detail: "sign in first" } });
+    const w = world({ location: {}, document: { querySelectorAll: () => [frame] }, sendAction: signedOut, readThroughRestart: signedOut });
+    w.run(source("page-choices.js"));
+    const event = { source: frame.contentWindow, data: { cockpitChoices: { type, name: "field", chosen: "a", label: "" } } };
+    for (const handle of w.handlers.get("message")) handle(event);
+    await w.run("CockpitChoices.settled(7)").catch(noop);
+    await tick();
+    assert.equal(w.context.location.href, "/auth/google", `${type}: the page did not go to sign in`);
+  }
+});
+
 function repliesWorld(extra) {
   const w = world({ stepId: 7, shown: 1, commenting: false, busy: false, sent: { text: "original", timer: 1 },
     renderReply: noop, reload: async () => {}, replyError: "", notice: noop, ...extra });
@@ -157,9 +224,11 @@ function repliesWorld(extra) {
 }
 check("P6", async () => {
   let metadata;
-  const w = repliesWorld({ answer: (result) => result.data,
-    sendAction: async (_path, _options, _try, words) => { metadata = words; return { data: { stopped: true, unsent: "recovered" } }; } });
-  w.run(part("pages.js", "async function write(path, body", "function answer("));
+  const w = repliesWorld({ sendAction: async (_path, _options, _try, words) => {
+    metadata = words;
+    return { response: { ok: true, status: 200 }, data: { stopped: true, unsent: "recovered" } };
+  } });
+  w.run(part("pages.js", "async function write(path, body", '// "Today", "Yesterday"'));
   w.run(part("pages.js", "async function takeBack()", "// Without a step that takes them"));
   await w.run("takeBack()");
   assert.ok(metadata, "return action has no reply identity");
@@ -187,17 +256,19 @@ check("P7", async () => {
 
 check("P8", async () => {
   const body = {};
-  const w = world({ document: { body } });
-  // Test the real traversal with around()'s terminal body and a chain that skips the requested element.
-  w.run(part("pick.js", "  function toward(el, from, pickable)", "  // Whether the user can see"));
-  w.context.around = () => body;
+  const w = world({ document: { body }, alive: (el) => Boolean(el && el.isConnected) });
+  // Test the real traversal with Wider's terminal body and a chain that skips the requested element.
+  w.run(part("pick.js", "  const WAY_LIMIT =", "  // How alike"));
+  w.context.wider = () => body;
   w.context.el = { isConnected: false, contains: () => true };
   w.context.from = { isConnected: false };
   assert.equal(w.run('toward(el,from,"div")', { timeout: 1000 }), null);
   w.context.el.isConnected = w.context.from.isConnected = true;
   assert.equal(w.run('toward(el,from,"div")', { timeout: 1000 }), null);
-  w.context.around = () => w.context.el;
+  w.context.wider = () => w.context.el;
   assert.equal(w.run('toward(el,from,"div")', { timeout: 1000 }), w.context.from);
+  w.context.wider = () => w.context.from;
+  assert.equal(w.run('toward(el,from,"div")', { timeout: 1000 }), null);
 });
 
 check("P9", async () => {
@@ -222,6 +293,8 @@ check("P9", async () => {
         return { id, day: String(id), body_html: String(id) };
       } });
     w.run('let shownListing = ""; let loadNumber = 0;');
+    // Not in the layer (no `overlay=1` in the search), so overlayReady sends nothing.
+    w.run(part("briefing.js", "const overlay =", "// The task a link names"));
     w.run(part("briefing.js", "async function load()", "// The page reads the state when it opens"));
     const old = w.run("load()");
     await tick();
@@ -280,11 +353,11 @@ check("Q3: refreshed missing comments drop retained deletion failures", async ()
     let state = { page_comments: [comment], permission_requests: [], now: new Date().toISOString(), usage: {}, queue: [] };
     const logged = [];
     const w = actionWorld({ document: { hidden: false }, ADDS_WAIT_MS: 1000, ARRIVED_MS: 10000, RERENDER_MS: 1000,
-      bootOr: async () => state, safeRender: noop, renderStatus: noop, renderUsage: noop, fitHeader: noop,
-      forgetSentMarks: noop, settleUploads: noop, noticeSideAnswers: noop, noticeCodexSignIns: noop, caughtUp: noop,
+      readState: async () => state, usageGeneration: 0, safeRender: noop, renderStatus: noop, renderUsage: noop, fitHeader: noop,
+      forgetSentMarks: noop, settleUploads: noop, noticeSideAnswers: noop, noticeCodexSignIns: noop, noticeSnoozeReads: noop, caughtUp: noop,
       logError: (label, error) => { logged.push([label, error]); },
       api: () => deletion.promise, CockpitChoices: { settled: async () => {} } });
-    Object.assign(w.context.ui, { pending: new Map(), tick: 0, error: "", state, renderedAt: 0, catchUpFrom: null });
+    Object.assign(w.context.ui, { pending: new Map(), handing: new Map(), tick: 0, error: "", state, renderedAt: 0, catchUpFrom: null, openedHidden: new Set() });
     w.run(part("app.js", "async function refresh()", "// Resolves to whether the work went through."));
     w.run(part("app.js", "async function choicesSaved(step)", "// Hand off: like Send"));
     w.run(part("app.js", "const commentDeletions =", "// A delivery state as a mark"));
@@ -319,6 +392,7 @@ check("Q4: every queued bulk close guards leaving through success and failure", 
       api: async (_method, url) => { const index = requests.length; requests.push(url); return held[index].promise; } });
     w.context.ui.state.queue = [];
     w.run(part("app.js", "let finishRequests =", "// `answer`:"));
+    w.run(part("app.js", "function finishStep(step)", "// Close these tasks (CONTROL-23)"));
     w.run(part("app.js", "function closeListed(", "// Undo of Close these tasks:"));
     const first = w.run('closeListed({id:7,item_id:70}, [{id:1,title:"A"}], null, null)');
     const second = w.run('closeListed({id:8,item_id:80}, [{id:2,title:"B"}], null, null)');

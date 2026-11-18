@@ -71,7 +71,7 @@ async function main() {
     const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
-    // Each window size starts with the queue to itself: the copy's steps and the last size's leftovers sleep.
+    // Each window size starts with the queue to itself: the fixture's steps and the last size's leftovers sleep.
     const clearQueue = async () => {
       const state = await user("GET", "/api/state");
       await Promise.all([...state.queue, ...state.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));

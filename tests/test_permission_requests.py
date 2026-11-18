@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from cockpit import cli, db, permissions, sweeper
-from tests.conftest import SESSION_A, World
+from tests.conftest import SESSION_A, SESSION_B, World
 from tests.test_api import agent_client, at_dialog
 from tests.test_cli import route_cli_to
 
@@ -167,8 +168,8 @@ def test_the_hook_settling_keeps_an_answer_user_gave_at_the_same_time(world: Wor
 
 
 def test_a_dialog_that_closes_in_its_session_stays_a_minute_marked_closed(world: World) -> None:
-    # PERM-23: Claude Code's removal safety check closed its dialog on its own after two minutes, and the
-    # card went from under the user's eyes; for a moment the session's Restart card came up in its place.
+    # PERM-23: Claude Code's removal safety check closes its dialog on its own after two minutes. The card
+    # stays, marked closed, so it does not go from under the user's eyes with a Restart card in its place.
     removal = {"command": 'rm -rf "$CLAUDE_JOB_DIR/tmp/clone"'}
     request = report(world, "asked", removal)
     world.cache.sessions = [replace(at_dialog(SESSION_A), updated_at=request["created_at"])]
@@ -982,6 +983,8 @@ def test_report_fails_loudly_on_input_it_cannot_use(world: World, monkeypatch, c
 
 def worktree_hook(world: World, monkeypatch, path: str) -> None:
     route_cli_to(world, monkeypatch)
+    # The server allows worktrees under the user's home folder; the test's checkouts stand in for it.
+    monkeypatch.setattr(Path, "home", lambda: world.checkout.parent.parent)
     payload = {
         "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": str(world.checkout.parent),
         "permission_mode": "auto", "hook_event_name": "PermissionRequest", "tool_name": "EnterWorktree",
@@ -990,7 +993,7 @@ def worktree_hook(world: World, monkeypatch, path: str) -> None:
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
 
 
-def test_ask_allows_entering_a_worktree_of_users_checkouts_at_once(world: World, monkeypatch, capsys) -> None:
+def test_ask_allows_entering_a_worktree_under_home_at_once(world: World, monkeypatch, capsys) -> None:
     worktree_hook(world, monkeypatch, str(world.checkout / ".claude" / "worktrees" / "fix-x"))
     monkeypatch.setattr(cli.time, "sleep", lambda seconds: pytest.fail("the hook waited"))
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
@@ -1000,7 +1003,7 @@ def test_ask_allows_entering_a_worktree_of_users_checkouts_at_once(world: World,
     assert state(world)["permission_requests"] == []
 
 
-def test_ask_leaves_a_worktree_outside_users_checkouts_to_user(world: World, monkeypatch, capsys) -> None:
+def test_ask_leaves_a_folder_that_is_no_worktree_to_user(world: World, monkeypatch, capsys) -> None:
     worktree_hook(world, monkeypatch, "/home/sam/.claude/jobs/x/tmp/wt-app")
     monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
@@ -1009,22 +1012,250 @@ def test_ask_leaves_a_worktree_outside_users_checkouts_to_user(world: World, mon
 
 
 @pytest.mark.parametrize(("tool_name", "path", "allowed"), [
-    ("EnterWorktree", "{checkouts}/app/.claude/worktrees/fix-x", True),
+    ("EnterWorktree", "{home}/dev/app/.claude/worktrees/fix-x", True),
     ("EnterWorktree", "app/.claude/worktrees/fix-x", True),
-    ("EnterWorktree", "{checkouts}/app/.claude/worktrees/fix-x/sub", False),
-    ("EnterWorktree", "{checkouts}/app/.claude/worktrees/../../../../escape", False),
-    ("EnterWorktree", "{checkouts}/app/.claude/worktrees/link", False),
-    ("EnterWorktree", "{checkouts}/not-a-repo/.claude/worktrees/fix-x", False),
-    ("EnterWorktree", "{checkouts}/app/worktrees/fix-x", False),
-    ("EnterWorktree", "/tmp/app/.claude/worktrees/fix-x", False),
+    # A repository outside the folder of checkouts, and one a folder deeper inside it.
+    ("EnterWorktree", "{home}/tool/.claude/worktrees/fix-x", True),
+    ("EnterWorktree", "{home}/dev/group/site/.claude/worktrees/fix-x", True),
+    ("EnterWorktree", "{home}/dev/app/.claude/worktrees/fix-x/sub", False),
+    ("EnterWorktree", "{home}/dev/app/.claude/worktrees/../../../../../escape", False),
+    ("EnterWorktree", "{home}/dev/app/.claude/worktrees/link", False),
+    ("EnterWorktree", "{home}/dev/not-a-repo/.claude/worktrees/fix-x", False),
+    ("EnterWorktree", "{home}/dev/app/worktrees/fix-x", False),
+    ("EnterWorktree", "{home}/dev/app", False),
+    ("EnterWorktree", "{outside}/app/.claude/worktrees/fix-x", False),
     ("EnterWorktree", "", False),
-    ("Bash", "{checkouts}/app/.claude/worktrees/fix-x", False),
+    ("Bash", "{home}/dev/app/.claude/worktrees/fix-x", False),
 ])
-def test_only_a_worktree_of_users_checkouts_is_allowed(tmp_path: Path, tool_name: str, path: str, allowed: bool) -> None:
-    checkouts = tmp_path / "checkouts"
-    (checkouts / "app" / ".git").mkdir(parents=True)
-    (checkouts / "not-a-repo").mkdir()
-    (checkouts / "app" / ".claude" / "worktrees").mkdir(parents=True)
-    (checkouts / "app" / ".claude" / "worktrees" / "link").symlink_to(tmp_path)
-    tool_input = {"path": path.format(checkouts=checkouts)}
-    assert permissions.own_worktree(tool_name, tool_input, str(checkouts), checkouts) is allowed
+def test_only_a_worktree_of_a_repository_under_home_is_allowed(tmp_path: Path, tool_name: str, path: str, allowed: bool) -> None:
+    home = tmp_path / "home"
+    outside = tmp_path / "outside"
+    for repository in (home / "dev" / "app", home / "tool", home / "dev" / "group" / "site", outside / "app"):
+        (repository / ".git").mkdir(parents=True)
+    (home / "dev" / "not-a-repo").mkdir()
+    (home / "dev" / "app" / ".claude" / "worktrees").mkdir(parents=True)
+    (home / "dev" / "app" / ".claude" / "worktrees" / "link").symlink_to(outside)
+    tool_input = {"path": path.format(home=home, outside=outside)}
+    assert permissions.own_worktree(tool_name, tool_input, str(home / "dev"), home) is allowed
+
+
+def job_folder(home: Path, folder: str, session_id: str) -> Path:
+    """A background session's job folder as Claude Code makes it in the account folder `folder` under `home`; its
+    scratch folder `tmp`."""
+    job = home / folder / "jobs" / session_id[:8]
+    (job / "tmp").mkdir(parents=True)
+    (job / "state.json").write_text(json.dumps({"sessionId": session_id}))
+    return (job / "tmp").resolve()
+
+
+def test_a_background_session_has_the_tmp_of_its_job_folder_in_either_account(tmp_path: Path, claude_accounts) -> None:
+    home = tmp_path / "home"
+    personal, work = claude_accounts
+    scratch_a, scratch_b = job_folder(home, personal.folder.name, SESSION_A), job_folder(home, work.folder.name, SESSION_B)
+    assert permissions.own_scratch(SESSION_A, home) == scratch_a
+    assert permissions.own_scratch(SESSION_B, home) == scratch_b
+    # Without the UUID check, `../../x` would name the folder home/x, which looks like a job folder of that session.
+    (home / "x" / "tmp").mkdir(parents=True)
+    (home / "x" / "state.json").write_text(json.dumps({"sessionId": "../../x"}))
+    assert permissions.own_scratch("../../x", home) is None
+
+
+SPOILED_JOB_FOLDERS = {
+    "no job folder": lambda job, outside: shutil.rmtree(job),
+    "no state.json": lambda job, outside: (job / "state.json").unlink(),
+    "state.json not JSON": lambda job, outside: (job / "state.json").write_text("{"),
+    "state.json no object": lambda job, outside: (job / "state.json").write_text(json.dumps([SESSION_A])),
+    "another session's": lambda job, outside: (job / "state.json").write_text(json.dumps({"sessionId": SESSION_B})),
+    "no tmp": lambda job, outside: (job / "tmp").rmdir(),
+    "tmp a link": lambda job, outside: ((job / "tmp").rmdir(), (job / "tmp").symlink_to(outside)),
+    # The linked folder holds the session's state.json and a real tmp, but the job folder is not Claude Code's own.
+    "job folder a link": lambda job, outside: (shutil.move(job, outside / "job"), job.symlink_to(outside / "job")),
+}
+
+
+@pytest.mark.parametrize("spoil", SPOILED_JOB_FOLDERS.values(), ids=SPOILED_JOB_FOLDERS.keys())
+def test_no_scratch_folder_without_a_job_folder_of_the_sessions_own(tmp_path: Path, claude_accounts, spoil) -> None:
+    home, outside = tmp_path / "home", tmp_path / "outside"
+    outside.mkdir()
+    spoil(job_folder(home, claude_accounts[0].folder.name, SESSION_A).parent, outside)
+    assert permissions.own_scratch(SESSION_A, home) is None
+
+
+@pytest.mark.parametrize(("command", "removal"), [
+    # Nothing but `rm` on full paths in the scratch folder.
+    ("rm -f {scratch}/a.png", "only"),
+    ("rm -rf {scratch}/shots", "only"),
+    ("rm -f {scratch}/shots/*.png {scratch}/b.txt", "only"),
+    ("rm -f {scratch}/new/a.png", "only"),
+    ("rm -rf -- {scratch}/a && rm -fv {scratch}/b ; rm --recursive --force {scratch}/c\nrm {scratch}/d", "only"),
+    ("rm -f {scratch}/link", "only"),  # the link itself
+    # Deletions in the scratch folder among other commands, or written with variables, quotes, `cd` or relative paths.
+    ("S={scratch}/shots; rm -f $S/*.png", "among"),
+    ('S={scratch}/shots\nrm -f "$S"/*.png\nfor y in 1 2; do echo $y; done', "among"),
+    ("rm -f $CLAUDE_JOB_DIR/tmp/a.txt", "among"),
+    ("rm -f ${{CLAUDE_JOB_DIR}}/tmp/a.txt", "among"),
+    (
+        "mkdir -p {scratch}/sp && cd {scratch}/sp && rm -f * ; (timeout 60 python3 run.py &) ;"
+        " for i in $(seq 1 10); do test -f done && break; done; ls; tail -5 log.txt",
+        "among",
+    ),
+    ("J={scratch}; cd $J/work; rm -f run/* out/log.jsonl; python3 - <<'EOF'\nprint(1)\nEOF", "among"),
+    ('rm -f "{scratch}/a.txt"', "among"),
+    ("cd {scratch} && rm -f a.txt", "among"),
+    ("rm -f {scratch}/a.txt && echo done", "among"),
+    ("rm -f {scratch}/a.txt | cat", "among"),
+    ("rm -f {scratch}/a.txt || true", "among"),
+    ("rm -f {scratch}/a.txt &", "among"),
+    ("rm -f {scratch}/a.txt > /dev/null", None),
+    # The scratch folder itself, what lies beside it, and paths rm would follow elsewhere.
+    ("rm -rf {scratch}", None),
+    ("rm -rf {scratch}/", None),
+    ("rm -f {scratch}/../state.json", None),
+    ("rm -f {job}/state.json", None),
+    ("rm -rf {job}/tmp", None),
+    ("rm -rf {scratch}//a", None),
+    ("rm -rf {scratch}/./a", None),
+    ("rm -rf {scratch}/a/..", None),
+    ("rm -rf {scratch}/a/", None),
+    ("rm -rf {scratch}/.*", None),
+    ("rm -rf {scratch}/*/b", None),
+    ("rm -rf {scratch}/link/*", None),
+    ("rm -rf {scratch}/link/x", None),
+    # A link on the way to the target, even one that stays in the scratch folder, and one that leads back to itself.
+    ("rm -f {scratch}/to_shots/a.png", None),
+    ("rm -f {scratch}/loop/a", None),
+    ("rm -f {scratch}/a && rm -f {scratch}/loop/a", None),
+    # `**` can match the folder itself.
+    ("rm -rf {scratch}/**", None),
+    ("rm -rf {scratch}/shots/**", None),
+    # An option after the first target is a target: rm reads it as a file's name when POSIXLY_CORRECT is set.
+    ("rm -rf {scratch}/a -f", None),
+    ("rm {scratch}/a -rf", None),
+    ("rm -rf -- {scratch}/a", "only"),
+    # Deletions elsewhere, also beside one in the scratch folder.
+    ("rm -rf {home}/dev/project/.venv", None),
+    ("rm .venv", None),
+    ("rm -rf {other}/a", None),
+    ("rm -f {scratch}/a.txt; rm -rf {home}/dev/x", None),
+    ("T={home}/dev/.sbx-test-$$ && mkdir $T && touch $T/a ; rm -rf $T", None),
+    # The shell reads `r''m` and `\rm` as rm.
+    ("rm -f {scratch}/a; r''m -rf /etc", None),
+    ("rm -f {scratch}/a; \\rm -rf /etc", None),
+    # Words the reading cannot follow, and rm where it cannot follow it.
+    ("rm -f ~/x", None),
+    ("rm -f {scratch}/$(whoami)", None),
+    ("rm -f {scratch}/a{{1,2}}", None),
+    ("rm -f '{scratch}/a b'", None),
+    ("sudo rm -f {scratch}/a", None),
+    ("find {scratch} -name x | xargs rm", None),
+    ("/bin/rm -f {scratch}/a", None),
+    ("for f in a b; do rm -f {scratch}/$f; done", None),
+    ("(cd {scratch}; rm -f *)", None),
+    ("rm -i {scratch}/a", None),
+    ("rm --no-preserve-root {scratch}/a", None),
+    ("rm -rf", None),
+    # A variable or folder set anew before the deletion.
+    ("S={scratch}; S=/etc; rm -f $S/a", None),
+    ("S={scratch}; read S; rm -f $S/a", None),
+    ("cd {scratch}; cd /etc; rm -f a", None),
+    ("cd {scratch}; cd -; rm -f a", None),
+    ("cd {scratch}; pushd /etc; rm -f a", None),
+    # No deletion.
+    ("ls {scratch}", None),
+    ("echo rm", None),
+])
+def test_what_a_call_deletes_in_the_sessions_scratch_folder(tmp_path: Path, command: str, removal: str | None) -> None:
+    home, outside = tmp_path / "home", tmp_path / "outside"
+    scratch = job_folder(home, ".claude", SESSION_A)
+    other = job_folder(home, ".claude", SESSION_B)
+    (scratch / "shots").mkdir()
+    outside.mkdir()
+    (scratch / "link").symlink_to(outside)
+    (scratch / "to_shots").symlink_to(scratch / "shots")
+    (scratch / "loop").symlink_to(scratch / "loop")
+    text = command.format(scratch=scratch, job=scratch.parent, home=home, other=other)
+    assert permissions.scratch_removal(text, scratch) == removal
+
+
+def scratch_hook(world: World, monkeypatch, home: Path, command: str) -> None:
+    """The CLI wired to the test app, with SESSION_A's dialog on the Bash call `command`; the server's home is `home`."""
+    route_cli_to(world, monkeypatch)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    tool_input = {"command": command, "description": "x"}
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(hook_input(Path("/nonexistent"), tool_input)))
+
+
+def query(world: World, sql: str) -> list[tuple]:
+    conn = db.connect(world.db_path)
+    try:
+        return [tuple(row) for row in conn.execute(sql)]
+    finally:
+        conn.close()
+
+
+PERMISSION_EVENTS = "SELECT actor, kind FROM events WHERE kind LIKE 'permission.%' ORDER BY id"
+
+
+def test_ask_allows_a_call_that_only_deletes_in_the_scratch_folder_at_once(
+    world: World, monkeypatch, capsys, tmp_path: Path, claude_accounts
+) -> None:
+    scratch = job_folder(tmp_path / "home", claude_accounts[0].folder.name, SESSION_A)
+    scratch_hook(world, monkeypatch, tmp_path / "home", f"rm -f {scratch}/a.png {scratch}/b.txt")
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: pytest.fail("the hook waited"))
+    assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output == {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}
+    assert settled_state(world) == "allowed"
+    assert state(world)["permission_requests"] == []
+    assert query(world, PERMISSION_EVENTS)[-1] == ("cockpit", "permission.allowed")
+
+
+def test_ask_sends_a_call_that_deletes_in_the_scratch_folder_among_more_back_at_once(
+    world: World, monkeypatch, capsys, tmp_path: Path, claude_accounts
+) -> None:
+    scratch = job_folder(tmp_path / "home", claude_accounts[0].folder.name, SESSION_A)
+    scratch_hook(world, monkeypatch, tmp_path / "home", f"rm -f {scratch}/a.png && ls {scratch}")
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: pytest.fail("the hook waited"))
+    assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
+    output = json.loads(capsys.readouterr().out)
+    advice = permissions.split_advice(scratch)
+    assert output == {
+        "hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": advice}}
+    }
+    assert str(scratch) in advice
+    assert settled_state(world) == "denied"
+    assert state(world)["permission_requests"] == []
+    assert query(world, PERMISSION_EVENTS)[-1] == ("cockpit", "permission.denied")
+
+
+def test_ask_leaves_the_same_mixed_call_made_again_to_user(
+    world: World, monkeypatch, capsys, tmp_path: Path, claude_accounts
+) -> None:
+    scratch = job_folder(tmp_path / "home", claude_accounts[0].folder.name, SESSION_A)
+    monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
+    outputs = []
+    for _ in range(2):
+        scratch_hook(world, monkeypatch, tmp_path / "home", f"rm -f {scratch}/a.png && ls {scratch}")
+        assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
+        outputs.append(capsys.readouterr().out)
+    assert json.loads(outputs[0])["hookSpecificOutput"]["decision"]["behavior"] == "deny"
+    assert outputs[1] == ""
+    assert query(world, "SELECT state FROM permission_requests ORDER BY id") == [("denied",), ("expired",)]
+
+
+@pytest.mark.parametrize(("own_job", "command"), [
+    (True, "rm -rf {home}/dev/app/build"),
+    (True, "rm -f {scratch}/a.png; rm -rf {home}/dev/app/build"),
+    # A session with no job folder has no scratch folder.
+    (False, "rm -f {scratch}/a.png"),
+])
+def test_ask_leaves_other_deletions_to_user(
+    world: World, monkeypatch, capsys, tmp_path: Path, claude_accounts, own_job: bool, command: str
+) -> None:
+    home, folder = tmp_path / "home", claude_accounts[0].folder.name
+    scratch = job_folder(home, folder, SESSION_A) if own_job else home / folder / "jobs" / SESSION_A[:8] / "tmp"
+    scratch_hook(world, monkeypatch, home, command.format(scratch=scratch, home=home))
+    monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
+    assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
+    assert capsys.readouterr().out == ""
+    assert settled_state(world) == "expired"

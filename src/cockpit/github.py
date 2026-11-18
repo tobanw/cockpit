@@ -9,6 +9,10 @@ after RETRY_AFTER; until then the page tags the item by its step alone.
 
 `pull_merged` asks whether an item's PR merged, for an agent's close of the item (SPEC CONTROL-15): a merge
 needs no finish step from the user.
+
+`check_states` keeps the state of every pull request the open items link to, so the page draws each link to one as
+open, draft, merged or closed (SPEC NEXT-66). It asks GitHub about them in one query per STATE_BATCH, every
+CHECK_SECONDS, and stops asking about a PR once it merged.
 """
 
 from __future__ import annotations
@@ -30,8 +34,10 @@ log = logging.getLogger(__name__)
 CHECK_SECONDS = 60
 TIMEOUT_SECONDS = 30
 RETRY_AFTER = timedelta(hours=1)
+STATE_BATCH = 50
 GH_KEY = re.compile(r"^gh:([\w.-]+/[\w.-]+)#(\d+)$")
-PULL_URL = re.compile(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)(?:[/?#]|$)")
+# A PR number has no leading zero, so it goes into a GraphQL query as written.
+PULL_URL = re.compile(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)(?:[/?#]|$)")
 QUERY = (
     "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) {"
     " issueOrPullRequest(number: $number) { __typename"
@@ -40,6 +46,11 @@ QUERY = (
 MERGED_QUERY = (
     "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) {"
     " issueOrPullRequest(number: $number) { __typename ... on PullRequest { merged } } } }"
+)
+
+STATE_PART = (
+    'p{index}: repository(owner: "{owner}", name: "{name}") {{ issueOrPullRequest(number: {number}) {{ __typename'
+    " ... on PullRequest {{ state isDraft }} }} }}"
 )
 
 
@@ -56,15 +67,21 @@ class GitHubError(Exception):
     """GitHub did not answer about an issue or PR."""
 
 
+def url_ref(url: str) -> str | None:
+    """The pull request `url` names, as `owner/repo#number`, or None when it names none."""
+    match = PULL_URL.match(url)
+    return f"{match[1]}#{match[2]}" if match else None
+
+
 def pull_ref(item: dict[str, Any]) -> str | None:
     """The item's PR as `owner/repo#number`, or None when it names none."""
     match = GH_KEY.match(item["key"])
     if match:
         return f"{match[1]}#{match[2]}"
     for link in item["links"]:
-        match = PULL_URL.match(link["url"])
-        if match:
-            return f"{match[1]}#{match[2]}"
+        ref = url_ref(link["url"])
+        if ref:
+            return ref
     return None
 
 
@@ -140,3 +157,105 @@ def pulls(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
         record["ref"]: {"ref": record["ref"], "mine": bool(record["mine"])}
         for record in conn.execute("SELECT ref, mine FROM pull_authors WHERE pull = 1")
     }
+
+
+@dataclass(frozen=True)
+class States:
+    """GitHub's answer about some pull requests: the state of each it knows (`found`), and why it gave none for
+    the others (`missing`)."""
+
+    found: dict[str, str]
+    missing: dict[str, str]
+
+
+def _state(answer: dict[str, Any]) -> str:
+    if answer["state"] == "MERGED":
+        return "merged"
+    if answer["state"] == "CLOSED":
+        return "closed"
+    return "draft" if answer["isDraft"] else "open"
+
+
+def ask_states(refs: list[str]) -> States:
+    """The state of each pull request in `refs`, from one GitHub query. GitHub answers the PRs it can and names
+    the others in its errors, with gh exiting nonzero, so the answer is read whatever gh's exit code."""
+    parts = []
+    for index, ref in enumerate(refs):
+        repo, number = ref.split("#")
+        owner, name = repo.split("/")
+        parts.append(STATE_PART.format(index=index, owner=owner, name=name, number=number))
+    try:
+        result = subprocess.run(
+            ["gh", "api", "graphql", "-f", "query={ " + " ".join(parts) + " }"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise GitHubError(f"gh took over {TIMEOUT_SECONDS} s") from exc
+    except OSError as exc:
+        raise GitHubError(f"gh did not start: {exc}") from exc
+    try:
+        answer = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise GitHubError(" ".join(result.stderr.split()) or f"gh answered no JSON: {result.stdout[:200]!r}") from exc
+    if not isinstance(answer, dict) or not isinstance(answer.get("data"), dict):
+        raise GitHubError(" ".join(result.stderr.split()) or f"gh answered no data: {result.stdout[:200]!r}")
+    errors = {
+        error["path"][0]: error.get("message", "")
+        for error in answer.get("errors", []) if isinstance(error, dict) and error.get("path")
+    }
+    found: dict[str, str] = {}
+    missing: dict[str, str] = {}
+    for index, ref in enumerate(refs):
+        part = answer["data"].get(f"p{index}")
+        number = part["issueOrPullRequest"] if isinstance(part, dict) else None
+        if isinstance(number, dict) and number["__typename"] == "PullRequest":
+            found[ref] = _state(number)
+        elif isinstance(number, dict):
+            missing[ref] = "it is an issue"
+        else:
+            missing[ref] = errors.get(f"p{index}") or "GitHub knows no such pull request"
+    return States(found=found, missing=missing)
+
+
+def check_states(
+    conn: sqlite3.Connection, ask: Callable[[list[str]], States], refs: list[str], failed: dict[str, datetime],
+    now: datetime,
+) -> list[str]:
+    """Ask GitHub the state of each pull request in `refs` that has not merged, and keep the answers; returns the
+    refs whose state changed.
+
+    `failed` holds when each lookup last failed, so a broken one is asked again only after RETRY_AFTER.
+    """
+    known = {record["ref"]: record["state"] for record in conn.execute("SELECT ref, state FROM pull_states")}
+    asking = [
+        ref for ref in refs
+        if known.get(ref) != "merged" and not (ref in failed and now - failed[ref] < RETRY_AFTER)
+    ]
+    changed = []
+    for start in range(0, len(asking), STATE_BATCH):
+        batch = asking[start:start + STATE_BATCH]
+        try:
+            answer = ask(batch)
+        except GitHubError as exc:
+            for ref in batch:
+                failed[ref] = now
+            log.error("asking GitHub the state of %s failed: %s", ", ".join(batch), exc)
+            continue
+        for ref, reason in answer.missing.items():
+            failed[ref] = now
+            log.error("asking GitHub the state of %s failed: %s", ref, reason)
+        for ref, state in answer.found.items():
+            failed.pop(ref, None)
+            conn.execute(
+                "INSERT INTO pull_states (ref, state, checked_at) VALUES (?, ?, ?)"
+                " ON CONFLICT (ref) DO UPDATE SET state = excluded.state, checked_at = excluded.checked_at",
+                (ref, state, now.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            )
+            if known.get(ref) != state:
+                changed.append(ref)
+    return changed
+
+
+def pull_states(conn: sqlite3.Connection) -> dict[str, str]:
+    """Each known pull request's state by its ref, as `state.pull_states` shows it."""
+    return {record["ref"]: record["state"] for record in conn.execute("SELECT ref, state FROM pull_states")}

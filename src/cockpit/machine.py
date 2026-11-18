@@ -6,8 +6,8 @@ on a smooth green-to-orange scale from the raw figures (app.js machineStrain), s
 
 - Processor: the 1-minute load average (jobs running or waiting for a core) against the machine's cores. Below
   two jobs per core it is green; from two dark yellow, as each job waits about as long as it runs. A busy
-  processor only slows work down, and the host runs that busy most of the day, so it stops at dark yellow;
-  orange and red are left for memory and disk, which stop work when they run out.
+  processor only slows work down, and a machine running several sessions is often that busy, so it stops at dark
+  yellow; orange and red are left for memory and disk, which stop work when they run out.
 - Memory: the share in use, from the kernel's estimate of what new work can still get (`MemAvailable`). Orange
   from 80 %, red from 90 %.
 - Disk: the share of the root disk in use. Orange from 85 %, red from 95 %.

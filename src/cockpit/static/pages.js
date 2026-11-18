@@ -14,9 +14,15 @@
 // the step already has comments on the page.
 //
 // Overlay (SPEC NEXT-47): `&overlay=1` is this view inside the layer that opens a page over Cockpit's main page
-// (page-overlay.js). It shows the page alone, with Comment and Open in a new tab floating over its corner; the layer
-// draws the X, and Escape here asks it to close. Choices the user makes on the page (SPEC NEXT-48, page-choices.js)
-// go with the step's answer, as comments do.
+// (page-overlay.js). It shows the page alone, with Comment, Share and Open in a new tab floating over its corner; the
+// layer draws the X, and Escape here asks it to close. Choices the user makes on the page (SPEC NEXT-48,
+// page-choices.js) go with the step's answer, as comments do.
+//
+// Sharing (SPEC API-5, API-7, API-8): a page starts shared with nobody. Its Share menu, on the heading of a page being
+// read here or in the layer, chooses who can open it at its link: only the user, specific people who sign in with
+// Google, or anyone with the link. It sends the version on the screen, so nobody shares a page they haven't seen. A
+// phone's list rows open the page for that, and on a shared page carry its link. Only me keeps the link, so sharing again brings back links
+// already sent; New link ends the old one for good.
 
 const POLL_MS = 60e3;
 // From this width a row shows its page here in place of the list; below it a row opens the page itself.
@@ -37,6 +43,11 @@ let commenting = false;
 let commentOn = new URLSearchParams(location.search).get("comment") === "1" ? shown : null;
 // The page the frame shows, {id, revision}: a new frame for the same page (a new version) keeps commenting on.
 let framedPage = null;
+// Whether this install has an address for shared pages, and whether the list shows only those pages.
+let publicOn = false;
+let publicOnly = false;
+// The Share menu over a redraw: the page whose menu is open, whether its people show, and the address being typed.
+const share = { open: null, people: false, typed: "" };
 // The comments the user was writing when the column went, by page id: {revision, writing}.
 const unfinished = new Map();
 // The answer just sent from here, while Take back can still stop it: {message, timer}.
@@ -45,11 +56,37 @@ let busy = false;
 let replyError = "";
 // A comment Cockpit refused because the page changed, for the next version's column to show.
 let carried = "";
+// Unsent comments brought back over Reload (UI-13). Only these open the Pages tab's column by themselves.
+const fromReload = window.PageReload?.take();
+const restored = new Set();
+for (const [id, kept] of fromReload?.unfinished ?? []) {
+  unfinished.set(id, kept);
+  restored.add(id);
+}
+carried = fromReload?.carried || "";
+window.PageReload?.hold(() => {
+  keepWriting();
+  const kept = [...unfinished];
+  return kept.length || carried ? { unfinished: kept, carried } : null;
+});
 if (stepId) document.body.classList.add("pages-step-mode");
 // In the layer over Cockpit's main page, for good.
 const overlay = new URLSearchParams(location.search).get("overlay") === "1";
 if (overlay) document.body.classList.add("pages-overlay-mode");
 const closeOverlay = () => parent.postMessage({ cockpitOverlay: "close" }, location.origin);
+// The task a link names on Cockpit's page: `/#home/item/N` (keyboard.js), or a mention's `/#item/N`; else null.
+// briefing.js has the same.
+function taskLinkId(link) {
+  let url;
+  try {
+    url = new URL(link.href, location.href);
+  } catch {
+    return null;
+  }
+  if (url.origin !== location.origin || !["/", "/classic"].includes(url.pathname)) return null;
+  const match = url.hash.match(/^#(?:(?:home|board)\/)?item\/(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
 // Loading ahead of a click, hidden (page-overlay.js): the view draws its page and waits to be shown before it reads
 // Cockpit's state, which is slow, or the comment the last layer kept, which belongs to the next layer shown.
 let held = false;
@@ -130,23 +167,19 @@ function h(tag, props, ...children) {
 
 async function api(path) {
   // A read waits through a restart of Cockpit (CODE-5).
-  return answer(await readThroughRestart(path, { credentials: "same-origin" }));
+  return replyData(await readThroughRestart(path, { credentials: "same-origin" }));
 }
 
 // A write: tried again through a restart while it is fresh, and done once (the action key, CODE-5).
 async function write(path, body, words) {
-  return answer(await sendAction(path, {
+  return replyData(await sendAction(path, {
     method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   }, TRY_MS, words));
 }
 
-function answer({ response, data }) {
-  if (response.status === 401) {
-    location.href = "/auth/google";
-    throw Object.assign(new Error("Signed out"), { status: 401 });
-  }
-  if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
-  return data;
+// The same for a removal, which has no body.
+async function remove(path) {
+  return replyData(await sendAction(path, { method: "DELETE", credentials: "same-origin" }, TRY_MS, null));
 }
 
 // "Today", "Yesterday", or "Thursday 15 October", in this browser's time.
@@ -161,7 +194,7 @@ function dayWords(iso) {
 }
 
 function clock(iso) {
-  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
 // "today at 14:37", "yesterday at 14:37" or "on Thursday 15 October at 14:37".
@@ -191,9 +224,256 @@ function matching(term) {
 
 function renderCount() {
   const items = new Set(pages.map((page) => page.item_id)).size;
-  document.getElementById("pages-count").textContent = pages.length
+  const count = document.getElementById("pages-count");
+  const words = pages.length
     ? `${pages.length} ${pages.length === 1 ? "page" : "pages"} on ${items} ${items === 1 ? "item" : "items"}`
     : "Ask a session to share a page";
+  const refocus = count.contains(document.activeElement);
+  const shared = pages.filter((page) => page.public).length;
+  if (!shared) publicOnly = false;
+  // The way to see everything anyone can open right now.
+  const filter = shared > 0 && h("button", {
+    class: `button small pages-public-filter${publicOnly ? " on" : ""}`, type: "button", "aria-pressed": String(publicOnly),
+    onclick: () => {
+      publicOnly = !publicOnly;
+      renderCount();
+      renderList();
+    },
+  }, `${shared} shared`);
+  count.replaceChildren(words, filter || "");
+  if (refocus && filter) filter.focus();
+}
+
+// A page's title in a question to the user. A session writes the title, so it comes after the question's own words, on
+// one short line, and can't push them out of view.
+function titleInQuestion(page) {
+  const line = page.title.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+}
+
+// Hands over a shared page's link: the phone's share sheet where there is one, otherwise the clipboard. A browser
+// opens the share sheet only within seconds of the user's press, so a link handed over after a confirmation and a
+// save is refused with NotAllowedError and goes to the clipboard. A browser can refuse the clipboard after the wait
+// for Share, so the last resort shows the link to copy by hand.
+async function handOver(page) {
+  if (!WIDE.matches && navigator.share) {
+    try {
+      await navigator.share({ title: page.title, url: page.public_url });
+      return;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      if (error.name !== "NotAllowedError") logError("sharing a page's link", error);
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(page.public_url);
+    notice(`Copied the link to “${page.title}”.`);
+  } catch (error) {
+    logError("copying a page's link", error);
+    window.prompt("Copy this link:", page.public_url);
+  }
+}
+
+// The same shape of address Cockpit takes (store.PAGE_PERSON), so a typo is caught before it is sent.
+const PERSON = /^[^@\s,;<>"']{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,8}$/;
+const peopleWords = (count) => `${count} ${count === 1 ? "person" : "people"}`;
+
+// Who besides the user can open the page, in a word for its Share key and its list row; null while nobody can.
+function sharedWords(page) {
+  if (!page.public) return null;
+  return page.access === "anyone" ? "Public" : peopleWords(page.people?.length ?? 0);
+}
+
+async function put(path, body) {
+  return replyData(await sendAction(path, {
+    method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }, TRY_MS, null));
+}
+
+// Sharing a page nobody else could open, or opening one to anyone, asks first: the page's code runs for whoever opens
+// it. Choosing who among people it is already shared with, or narrowing it, does not.
+function confirmShare(page, access) {
+  if (page.public && !(access === "anyone" && page.access !== "anyone")) return true;
+  const before = page.link_kept
+    ? "This page was shared before and keeps the link you sent then. If that link reached someone it shouldn't have, choose New link once it's shared.\n\n"
+    : "";
+  const who = access === "anyone"
+    ? "Anyone with the link can open this page without signing in."
+    : "The people you add can open this page after they sign in with Google.";
+  return window.confirm(`${before}${who} It isn't listed anywhere. The page's own code runs for them, and it can act differently there than here, so share only pages whose code you trust. Scripts and fonts from other websites won't load for them.\n\nShare “${titleInQuestion(page)}”?`);
+}
+
+// Saves who can open the page, at the version on the screen, and redraws its Share menu with the answer. Without
+// people, the page keeps its list.
+async function setSharing(page, access, people) {
+  if (framedPage?.id !== page.id) return null;
+  try {
+    const saved = await put(`/api/item-pages/${page.id}/sharing`, { access, revision: framedPage.revision, ...(people ? { people } : {}) });
+    Object.assign(page, saved);
+    redrawHead(page);
+    if (!overlay) {
+      renderCount();
+      renderList();
+    }
+    load().catch((error) => logError("loading the pages", error));
+    return saved;
+  } catch (error) {
+    logError("sharing a page", error);
+    notice(`Who can open “${page.title}” didn't change: ${error.message}`);
+    return null;
+  }
+}
+
+async function chooseAccess(page, access) {
+  const wasShared = page.public;
+  if (access === "people") {
+    share.people = true;
+    // With nobody on the list yet, Specific people only opens it; the first address added shares the page.
+    if (!page.people?.length) {
+      redrawHead(page);
+      document.querySelector('#pages-preview [data-head="share-input"]')?.focus();
+      return;
+    }
+  } else share.people = false;
+  if (access === (page.public ? page.access : "me")) {
+    redrawHead(page);
+    return;
+  }
+  if (access !== "me" && !confirmShare(page, access)) return;
+  const saved = await setSharing(page, access, null);
+  if (!saved) return;
+  if (access === "me") notice(`Only you can open “${page.title}” now. Its link stops working until you share it again.`);
+  else if (!wasShared) await handOver(saved);
+}
+
+async function addPerson(page, input) {
+  const email = input.value.trim().toLowerCase();
+  if (!PERSON.test(email)) {
+    input.setCustomValidity("Type an email address, like name@gmail.com");
+    input.reportValidity();
+    return;
+  }
+  const wasShared = page.public;
+  if (page.access !== "people" && !confirmShare(page, "people")) return;
+  share.typed = "";
+  const saved = await setSharing(page, "people", [...(page.people ?? []), email]);
+  document.querySelector('#pages-preview [data-head="share-input"]')?.focus();
+  if (saved && !wasShared) await handOver(saved);
+}
+
+// Taking the last person off a page shared only with people shares it with nobody.
+async function removePerson(page, email) {
+  const rest = (page.people ?? []).filter((person) => person !== email);
+  const access = page.access === "people" && rest.length === 0 ? "me" : page.access;
+  const saved = await setSharing(page, access, rest);
+  if (saved && access === "me" && page.access === "me") notice(`Only you can open “${page.title}” now.`);
+  document.querySelector('#pages-preview [data-head="share-input"]')?.focus();
+}
+
+// Replaces a shared page's link, for one that reached the wrong person: the old link stops working for good.
+async function newLink(page) {
+  if (!window.confirm(`The current link stops working for good, for everyone who has it. The page stays shared at a new link, which you can then send again.\n\nNew link for: “${titleInQuestion(page)}”?`)) return;
+  try {
+    const renewed = await write(`/api/item-pages/${page.id}/public/new-link`, {}, null);
+    load().catch((error) => logError("loading the pages", error));
+    await handOver(renewed);
+  } catch (error) {
+    logError("giving a page a new link", error);
+    notice(`“${page.title}” keeps its old link: ${error.message}`);
+  }
+}
+
+// The Share menu on a page's heading (SPEC API-8): who can open it, the people it is shared with, and its link. It
+// looks and moves as a step's ⋯ menu does, and stays open over a redraw.
+function shareMenu(page) {
+  if (!publicOn && !page.public) return null;
+  const el = h("details", { class: "menu step-menu share-menu" });
+  el.open = share.open === page.id;
+  el.addEventListener("toggle", () => {
+    if (el.open) share.open = page.id;
+    else if (share.open === page.id && el.isConnected) {
+      share.open = null;
+      share.people = false;
+    }
+  });
+  // Escape closes the menu, and only the menu: in the layer it would otherwise close the layer. Up and Down move
+  // through the menu's entries, Home and End go to its ends; the address box keeps its own keys.
+  el.addEventListener("keydown", (event) => {
+    if (el.open && event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (!el.open || event.target.tagName === "INPUT" || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const entries = [...el.querySelectorAll("[role^=menuitem]")];
+    if (entries.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const at = entries.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? entries.length - 1
+      : event.key === "ArrowDown" ? (at + 1) % entries.length : (at <= 0 ? entries.length : at) - 1;
+    entries[next].focus();
+  });
+  const close = () => {
+    el.open = false;
+    el.querySelector(":scope > summary")?.focus({ preventScroll: true });
+  };
+  const current = page.public ? page.access : "me";
+  const radio = (access, iconName, words) => {
+    const on = current === access;
+    return h("button", {
+      type: "button", role: "menuitemradio", "aria-checked": String(on), "data-head": `share-${access}`,
+      onclick: () => chooseAccess(page, access),
+    }, h("span", { class: "menu-label" }, icon(iconName), words), on && h("span", { class: "when" }, icon("check")));
+  };
+  const people = page.people ?? [];
+  const listed = current === "people" || share.people;
+  const input = h("input", {
+    class: "field", type: "email", "aria-label": "Add a Gmail address", placeholder: "name@gmail.com",
+    autocomplete: "off", spellcheck: "false", "data-head": "share-input",
+    oninput: (event) => { share.typed = event.target.value; event.target.setCustomValidity(""); },
+  });
+  input.value = share.typed;
+  const panel = listed && h("div", { class: "share-people", role: "group", "aria-label": "People it is shared with" },
+    people.map((email) => h("div", { class: "share-person" }, icon("person"), h("span", { class: "share-email", text: email, title: email }),
+      h("button", { type: "button", class: "share-remove", "aria-label": `Remove ${email}`, title: "Remove", onclick: () => removePerson(page, email) }, icon("x")))),
+    h("form", { class: "share-add", novalidate: true, onsubmit: (event) => { event.preventDefault(); addPerson(page, input); } },
+      input, h("button", { type: "submit", class: "button small", "data-head": "share-add" }, "Add")),
+    h("p", { class: "menu-note", text: "They sign in with Google to open it." }));
+  const links = page.public && page.public_url && [
+    h("button", { type: "button", role: "menuitem", "data-head": "share-copy", onclick: () => { close(); handOver(page); } },
+      h("span", { class: "menu-label" }, icon("copy"), !WIDE.matches && navigator.share ? "Share link…" : "Copy link")),
+    h("button", { type: "button", role: "menuitem", "data-head": "share-new-link", onclick: () => { close(); newLink(page); } },
+      h("span", { class: "menu-label" }, icon("retry"), "New link…")),
+  ];
+  const words = sharedWords(page);
+  el.append(
+    h("summary", { class: `button small${page.public ? " on" : ""}`, "data-head": "share",
+      "aria-label": words ? `Shared: ${page.access === "anyone" ? "anyone with the link" : words}` : "Share" },
+    icon(page.public && page.access === "anyone" ? "link" : "people"), words || "Share"),
+    h("div", { class: "menu-list" },
+      h("div", { class: "menu-group", role: "menu", "aria-label": "Who can open it" },
+        radio("me", "person", "Only me"),
+        radio("people", "people", "Specific people"),
+        radio("anyone", "link", "Anyone with the link")),
+      panel,
+      links && h("div", { class: "menu-group", role: "menu", "aria-label": "The link" }, links)));
+  return el;
+}
+
+// A press outside the Share menu closes it, as a press outside any menu does.
+addEventListener("pointerdown", (event) => {
+  const open = document.querySelector(".share-menu[open]");
+  if (open && !open.contains(event.target)) open.open = false;
+}, true);
+
+// A phone's list row: a shared page's link, or the way to the page's heading, where its Share menu is.
+function rowShare(page) {
+  const button = (name, words, onclick) => h("button", {
+    class: "button small icon-only", type: "button", "aria-label": words, title: words, onclick,
+  }, icon(name));
+  if (page.public && page.public_url) return button("link", navigator.share ? "Share link" : "Copy link", () => handOver(page));
+  return publicOn ? button("people", "Open to share", () => show(page.id, true)) : null;
 }
 
 function row(page) {
@@ -205,7 +485,8 @@ function row(page) {
       h("span", { class: "pages-row-item" },
         Icons.cockpitTag(page.item_project),
         h("span", { text: page.item_title }),
-        closed(page) && h("span", { class: "pages-closed", text: "closed" }))),
+        closed(page) && h("span", { class: "pages-closed", text: "closed" }),
+        page.public && h("span", { class: "pages-public", text: sharedWords(page).toLowerCase() }))),
     h("time", { class: "pages-row-time", datetime: page.updated_at, text: clock(page.updated_at) }));
   link.addEventListener("click", (event) => {
     if (!WIDE.matches || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -217,7 +498,7 @@ function row(page) {
 
 function renderList() {
   const term = document.getElementById("pages-find").value.trim();
-  const found = matching(term);
+  const found = matching(term).filter((page) => !publicOnly || page.public);
   const list = document.getElementById("pages-list");
   Loading.settle(list);
   // A redraw keeps the keyboard on the row it was on.
@@ -229,7 +510,7 @@ function renderList() {
     return;
   }
   if (!found.length) {
-    list.replaceChildren(h("p", { class: "pages-empty", text: `No page or item title holds “${term}”.` }));
+    list.replaceChildren(h("p", { class: "pages-empty", text: `No ${publicOnly ? "shared " : ""}page or item title holds “${term}”.` }));
     return;
   }
   const days = new Map();
@@ -240,7 +521,7 @@ function renderList() {
   }
   list.replaceChildren(...[...days].map(([day, entries]) => h("section", { class: "pages-day" },
     h("h2", { text: day }),
-    h("ul", null, entries.map((page) => h("li", null, row(page)))))));
+    h("ul", null, entries.map((page) => h("li", null, row(page), h("span", { class: "pages-row-share" }, rowShare(page))))))));
   if (focused) list.querySelector(`[data-page="${focused}"]`)?.focus({ preventScroll: true });
 }
 
@@ -258,7 +539,7 @@ function previewHead(page) {
   const note = choiceNote && h("span", { class: `pages-choice-note${choiceNote.failed ? " failed" : ""}`, role: "status", text: choiceNote.text });
   if (overlay) {
     return h("header", { class: "pages-preview-head pages-overlay-head" },
-      h("div", { class: "pages-preview-buttons" }, note, comment,
+      h("div", { class: "pages-preview-buttons" }, note, comment, shareMenu(page),
         h("a", { class: "button small ghost", href: page.url, target: "_blank", rel: "noopener", "data-head": "open", title: "Open in a new tab", "aria-label": "Open in a new tab" }, icon("arrow"))));
   }
   const version = page.revision > 1 ? `version ${page.revision}, ` : "";
@@ -282,7 +563,7 @@ function previewHead(page) {
       h("p", { class: "note" },
         Icons.cockpitTag(page.item_project), "On ", item, closed(page) ? " (closed)" : "",
         `; ${version}${changed} by ${sharedBy(page.added_by)} ${when(page.updated_at)}.`)),
-    h("div", { class: "pages-preview-buttons" }, note, comment,
+    h("div", { class: "pages-preview-buttons" }, note, comment, shareMenu(page),
       h("a", { class: "button small", href: page.url, target: "_blank", rel: "noopener", "data-head": "open" }, icon("arrow"), "Open the page")));
 }
 
@@ -346,9 +627,9 @@ function renderPreview() {
     if (loaded) overlayReady();
     return;
   }
-  // A kept comment opens the column only in the layer, which brings it back as it opens; in the Pages
-  // tab the page shows without comments, and the comment waits in its box for Comment.
-  if (page.id !== framedPage?.id) commenting = beside || page.id === commentOn || stepCommentsHere(page) || (overlay && unfinished.has(page.id));
+  // A kept comment opens the column in the layer, which brings it back as it opens, and after Reload; otherwise
+  // in the Pages tab the page shows without comments, and the comment waits in its box for Comment.
+  if (page.id !== framedPage?.id) commenting = beside || page.id === commentOn || stepCommentsHere(page) || ((overlay || restored.delete(page.id)) && unfinished.has(page.id));
   // The frame stays in place while the page is the same version, since moving a frame reloads it and
   // would lose the reader's place; a new version or another page gets a new frame. It always carries the
   // comment script, so pressing Comment does not reload it either.
@@ -367,7 +648,7 @@ function renderPreview() {
     detachColumn();
     frame = h("iframe", {
       class: "pages-frame", src, "data-src": src, "aria-label": page.title,
-      sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
+      sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads", allow: "fullscreen",
     });
     Loading.frame(frame);
     frame.addEventListener("load", overlayReady, { once: true });
@@ -750,7 +1031,7 @@ function show(id, push) {
 async function load() {
   const data = await api("/api/pages");
   // The day is in the print, so "Today" becomes "Yesterday" after midnight.
-  const print = JSON.stringify([data.pages, new Date().toDateString()]);
+  const print = JSON.stringify([data.pages, data.public_pages, new Date().toDateString()]);
   if (print === drawnPrint) {
     // The step may have gone to its session or come back meanwhile, which moves where comments go.
     const step = theStep();
@@ -765,6 +1046,7 @@ async function load() {
   }
   drawnPrint = print;
   pages = data.pages;
+  publicOn = data.public_pages;
   // A page the user chose stays while it exists, whatever the address says.
   if (!pages.some((page) => page.id === shown)) shown = chosen();
   // The layer shows one page and never the list.
@@ -823,6 +1105,16 @@ if (overlay) {
     const message = event.data && event.data.cockpitPage;
     if (!frame || event.source !== frame.contentWindow || !message || message.type !== "key" || message.key !== "Escape") return;
     if (!column || column.quiet()) closeOverlay();
+  });
+  // A link to a task, the step's above the page or a comment's once added as a task, opens it on Cockpit's page
+  // under the layer, which closes (page-overlay.js), rather than the whole of Cockpit loading inside the layer.
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest && event.target.closest("a[href]");
+    const id = link && taskLinkId(link);
+    if (!id) return;
+    event.preventDefault();
+    parent.postMessage({ cockpitOverlay: "item", id }, location.origin);
   });
   // The user's input on the layer (the mouse moving, the wheel, a key or a press), the page in it included, is
   // activity for the timer of the step that opened it (SPEC TRACK-5): Cockpit's page hears none of it, so the layer passes it on, at most twice a second.

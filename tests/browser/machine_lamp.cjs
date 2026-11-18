@@ -110,9 +110,9 @@ async function main() {
           lamp.laneMiddle === null || Math.abs(lamp.middle - lamp.laneMiddle) < 1, JSON.stringify(lamp));
         check(`${where}: header fits the page`, lamp.headerWidth <= lamp.pageWidth, `${lamp.headerWidth} > ${lamp.pageWidth}`);
         if (size === "desktop") {
-          // The rail's foot stays one line with everything in it, Reload included, and its parts stand evenly apart
-          // across the whole line, with Reload and without: the gaps between the visible marks, dividers, rack, cloud
-          // and Reload are equal, and the last part ends at the line's end.
+          // The rail's foot stays one line, and its parts stand evenly apart across the whole line, with Reload
+          // showing and without: Reload sits at the rail's top (UI-13), so the foot is the same either way. The gaps
+          // between the visible marks, dividers, rack and cloud are equal, and the last part ends at the line's end.
           const feet = await page.evaluate(() => {
             const reload = document.getElementById("reload");
             const hidden = reload.hidden;
@@ -121,14 +121,14 @@ async function main() {
               const line = document.querySelector(".rail-line").getBoundingClientRect();
               // A family runs from its mark to its lane's end, so a collapsed lane shows in its width.
               const lanes = [...document.querySelectorAll(".rail-foot .lane")].map((lane) => Math.round(lane.getBoundingClientRect().width));
-              const parts = [...document.querySelectorAll(".rail-foot :is(.fam, .fam-sep, .machine-rack), #reload:not([hidden])")]
+              const parts = [...document.querySelectorAll(".rail-foot :is(.fam, .fam-sep, .machine-rack)")]
                 .map((el) => {
                   const box = el.getBoundingClientRect();
                   const lane = el.matches(".fam") && el.querySelector(".lane").getBoundingClientRect();
                   return lane ? { left: el.querySelector(".fam-mark").getBoundingClientRect().left, right: lane.right, width: lane.right - box.left } : box;
                 }).filter((box) => box.width > 0);
               const gaps = parts.slice(1).map((box, i) => Math.round((box.left - parts[i].right) * 10) / 10);
-              return { showing, height: line.height, lanes, gaps, end: Math.round((line.right - parts[parts.length - 1].right) * 10) / 10 };
+              return { showing, inTop: Boolean(reload.closest(".rail-top")), height: line.height, lanes, gaps, end: Math.round((line.right - parts[parts.length - 1].right) * 10) / 10 };
             };
             const out = [measure(true), measure(false)];
             reload.hidden = hidden;
@@ -137,6 +137,7 @@ async function main() {
           for (const foot of feet) {
             const label = foot.showing ? "with Reload" : "without Reload";
             if (foot.showing) check(`${where}: the rail's foot is one line with Reload showing (${foot.height} px)`, foot.height <= 34, String(foot.height));
+            if (foot.showing) check(`${where}: Reload sits at the rail's top, beside Feedback and Add`, foot.inTop, JSON.stringify(foot));
             check(`${where}: the foot's parts evenly spaced ${label} (${foot.gaps.join(", ")})`,
               foot.gaps.length >= 4 && foot.gaps.every((gap) => Math.abs(gap - foot.gaps[0]) <= 1), JSON.stringify(foot));
             check(`${where}: the foot fills its line ${label} (${foot.end} px left)`, Math.abs(foot.end) <= 1, JSON.stringify(foot));

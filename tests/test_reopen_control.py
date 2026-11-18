@@ -1,4 +1,4 @@
-"""A finished task reopens without a message (SPEC CONTROL-29): the user's Reopen takes it back to Busy as a message
+"""A finished task reopens without a message (SPEC CONTROL-33): the user's Reopen takes it back to Busy as a message
 would (CONTROL-28) and tells its session, and a session that must still post on a completed task reopens it itself."""
 
 from __future__ import annotations

@@ -45,6 +45,8 @@ body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: ab
 .rail-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 /* Feedback is the same square key as +: its count of notes for the sweep stays in its hover. */
 .rail-actions > #feedback-mode .feedback-count { display: none; }
+/* A newer Cockpit's Reload (UI-13) leads the top's keys, a little larger than them so its gold is seen. */
+:root .rail-actions > #reload { width: 28px; height: 28px; margin-right: 6px; }
 .rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .rail-search .command-trigger:hover { color: var(--text); }
 
@@ -76,11 +78,15 @@ body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: ab
 .rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 32px; }
 .rail-line > #usage { display: flex; flex: 1 1 140px; flex-wrap: wrap; align-items: center; row-gap: 6px; margin: 0; background: none; box-shadow: none; }
 :root .rail-line > #usage { gap: 10px; }
+.rail-line > #usage > .fam-sep { margin: 0; }
 .rail-line > #usage > .usage { flex: 1 1 0; }
 
 .rail-line > #usage > .usage.caps { gap: 10px; }
 .rail-foot .fam { flex: var(--units) 1 20px; }
-.rail-foot .lane { flex: 1 1 0; width: auto; min-width: 40px; }
+.rail-foot .fam.bare { flex: none; }
+/* The lanes grow by their length in weeks (--units), so all keep one scale; a small minimum keeps that scale while a
+   lane runs on to a reset (app.js weekLane) and leaves a short lane room for its bars in a narrow rail. */
+.rail-foot .lane { flex: 1 1 0; width: auto; min-width: 24px; }
 .rail-keys { display: contents; }
 /* Sweeps are paused: a line of its own above the foot's readouts, in the accent's colours so it is noticed (SPEC
    SWEEP-11). It takes room from the list rather than cover its last rows, and the notices above the foot stand on it. */
@@ -107,36 +113,28 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
     top: auto; left: 8px; right: auto; bottom: calc(var(--rail-foot-h, 48px) + var(--notice-lift)); width: calc(var(--rail-w) - 16px); max-width: none;
   }
 }
-/* On a phone the feedback box spans the screen's foot, so while it is open the toast keeps its place under the header. */
+/* On a phone's item screen the toast covers the bar at the top (the "Your items" line) for its short time, so the
+   step's reply box and answers at the foot stay free (UI-24). A close, an Add and a hand-off show no toast there: their
+   Undo sits on the bar's Your items (sidebar.js `buildPhoneBar`). It stops short of the bar's Add at the right (12px
+   padding, 40px button, 4px gap), which stays in reach for a next to-do. On the list screen it stands above the
+   foot, except while the feedback box, which spans the screen's foot, is open: then it keeps its place under the
+   header. */
 @media (max-width: 1000px) {
+  body[data-layout="sidebar"]:not(.phone-list) .toast {
+    top: calc(4px + env(safe-area-inset-top)); left: 8px; right: 56px; bottom: auto; width: auto; max-width: none; min-height: 40px;
+  }
   body[data-layout="sidebar"].phone-list:not(:has(#pick-box:not([hidden]))) .toast {
     top: auto; left: 8px; right: 8px; bottom: calc(var(--rail-foot-h, 48px) + var(--notice-lift)); width: auto; max-width: none;
   }
 }
 
 
-/* The picked row in the list stands out in the accent's own family, so it is found at a glance and stays in the
-   page's warm colours (UI-58): a deep burnt amber with light text on the light page, a light amber with dark text on
-   the dark one. Its age, pencil, red title and working dot take shades that read on that ground. */
-:root {
-  --picked-bg: oklch(0.42 0.11 48);
-  --picked-text: oklch(0.982 0.005 85);
-  --picked-text-2: oklch(0.87 0.04 70);
-  --picked-accent: oklch(0.88 0.1 80);
-  --picked-fail: oklch(0.87 0.08 22);
-  --picked-working: oklch(0.8 0.1 255);
-}
+/* The ground of a group's heading: a step darker than the list around it. */
+:root { --group-band: color-mix(in oklab, var(--margin) 55%, var(--margin-line)); }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --picked-bg: oklch(0.8 0.1 65);
-    --picked-text: oklch(0.195 0.006 65);
-    --picked-text-2: oklch(0.36 0.04 60);
-    --picked-accent: oklch(0.4 0.12 48);
-    --picked-fail: oklch(0.4 0.17 27);
-    --picked-working: oklch(0.43 0.17 262);
-  }
+  :root:not([data-theme="light"]) { --group-band: color-mix(in oklab, var(--margin) 55%, var(--bg)); }
 }
-.sidebar-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sidebar-groups { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 /* Motion in the list (motion.js): a row that changes group glides there over the rows between, on the page's colour;
    what a poll changed lights up in the accent's tint; a group's count that changed turns amber for a moment. */
@@ -145,18 +143,28 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
 .sidebar-group > summary.changed .group-count { animation: count-flash 1400ms ease-out; }
 @keyframes count-flash { 0%, 40% { color: var(--accent-text); font-weight: 600; } }
 
+/* Each group's heading is a band across the list in a darker colour, with its fold arrow at the right; the band of an
+   open group stays at the list's top while its rows scroll under it (SPEC UI-86). */
 .sidebar-group > summary {
-  display: flex; align-items: baseline; gap: 6px; padding: 2px 18px; list-style: none; cursor: pointer;
-  color: var(--text-3); font-size: var(--fs-meta); font-weight: 600; user-select: none;
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 16px 0 18px; list-style: none; cursor: pointer;
+  background: var(--group-band); color: var(--text-2); font-size: var(--fs-meta); font-weight: 600; user-select: none;
 }
 .sidebar-group > summary::-webkit-details-marker { display: none; }
 .sidebar-group > summary:hover { color: var(--text); }
-.sidebar-group > summary::before { content: "▸"; width: 8px; font-size: 9px; transition: transform .12s; }
-.sidebar-group[open] > summary::before { transform: rotate(90deg); }
-.sidebar-group .group-count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.sidebar-group > summary::before {
+  content: ""; flex: none; order: 10; width: 6px; height: 6px; margin: 0 4px 0 auto;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg); opacity: .75; transition: transform .12s;
+}
+.sidebar-group[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
+/* A key at the heading's right (Inbox's settings, Busy's Undo) takes the free space; the arrow follows it. */
+.sidebar-group > summary:has(> .inbox-settings-open)::before,
+.sidebar-group:not([open]) > summary:has(> .busy-undo)::before { margin-left: 10px; }
+.sidebar-group .group-count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--text-3); }
 /* The heading's icon says whose move it is: amber for the user's own, the handed-off arrow's blue for
    agents, green for finished, grey for work that waits on others. */
-.sidebar-group > summary > .icon { width: 13px; height: 13px; align-self: center; color: var(--text-3); }
+.sidebar-group > summary > .icon { flex: none; width: 13px; height: 13px; color: var(--text-3); }
 .sidebar-group.queue > summary > .icon { color: var(--accent); }
 /* Inbox's "N more" row (SPEC VIEW-30): the ready-next steps folded into one line in the group heading's grey, set in
    with the rows' titles. */
@@ -165,18 +173,21 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
 .sidebar-group.busy > summary > .icon { color: var(--working); }
 .sidebar-group.done > summary > .icon { color: var(--ok); }
 .sidebar-group.emergency > summary > .icon { color: var(--fail); }
+.sidebar-group.background > summary > .icon { color: var(--text-2); }
 
-.sidebar-list { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.sidebar-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 /* The queue's rows while the page catches up after the tab comes back (SPEC UI-60; style.css has the cards and the
-   line's motion): inert (app.js), then blurred and faded under a thin moving line. */
+   line's motion): a row the quick check names as gone, or every row when the check gave no answer, blurs and fades
+   under a thin moving line. */
 body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list { position: relative; }
 body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list > li {
   transition: filter .25s ease, opacity .25s ease;
 }
-body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list > li {
+body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list > li,
+body.catching-up .sidebar-group.queue .sidebar-list .catch-up-gone:not(:has(details[open])) {
   filter: blur(4px) saturate(.6); opacity: .45; user-select: none;
 }
-body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list:not(:empty)::before {
+body.catch-up-noted:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list:not(:empty)::before {
   content: ""; position: absolute; inset: 0 16px auto 18px; z-index: 1; height: 2px; border-radius: 1px;
   background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%) 0 0 / 40% 100% no-repeat,
     var(--line);
@@ -202,14 +213,17 @@ body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .
    sessions. */
 .sidebar .keyboard-current { outline: none !important; }
 .sidebar-list li.keyboard-current:not(.sel) > .side-row { background: var(--hover); box-shadow: inset 3px 0 0 0 var(--accent-line); }
-.sidebar-list li.sel:not(.warn-row) > .side-row { background: var(--picked-bg); color: var(--picked-text); }
-.sidebar-list li.sel:not(.warn-row) .sidebar-age { color: var(--picked-text-2); }
-.sidebar-list li.sel:not(.warn-row) .sidebar-draft { color: var(--picked-accent); }
-.sidebar-list li.sel.urgent .sidebar-title { color: var(--picked-fail); }
-.sidebar-list li.sel .sidebar-working { background: var(--picked-working); }
+/* The picked row: the task the main column shows. Priorities and inbox in its place leave no row picked. */
+body:not(.viewing-settings) .sidebar-list li.sel:not(.warn-row) > .side-row { background: var(--picked-bg); color: var(--picked-text); }
+body:not(.viewing-settings) .sidebar-list li.sel:not(.warn-row) .sidebar-age { color: var(--picked-text-2); }
+body:not(.viewing-settings) .sidebar-list li.sel:not(.warn-row) .sidebar-draft { color: var(--picked-accent); }
+body:not(.viewing-settings) .sidebar-list li.sel.urgent .sidebar-title { color: var(--picked-fail); }
+body:not(.viewing-settings) .sidebar-list li.sel .sidebar-working { background: var(--picked-working); }
 /* The Cockpit logo is amber too, so on the picked row it gets a thin ring in the row's words' colour. */
-.sidebar-list li.sel:not(.warn-row) .sidebar-lead .cockpit-mark { box-shadow: 0 0 0 1px var(--picked-text); }
+body:not(.viewing-settings) .sidebar-list li.sel:not(.warn-row) .sidebar-lead .cockpit-mark { box-shadow: 0 0 0 1px var(--picked-text); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
+.sidebar-activity { font-size: var(--fs-meta); color: var(--text-2); white-space: nowrap; }
+body:not(.viewing-settings) .sidebar-list li.sel .sidebar-activity { color: var(--picked-text-2); }
 /* The row's start holds the Cockpit tag on an item of Cockpit's own work: its key alone, as in the other compact
    lists (UI-43), and nothing on other work, so every title starts at the same place. */
 .sidebar-lead { display: grid; place-items: center; }
@@ -222,19 +236,31 @@ body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .
   display: grid; place-items: center; background: color-mix(in oklab, var(--text-3), transparent 72%); color: var(--text);
   font: 700 9px/1 var(--sans); letter-spacing: 0; user-select: none;
 }
-.sidebar-list li.sel:not(.warn-row) .sidebar-lead .project-logo { box-shadow: 0 0 0 1px var(--picked-text); }
+body:not(.viewing-settings) .sidebar-list li.sel:not(.warn-row) .sidebar-lead .project-logo { box-shadow: 0 0 0 1px var(--picked-text); }
+/* A standing session's logo, smaller at a row's start. */
+.standing-mark { display: block; flex: none; width: 20px; height: 20px; border-radius: 4px; }
+.sidebar-lead > .standing-mark { width: 16px; height: 16px; border-radius: 3px; }
 /* Inbox's settings key sits at the heading's right, quiet until the heading is hovered or the key focused. */
-.sidebar-group > summary > .inbox-settings-open { margin: -3px -8px -3px auto; align-self: center; color: var(--text-3); }
+.sidebar-group > summary > .inbox-settings-open { margin: 0 0 0 auto; color: var(--text-3); }
 .sidebar-group > summary > .inbox-settings-open .icon { width: 13px; height: 13px; }
-.sidebar-group > summary:not(:hover) > .inbox-settings-open:not(:focus-visible) { opacity: .55; }
+.sidebar-group > summary:not(:hover) > .inbox-settings-open:not(:focus-visible):not(.edited) { opacity: .55; }
 /* An item holding words the user did not send: a pencil in the user's amber before its age. */
 .sidebar-draft { display: inline-flex; color: var(--accent-text); }
 .sidebar-draft[hidden] { display: none; }
 .sidebar-draft .icon { width: 13px; height: 13px; }
 /* A snoozed step in Waiting: a small clock in the user's amber before the time until it wakes. */
+/* Another task merged into this one (SPEC NEXT-55): the joining arrows in the merge pink, until the user's next
+   message or press on it. */
+.sidebar-merged { display: inline-flex; color: var(--merge); }
+.sidebar-merged .icon { width: 13px; height: 13px; }
+body:not(.viewing-settings) .sidebar-list li.sel:not(.warn-row) .sidebar-merged { color: var(--picked-merge); }
 .sidebar-snoozed { display: inline-flex; color: var(--accent-text); }
 .sidebar-snoozed .icon { width: 13px; height: 13px; }
-.sidebar-list li.sel:not(.warn-row) .sidebar-snoozed { color: var(--picked-accent); }
+body:not(.viewing-settings) .sidebar-list li.sel:not(.warn-row) .sidebar-snoozed { color: var(--picked-accent); }
+/* A step whose time to be useful ran out (SPEC NEXT-60): a small muted stopwatch after the title. */
+.sidebar-expired { display: inline-flex; color: var(--text-3); }
+.sidebar-expired .icon { width: 12px; height: 12px; }
+body:not(.viewing-settings) .sidebar-list li.sel:not(.warn-row) .sidebar-expired { color: var(--picked-text-2); }
 .sidebar-age { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
 .sidebar-list li.urgent .sidebar-title { color: var(--fail); }
@@ -265,13 +291,13 @@ body[data-layout="sidebar"] .layout > .primary {
 /* Warnings head the card column as cards, ahead of every step (SPEC UI-52), so the rail stays at the top of the page. */
 body[data-layout="sidebar"] .primary > .banner-area { max-width: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 body[data-layout="sidebar"] .primary > .banner-area > :is(.banner, .warn-card) { margin-top: 0; }
-body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-layout="sidebar"] #session-view:not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; }
-body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
+body[data-layout="sidebar"]:not(.viewing-session, .viewing-settings) #next:not(:empty), body[data-layout="sidebar"] :is(#session-view, #settings-view):not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; }
+body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card, body[data-layout="sidebar"] #settings-view > .settings-card { flex: 1 0 auto; display: flex; flex-direction: column; }
 /* The copy a close or Send moves off the page  is laid out as the card was, its reply box at the bottom. */
 body[data-layout="sidebar"] .close-copy.next-card { display: flex; flex-direction: column; }
 /* The main column is the page itself, not a card on it: no frame and no lift, on the page's own colour,
    set apart from the rail by the rail's colour. The reply box is the one framed field in it. */
-body[data-layout="sidebar"] :is(.next-card, .session-card) { border-radius: 0; background: none; box-shadow: none; }
+body[data-layout="sidebar"] :is(.next-card, .session-card, .settings-card) { border-radius: 0; background: none; box-shadow: none; }
 /* The main column always shows the one picked task, so it carries no mark of being picked: no orange
    stripe while its clock runs, no J/K outline. The sidebar row says which task it is. */
 body[data-layout="sidebar"] .next-card.on-clock::after { position: static; inset: auto; border-radius: 0; box-shadow: none; border: 0; }
@@ -312,20 +338,38 @@ body[data-layout="sidebar"] .next-card > .history { padding-bottom: 0; border-bo
 .item-card > .item-actions > .close-item { margin-left: auto; }
 .item-card > .item-actions > .end-keys { margin-left: auto; }
 .item-card > .session-list { margin-top: 8px; }
-.handed-note { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius); background: var(--working-bg); }
-.handed-ask { margin: 0; font-weight: 600; }
-.handed-words { display: flex; flex-direction: column; gap: 2px; margin: 0; }
-.handed-label { color: var(--text-3); font-size: var(--fs-meta); }
-.handed-text { white-space: pre-wrap; }
-.handed-note > .button { align-self: flex-start; }
+/* A handed step's card ends in what the agent is doing (sidebar.js, workingNote): a blue panel with a stripe at its
+   left, as a step's next part would sit, under the step's own text. The light breathes while the agent works. */
+.working-note {
+  display: flex; flex-direction: column; gap: 8px; margin: 16px 0 4px; padding: 12px 14px;
+  border-radius: var(--radius); background: var(--working-bg); box-shadow: inset 3px 0 0 var(--working);
+}
+.working-note p { margin: 0; }
+.working-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.working-head > strong { color: var(--working); }
+.working-who { color: var(--text-2); }
+.working-agent { color: inherit; font: inherit; padding: 0; border: 0; background: none; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+.working-agent:hover { text-decoration-color: currentColor; }
+.working-light { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+.working-note.runs .working-light { background: var(--working); }
+@media (prefers-reduced-motion: no-preference) {
+  .working-note.runs .working-light { animation: working-breathe 1.6s ease-in-out infinite; }
+}
+@keyframes working-breathe { 50% { opacity: .35; transform: scale(.75); } }
+.working-doing { font-weight: 600; }
+.working-status, .working-sent { display: flex; flex-direction: column; gap: 2px; }
+.working-label { color: var(--text-3); font-size: var(--fs-meta); }
+.working-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.working-text.folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.working-note > .button, .working-sent > .button { align-self: flex-start; }
 .new-session-box { margin-bottom: 16px; }
 
-/* The session view: one session's conversation in place of the card. */
+/* The session view: one session's conversation in place of the card; Priorities and inbox the same way. */
 /* The permission and dialog cards above stay: the session may wait on one of them. */
-body.viewing-session #next { display: none; }
+body:is(.viewing-session, .viewing-settings) #next { display: none; }
 /* Opening a session and going back (sidebar.js, slideView): the session's view comes in from the right while the
    card leaves to the left, and back the other way, in 240 ms. The rail stays still. */
-:root[data-slide] body:not(.viewing-session) #next, :root[data-slide] body.viewing-session #session-view { view-transition-name: main-panel; }
+:root[data-slide] body:not(.viewing-session, .viewing-settings) #next, :root[data-slide] body.viewing-session #session-view, :root[data-slide] body.viewing-settings #settings-view { view-transition-name: main-panel; }
 :root[data-slide]::view-transition-old(root), :root[data-slide]::view-transition-new(root) { animation: none; }
 :root[data-slide]::view-transition-group(main-panel) { animation-duration: var(--dur-move); animation-timing-function: var(--ease-out); }
 :root[data-slide]::view-transition-old(main-panel) { animation: var(--dur-exit) ease-in both panel-leave; }
@@ -337,8 +381,8 @@ body.viewing-session #next { display: none; }
 @media (prefers-reduced-motion: reduce) {
   :root[data-slide] { --leave-x: 0px; --enter-x: 0px; }
 }
-#session-view:empty { display: none; }
-.session-card { position: relative; padding: 0; overflow: clip; }
+:is(#session-view, #settings-view):empty { display: none; }
+:is(.session-card, .settings-card) { position: relative; padding: 0; overflow: clip; }
 body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 .session-head {
   position: sticky; top: calc(var(--top-h, var(--header-h)) + 0px); z-index: 3;
@@ -412,8 +456,12 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
      shows, and both keys keep the small key's size. */
   .rail-actions > #feedback-mode { display: inline-flex; }
   .rail-actions > :is(#feedback-mode, .button.icon-only) { width: 32px; }
+  :root .rail-actions > #reload { width: 32px; height: 32px; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
+  .settings-form { padding: 0 16px; }
+  /* Phones zoom into a field with type under 16 px. */
+  .settings-form :is(.goal-entry-text, .inbox-text, .inbox-point-text) { font-size: 16px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }
   .session-meta { flex-basis: 100%; padding-left: 16px; }
   .session-composer { padding: 10px 12px 12px; }
@@ -437,7 +485,31 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   }
   /* A conversation keeps the bar, with Reload and Add; its own head stands under it. */
   body[data-layout="sidebar"] .session-head { top: 48px; }
-  .phone-back { height: 40px; margin-right: auto; padding: 0 10px 0 8px; gap: 6px; background: none; box-shadow: none; color: var(--text); font-weight: 600; }
+  .phone-items { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; height: 40px; border-radius: var(--radius, 8px); }
+  .phone-back { height: 40px; padding: 0 10px 0 8px; gap: 6px; background: none; box-shadow: none; color: var(--text); font-weight: 600; }
+  /* While an Add's, a close's or a hand-off's Undo is on offer, Your items lights up as a folded group's heading does
+     (`.sidebar-group > summary.holding` below), in the close's plum for a close, and the Undo sits at its right. */
+  .phone-items.holding {
+    isolation: isolate; overflow: hidden; padding-right: 4px;
+    background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-line);
+    animation: hold-light 900ms ease-out calc(380ms + var(--since, 0ms)) both;
+  }
+  .phone-items.holding > .phone-back { color: var(--accent-text); }
+  .phone-items.holding > .phone-back > .icon { color: var(--accent); }
+  .phone-items > .busy-undo { flex: none; min-height: 32px; white-space: nowrap; }
+  .phone-items.close.holding { background: var(--complete-bg); box-shadow: inset 0 0 0 1px var(--complete-line); animation-name: hold-light-close; }
+  .phone-items.close.holding > .phone-back { color: var(--complete-text); }
+  .phone-items.close.holding > .phone-back > .icon { color: var(--complete); }
+  .phone-items.close > .busy-undo {
+    background: color-mix(in oklab, var(--complete-bg), var(--complete) 8%); color: var(--complete-text);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--complete-line), var(--complete) 30%);
+  }
+  .phone-items.close > .busy-undo:hover { background: color-mix(in oklab, var(--complete-bg), var(--complete) 16%); }
+  .phone-items.close > .busy-undo > .busy-undo-fill { background: color-mix(in oklab, var(--complete-bg), var(--complete) 34%); }
+  .phone-items.close > .busy-undo:focus-visible { outline-color: var(--complete); }
+  .phone-items.close > .busy-undo > .icon { color: var(--complete); }
+  .phone-items.landing > .busy-undo { visibility: hidden; }
+  @media (prefers-reduced-motion: reduce) { .phone-items.holding { animation: none; } }
   .phone-back > .icon { width: 16px; height: 16px; }
   .phone-count {
     min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent-bg); color: var(--accent-text);
@@ -455,10 +527,30 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   /* The card's own rules show it with an id's weight, so the screen's hiding is marked important. */
   body[data-layout="sidebar"].phone-list .layout > .primary > :not(.banner-area) { display: none !important; }
   body[data-layout="sidebar"].phone-list .layout > .primary > .banner-area:not(:empty) { padding: 8px 16px 0; background: var(--margin); }
-  body.phone-list .rail { min-height: 100vh; min-height: 100dvh; padding: 8px 8px 0; }
-  body.phone-list .rail .sidebar { flex: 1 0 auto; max-height: none; overflow: visible; }
-  body.phone-list .rail-foot { position: sticky; bottom: 0; z-index: 3; background: var(--margin); }
-  body.phone-list .sidebar-list .side-row { min-height: 44px; }
+  /* The list screen's top line holds the menu key, Search and the two keys, so the list starts one line higher
+     (SPEC UI-86). The rail is a grid here: Priorities, Pinned and the list each take a whole row under that line.
+     A part that stays in view can only move inside its own rows, so the foot takes the list's row and a spare row of
+     its own height under it (`--rail-foot-h`, sidebar.js): it stays at the screen's bottom while the list scrolls. */
+  body.phone-list .rail {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto 1fr var(--rail-foot-h, 48px); gap: 0 8px; align-items: center;
+    min-height: 100vh; min-height: 100dvh; padding: 8px 8px 0;
+  }
+  body.phone-list .rail-top { display: contents; }
+  body.phone-list .rail .brand-menu { grid-area: 1 / 1; margin: 0; }
+  body.phone-list .rail-search { grid-area: 1 / 2; }
+  body.phone-list .rail-search .command-trigger { height: 36px; }
+  body.phone-list .rail-actions { grid-area: 1 / 3; margin: 0; }
+  body.phone-list .rail > #goals { grid-area: 2 / 1 / auto / -1; margin-top: 4px; }
+  body.phone-list .rail > #pinned { grid-area: 3 / 1 / auto / -1; margin-top: 4px; }
+  body.phone-list .rail .sidebar { grid-area: 4 / 1 / auto / -1; align-self: stretch; max-height: none; margin-top: 4px; overflow: visible; }
+  body.phone-list .rail-foot { grid-area: 4 / 1 / 6 / -1; align-self: end; position: sticky; bottom: 0; z-index: 3; background: var(--margin); }
+  /* The list screen's rows are 40 px tall and touch, and a group's band is 36 px tall with larger words. */
+  body.phone-list .sidebar-list { gap: 0; }
+  body.phone-list .sidebar-list .side-row { min-height: 40px; padding-top: 0; padding-bottom: 0; }
+  body.phone-list .sidebar-list > li.sidebar-more > .side-row { min-height: 36px; }
+  body.phone-list .sidebar-group > summary { gap: 8px; min-height: 36px; font-size: 13px; }
+  body.phone-list .sidebar-group > summary > .icon { width: 14px; height: 14px; }
   :root[data-slide] body.phone-list .rail { view-transition-name: main-panel; }
 }
 
@@ -491,17 +583,28 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   from { background-color: var(--fail-bg); }
   to { background-color: color-mix(in oklab, var(--fail-bg), var(--fail) 12%); }
 }
-.sidebar-list li.warn-row > .side-row {
+/* A step useful only until a time (SPEC NEXT-60) pulses in the same red while its time runs, a stopwatch in its lead
+   and the time left in its age's place. */
+.sidebar-list li.warn-row > .side-row, .sidebar-list li.expiring-row > .side-row {
   background: var(--fail-bg); color: var(--fail);
   animation: warn-row-pulse 1.4s ease-in-out infinite alternate;
 }
-.sidebar-list li.warn-row .sidebar-title { font-weight: 600; color: var(--fail); }
-.sidebar-list li.warn-row .sidebar-lead > .icon { width: 13px; height: 13px; color: var(--text); }
-.sidebar-list li.warn-row > .side-row:hover { box-shadow: inset 3px 0 0 0 var(--fail); }
-.sidebar-list li.warn-row.sel > .side-row { background: var(--picked-bg); animation: none; }
-.sidebar-list li.warn-row.sel .sidebar-title { color: var(--picked-fail); }
-.sidebar-list li.warn-row.sel .sidebar-lead > .icon { color: var(--picked-text); }
-.sidebar-list li.warn-row > .side-row:focus-visible { outline: 2px solid var(--fail); outline-offset: -2px; }
+.sidebar-list li.warn-row .sidebar-title, .sidebar-list li.expiring-row .sidebar-title { font-weight: 600; color: var(--fail); }
+.sidebar-list li.warn-row .sidebar-lead > .icon, .sidebar-list li.expiring-row .sidebar-lead > .icon { width: 13px; height: 13px; color: var(--text); }
+.sidebar-list li.warn-row > .side-row:hover, .sidebar-list li.expiring-row > .side-row:hover { box-shadow: inset 3px 0 0 0 var(--fail); }
+.sidebar-list li.warn-row.sel > .side-row, .sidebar-list li.expiring-row.sel > .side-row { background: var(--picked-bg); animation: none; }
+.sidebar-list li.warn-row.sel .sidebar-title, .sidebar-list li.expiring-row.sel .sidebar-title { color: var(--picked-fail); }
+.sidebar-list li.warn-row.sel .sidebar-lead > .icon, .sidebar-list li.expiring-row.sel .sidebar-lead > .icon { color: var(--picked-text); }
+.sidebar-list li.warn-row > .side-row:focus-visible, .sidebar-list li.expiring-row > .side-row:focus-visible { outline: 2px solid var(--fail); outline-offset: -2px; }
+.sidebar-list li.expiring-row .sidebar-age { color: var(--fail); font-weight: 600; }
+.sidebar-list li.expiring-row.sel .sidebar-age { color: var(--picked-fail); }
+/* A top card heads the list like a warning, in the calm colour, as nothing is broken. */
+.sidebar-list li.warn-row[data-top] > .side-row { background: var(--accent-bg); color: var(--accent-text); animation: none; }
+.sidebar-list li.warn-row[data-top] .sidebar-title { color: var(--accent-text); }
+.sidebar-list li.warn-row[data-top] > .side-row:hover { box-shadow: inset 3px 0 0 0 var(--accent); }
+.sidebar-list li.warn-row[data-top] > .side-row:focus-visible { outline-color: var(--accent); }
+.sidebar-list li.warn-row[data-top].sel > .side-row { background: var(--picked-bg); }
+.sidebar-list li.warn-row[data-top].sel .sidebar-title { color: var(--picked-text); }
 
 /* The arrows in the Resorted key's place on Next up's top edge, and under them, on hover or focus, a small card
    with the next warning's few words and its fix. The card meets the key's lower edge, so the pointer can move
@@ -510,8 +613,9 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   width: 28px; height: 28px; padding: 0; justify-content: center; border: 0;
   transform: translateY(-50%); border-radius: var(--radius-sm);
   background: var(--warn-deep); color: var(--warn-on); box-shadow: var(--shadow-flat);
-  animation: warn-pulse 1.4s ease-in-out infinite alternate;
 }
+/* They pulse only for a warning that came after the step came up on Next up. */
+:root .resorted-pin > .reorder.warn-key.warn-new { animation: warn-pulse 1.4s ease-in-out infinite alternate; }
 :root .resorted-pin > .reorder.warn-key > .icon { width: 16px; height: 16px; color: currentColor; }
 :root .resorted-pin > .reorder.warn-key:focus-visible { outline: 2px solid var(--warn-bright); outline-offset: 2px; }
 .warn-pin > .warn-peek {
@@ -552,6 +656,7 @@ body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
   border-radius: var(--radius-sm); background: var(--warn-deep); color: var(--warn-on);
   animation: warn-pulse 1.4s ease-in-out infinite alternate;
 }
+.warn-step.top .warn-step-mark { background: var(--accent); color: var(--on-accent); animation: none; }
 .warn-step .warn-step-mark > .icon { width: 15px; height: 15px; }
 .warn-step > .warn-extra { margin-top: 12px; }
 .warn-step > .answers { margin-top: 16px; }
@@ -567,7 +672,7 @@ body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
 .warn-menu .warn-snooze-keys > .button { display: inline-flex; align-items: center; justify-content: center; width: auto; min-height: 30px; padding: 0 12px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-list li.warn-row > .side-row, :root .resorted-pin > .reorder.warn-key, .warn-step .warn-step-mark { animation: none; }
+  .sidebar-list li.warn-row > .side-row, .sidebar-list li.expiring-row > .side-row, :root .resorted-pin > .reorder.warn-key.warn-new, .warn-step .warn-step-mark { animation: none; }
 }
 
 /* A to-do whose Add waits for its Undo time: the row in Busy is one Undo button in the accent's tint.
@@ -596,7 +701,6 @@ body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
    flight lands; the new number then stays bold in the accent and pulses. A small Undo with the seconds left sits at
    the heading's right; a press undoes and leaves Busy folded. `--since` (time since the Add, negative) lets a redraw
    pick the roll up where it was. Once Busy is open the heading is plain again and the row in the list is the Undo. */
-.sidebar-group > summary { position: relative; }
 .sidebar-group:not([open]) > summary.holding {
   isolation: isolate; overflow: hidden;
   background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--accent-text);

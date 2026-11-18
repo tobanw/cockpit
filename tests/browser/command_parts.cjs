@@ -10,7 +10,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const { lines } = require("../../src/cockpit/static/shell.js");
@@ -45,7 +45,7 @@ assert.deepEqual(shown("cat > x <<'EOF'\na; b | c\nEOF\nwc -l x"), [
 assert.deepEqual(shown("ls \\\n  -la /tmp # all"), ["command:ls| |operator:\\", "  option:-la| /tmp |comment:# all"]);
 assert.deepEqual(shown("find . -name '*.tmp' -exec rm {} \\;"), ["command:find| . |option:-name| |string:'*.tmp'| |option:-exec| rm {} \\;"]);
 assert.deepEqual(shown("A=1 B=$(date +%s) make -j4"), ["variable:A=1| |variable:B=|variable:$(date +%s)| |command:make| |option:-j4"]);
-// The layout keeps what the command does: these read back as commands that run the same (Codex's review of PERM-22).
+// The layout keeps what the command does: these read back as commands that run the same.
 const back = (command) => lines(command).map((line) => line.indent + line.tokens.map((token) => token.text).join("")).join("\n");
 for (const [command, laid] of [
   ['echo "$(echo "a;b")"', 'echo "$(echo "a;b")"'],
@@ -150,7 +150,7 @@ function explained(id) {
       if (await line.evaluate((el) => el.classList.contains("blocked-line"))) await line.click();
       await card.waitFor();
       assert.equal(await card.locator(".blocked-head .what").textContent(), HEADING);
-      assert.equal(await card.locator(".blocked-head .what").getAttribute("data-tip"), DESCRIPTION);
+      assert.equal(await card.locator(".blocked-head .what").getAttribute("data-tip"), DESCRIPTION.trim());
       assert.equal(await card.locator(".blocked-head .session-ref-name").textContent(), item.title);
       const call = card.locator("pre.call");
       // One part per line: the parts are the command's own text, joined by line breaks.
@@ -177,7 +177,7 @@ function explained(id) {
 
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       assert.equal(fits, true, `${width}: the page is wider than the window`);
-      await card.screenshot({ path: path.join(work, `card-${width}-${scheme}.png`) });
+      await screenshotRedrawn(card, { path: path.join(work, `card-${width}-${scheme}.png`) });
       assert.deepEqual(errors, []);
       console.log(`PASS ${width} ${scheme}: the command shows one part per line in colour, the other commands one per line`);
       await context.close();

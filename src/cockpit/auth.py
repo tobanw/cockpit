@@ -243,6 +243,110 @@ def local_session_cookie_valid(value: str | None, key: bytes, email: str, now: f
     return session_cookie_valid(signed, key, f"local:{email}:{nonce}", now)
 
 
+def canonical_email(email: str) -> str:
+    """The form two spellings of one Google address share, for comparing a signed-in visitor with a page's list.
+    Gmail ignores dots and anything after "+" in its addresses, and googlemail.com is the same mailbox, so all of
+    those spellings are one person. Other domains compare case-blind only."""
+    local_part, _, domain = email.strip().lower().rpartition("@")
+    if domain in PERSONAL_DOMAINS:
+        return local_part.split("+", 1)[0].replace(".", "") + "@gmail.com"
+    return f"{local_part}@{domain}"
+
+
+# Visitors to a page shared with specific people (SPEC API-7) sign in on the public host. Their cookie lives on that
+# host only, holds the address Google confirmed, and is signed with a key of its own derived from the session key, so
+# it can never pass as the user's Cockpit session.
+VISITOR_COOKIE = "__Host-p_visitor"
+VISITOR_SIGN_IN_COOKIE = "__Host-p_sign_in"
+VISITOR_MAX_AGE = 30 * 24 * 60 * 60
+VISITOR_CALLBACK_PATH = "/p/google/callback"
+_VISITOR_PATTERN = re.compile(r"([A-Za-z0-9_-]{1,400})\.([0-9]{1,12})\.([0-9a-f]{64})")
+_VISITOR_SIGN_IN_PATTERN = re.compile(r"([A-Za-z0-9_-]{16,64})\.([A-Za-z0-9_-]{43,128})\.([A-Za-z0-9_-]{43})")
+
+
+def visitor_key(session_key: bytes) -> bytes:
+    return hmac.new(session_key, b"public-visitor", hashlib.sha256).digest()
+
+
+def start_visitor_sign_in(client: GoogleClient, public_origin: str, token: str) -> SignInStart:
+    """Google sign-in for a visitor to the page with this token. No `login_hint` or `hd`: any Google account may try,
+    and the page's list decides. The cookie carries the token so the callback returns the visitor to the page."""
+    state = secrets.token_urlsafe(24)
+    code_verifier = secrets.token_urlsafe(48)
+    code_challenge = _base64url(hashlib.sha256(code_verifier.encode()).digest())
+    query = urlencode({
+        "client_id": client.client_id,
+        "redirect_uri": public_origin + VISITOR_CALLBACK_PATH,
+        "response_type": "code",
+        "scope": "openid email",
+        "state": state,
+        "prompt": "select_account",
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+    })
+    return SignInStart(f"{GOOGLE_AUTHORIZATION_ENDPOINT}?{query}", f"{state}.{code_verifier}.{token}")
+
+
+def parse_visitor_sign_in_cookie(value: str | None) -> tuple[str, str, str] | None:
+    """The state, code verifier and page token a visitor's sign-in started with."""
+    match = _VISITOR_SIGN_IN_PATTERN.fullmatch(value or "")
+    return (match.group(1), match.group(2), match.group(3)) if match else None
+
+
+def visitor_email(claims: dict[str, Any], client_id: str, now: float, owner_email: str) -> str | None:
+    """The address Google confirmed for this ID token, or None when the token was not issued to Cockpit, has expired, or
+    its address is unverified. A Workspace account must sign in under its own domain. An address on the owner's own
+    Workspace domain, the owner's included, must come from that Workspace, as the owner's Cockpit sign-in requires: a
+    personal Google account made with such an address is refused."""
+    expires = claims.get("exp")
+    email = claims.get("email")
+    if not (
+        claims.get("iss") in GOOGLE_ISSUERS
+        and claims.get("aud") == client_id
+        and isinstance(expires, int | float)
+        and expires > now
+        and claims.get("email_verified") is True
+        and isinstance(email, str)
+        and email.isascii()
+        and re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,190}", email)
+    ):
+        return None
+    domain = email.rsplit("@", 1)[1].lower()
+    hd = claims.get("hd")
+    if hd is not None and hd != domain:
+        return None
+    owner_domain = hosted_domain(owner_email)
+    if owner_domain is not None and domain == owner_domain and hd != owner_domain:
+        return None
+    return email.lower()
+
+
+def _visitor_signature(key: bytes, email: str, expires: int) -> str:
+    return hmac.new(key, f"public-visitor\0{email}\0{expires}".encode(), hashlib.sha256).hexdigest()
+
+
+def visitor_cookie_value(key: bytes, email: str, expires: int) -> str:
+    encoded = _base64url(email.encode())
+    return f"{encoded}.{expires}.{_visitor_signature(key, email, expires)}"
+
+
+def visitor_cookie_email(value: str | None, key: bytes, now: float) -> str | None:
+    """The signed-in visitor's address from their cookie, or None for a missing, forged or expired cookie."""
+    match = _VISITOR_PATTERN.fullmatch(value or "")
+    if match is None:
+        return None
+    expires = int(match.group(2))
+    if expires <= now:
+        return None
+    try:
+        email = base64.urlsafe_b64decode(match.group(1) + "=" * (-len(match.group(1)) % 4)).decode()
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not hmac.compare_digest(_visitor_signature(key, email, expires), match.group(3)):
+        return None
+    return email
+
+
 def local_page_secret(key: bytes, session: str) -> str:
     """The origin-scoped browser credential, derived separately from the cookie signature."""
     return hmac.new(key, b"cockpit-local-page\0" + session.encode(), hashlib.sha256).hexdigest()

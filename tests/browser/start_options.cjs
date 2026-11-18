@@ -10,7 +10,7 @@
 // - the buttons and an open list fit at 1440 px in light mode and 390 px in dark mode, with no sideways scroll or page
 //   errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database, fake sessions; README.md says what
 // it needs) with Codex turned on, and drives a headless Chromium. Prints one line per check and exits 1 when one
 // failed. Screenshots go to the folder given as the first argument, when one is given.
 //
@@ -78,6 +78,15 @@ async function main() {
     };
 
     let { context, page, posted } = await open({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+    // SESSION-24: a project's own checkout, also one deeper in the folder, wins while the state lists it.
+    const picked = await page.evaluate(() => {
+      const state = { projects: [{ name: "Shop", checkout: "/dev/shop/site" }, { name: "app", checkout: null }],
+        checkouts: ["/dev", "/dev/app", "/dev/shop/site"] };
+      return [defaultCheckout("Shop", state), defaultCheckout("app", state), defaultCheckout(null, state),
+        defaultCheckout("Shop", { ...state, checkouts: ["/dev", "/dev/app"] })];
+    });
+    check("a new session starts in the project's own checkout, else the one named after it, else the first",
+      JSON.stringify(picked) === '["/dev/shop/site","/dev/app","/dev","/dev"]', JSON.stringify(picked));
     await page.evaluate(() => startKeyboardSession());
     const area = page.locator('#work textarea[data-key="msg:new-session"]');
     await area.fill("Look into the slow page");
@@ -121,15 +130,29 @@ async function main() {
     await choose(page, "#work", "msg:new-session:provider", "codex");
     const codex = await box.locator(".start-button").evaluateAll((buttons) => buttons.map((button) => button.dataset.key.split(":").pop()));
     check("picking Codex resets the model and effort and drops the account",
-      (await line(page, "#work")) === "Codex | GPT-6.1 Sol | high" && JSON.stringify(codex) === '["provider","model","effort"]',
+      (await line(page, "#work")) === "Codex | GPT-6.1 Sol | high | Standard" && JSON.stringify(codex) === '["provider","model","effort","speed"]',
       `${await line(page, "#work")} ${JSON.stringify(codex)}`);
     check("a button left out leaves no stray text", await page.evaluate(() =>
       [...document.querySelector("#work .start-options").childNodes].every((node) => node.nodeType === Node.ELEMENT_NODE)), "text beside the buttons");
     check("focus stays on the agent button", await page.evaluate(() => document.activeElement.dataset.key === "msg:new-session:provider"),
       "focus moved");
+    await choose(page, "#work", "msg:new-session:speed", "ultrafast");
+    check("Sol offers Ultrafast with its included usage cost", (await line(page, "#work")) === "Codex | GPT-6.1 Sol | high | Ultrafast"
+      && await box.locator('.start-button[data-key="msg:new-session:speed"]').getAttribute("aria-label").then((title) => title.includes("8×")), await line(page, "#work"));
+    if (shots) {
+      await page.screenshot({ path: path.join(shots, "sol-ultrafast-1440-light.png") });
+      await box.locator('.start-button[data-key="msg:new-session:speed"]').click();
+      await page.screenshot({ path: path.join(shots, "sol-speed-menu-1440-light.png") });
+      await page.keyboard.press("Escape");
+    }
     await choose(page, "#work", "msg:new-session:model", "gpt-6.1-terra");
+    check("a model without Ultrafast goes back to Standard", (await line(page, "#work")).endsWith("Standard"), await line(page, "#work"));
+    await box.locator('.start-button[data-key="msg:new-session:speed"]').click();
+    check("Terra offers Standard and Fast", await box.locator('.start-pick[open] button').evaluateAll((buttons) => buttons.map((button) => button.dataset.value).join(",")) === "standard,fast", "unexpected speeds");
+    await page.keyboard.press("Escape");
+    await choose(page, "#work", "msg:new-session:speed", "fast");
     await choose(page, "#work", "msg:new-session:effort", "xhigh");
-    check("the buttons follow the picks", (await line(page, "#work")) === "Codex | GPT-6.1 Terra | xhigh", await line(page, "#work"));
+    check("the buttons follow the picks", (await line(page, "#work")) === "Codex | GPT-6.1 Terra | xhigh | Fast", await line(page, "#work"));
     check("no sideways scroll at 1440 px", (await wide(page)) <= 0, `${await wide(page)} px`);
     if (shots) await page.screenshot({ path: path.join(shots, "new-session-codex-1440-light.png") });
 
@@ -142,7 +165,7 @@ async function main() {
     const target = sent && sent.body.target;
     check("Send names the agent, model and effort picked",
       target && target.new_cwd && target.provider === "codex" && target.model === "gpt-6.1-terra" && target.effort === "xhigh"
-        && target.account === null, JSON.stringify(sent && sent.body));
+        && target.account === null && target.speed === "fast", JSON.stringify(sent && sent.body));
     check("the picks are cleared once sent", await page.evaluate(() => !ui.starts.has("msg:new-session")),
       "still set");
 
@@ -298,7 +321,7 @@ async function main() {
       putBack("add:new", "Refused words", null, { provider: "codex", model: "gpt-6.1-terra", effort: "xhigh", account: null });
       return [...document.querySelectorAll("#add-box .start-options .start-button")].map((button) => button.textContent.trim()).join(" | ");
     });
-    check("a refusal received while Add is open shows the picks put back", restored === "Codex | GPT-6.1 Terra | xhigh", restored);
+    check("a refusal received while Add is open shows the picks put back", restored === "Codex | GPT-6.1 Terra | xhigh | Standard", restored);
     // Its words show in the open box too, and typing there keeps them.
     const addField = idle.locator('#add-box textarea[data-key="add:new"]');
     const shownWords = await addField.inputValue();
@@ -329,7 +352,7 @@ async function main() {
       return { before, after, focused };
     });
     check("an open Add box redraws when the setup stops offering its picks, with focus kept",
-      followed.before === "Codex | GPT-6.1 Terra | xhigh" && followed.after === "Opus 5.5 | high | Auto" && followed.focused,
+      followed.before === "Codex | GPT-6.1 Terra | xhigh | Standard" && followed.after === "Opus 5.5 | high | Auto" && followed.focused,
       JSON.stringify(followed));
 
     // Picks put back for an agent no longer enabled count as the defaults: the line shows them, Add sends them, and
@@ -372,7 +395,14 @@ async function main() {
       && leftPicks.effort === "xhigh", JSON.stringify(leftPicks));
     await context.close();
 
-    // A phone in the dark.
+    // A phone in the dark. No timer runs there: one that went a minute without input through the tabs above would veil
+    // the new tab (TRACK-5), over the buttons pressed next.
+    const user = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
+    const timed = await (await fetch(`${info.origin}/api/state`, { headers: user })).json();
+    if (timed.timer) {
+      const paused = await fetch(`${info.origin}/api/steps/${timed.timer.step_id}/timer/pause`, { method: "POST", headers: user });
+      if (!paused.ok) throw new Error(`pausing the timer: ${paused.status} ${await paused.text()}`);
+    }
     ({ context, page, posted } = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark" }));
     await page.evaluate(() => startKeyboardSession());
     await page.locator('#work textarea[data-key="msg:new-session"]').fill("Phone check");
@@ -383,6 +413,15 @@ async function main() {
     check("at 390 px the buttons and the last button's open list fit", fits && (await wide(page)) <= 0, `${await wide(page)} px`);
     await page.locator("#work .start-pick[open] > .menu-list").scrollIntoViewIfNeeded();
     if (shots) await page.screenshot({ path: path.join(shots, "new-session-390-dark.png"), fullPage: false });
+    await page.keyboard.press("Escape");
+    await choose(page, "#work", "msg:new-session:provider", "codex");
+    await page.locator('#work .start-button[data-key="msg:new-session:speed"]').click();
+    const speedFits = await page.evaluate(() => {
+      const bounds = document.querySelector('#work .start-pick[open] > .menu-list').getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
+    });
+    check("at 390 px the Sol speed menu and usage costs fit", speedFits && (await wide(page)) <= 0, `${await wide(page)} px`);
+    if (shots) await page.screenshot({ path: path.join(shots, "sol-speed-menu-390-dark.png") });
     await page.locator('#work textarea[data-key="msg:new-session"]').fill("");
     await sleep(200);
     check("a list whose buttons hide closes, so the page's shortcuts work again",
@@ -406,6 +445,7 @@ async function main() {
       return list && list.getBoundingClientRect().left >= panel.left && list.getBoundingClientRect().right <= panel.right;
     });
     check("at 660 px Add's open Account list stays inside the dialog", addFitsWider && (await wide(page)) <= 0, `${await wide(page)} px`);
+    if (shots) await page.screenshot({ path: path.join(shots, "add-660-dark.png"), fullPage: false });
     await context.close();
 
     check("no page errors", errors.length === 0, errors.join(" | "));

@@ -7,7 +7,9 @@ import contextlib
 import hashlib
 import hmac
 import html
+import json
 import logging
+import os
 import re
 import secrets
 import sqlite3
@@ -16,17 +18,20 @@ import time
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
     JSONResponse,
+    PlainTextResponse,
     RedirectResponse,
     Response,
 )
@@ -35,22 +40,27 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     StringConstraints,
+    ValidationError,
     field_validator,
     model_validator,
 )
+from starlette.background import BackgroundTask
+from starlette.routing import Match
 
 from cockpit import (
     accounts,
     actions,
+    activity,
     auth,
     briefing,
     codex,
-    codex_agent,
     codex_login,
     commands,
     config,
+    connector_signin,
     control_uses,
     db,
     delivery,
@@ -66,19 +76,29 @@ from cockpit import (
     projects,
     rank,
     render,
+    request_stats,
+    resources,
+    schedules,
     secret_files,
+    server_logs,
+    sessions,
     sidechat,
     snooze_words,
     spec,
     spend,
     stages,
+    state_sync,
     store,
     sweeper,
     timesheet,
+    top_cards,
     usage,
+    zones,
 )
+from cockpit import parts as installed_parts
 from cockpit.codex_agent import CodexError, ProviderSessions
 from cockpit.config import Account, user_name
+from cockpit.parts import Context, Factory, Part, Tags
 from cockpit.sessions import (
     Session,
     SessionCache,
@@ -98,9 +118,36 @@ AGENT_NAME = re.compile(r"[a-z0-9-]{1,32}")
 # The main page names its stylesheets and scripts with a tag of this server process (`?v=`), so the browser keeps
 # them until the next restart and a reload asks Cockpit for no file it already has (SPEC UI-39).
 STATIC_REFERENCE = re.compile(r'((?:href|src)="/static/[^"?]+)"')
+# The places in index.html that take the parts' stylesheets and scripts (parts.py).
+PART_STYLES = "<!-- part styles -->"
+PART_SCRIPTS = "<!-- part scripts -->"
+# The pages a part may add tags to.
+PART_PAGES = ("index.html", "usage.html")
 STATIC_KEPT = "public, max-age=31536000, immutable"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
+# Browsers fetch an app's manifest without its cookies, so installing needs the manifest open to all.
+MANIFEST_PATH = "/manifest.webmanifest"
+# The Mac's installer holds no secret: the line the user pastes carries a one-time code, which the installer trades
+# for the Mac's key (SPEC TRACK-9).
+ACTIVITY_INSTALL_PATH = "/activity/install.sh"
+ACTIVITY_MINUTES_PATH = "/api/activity/minutes"
+ACTIVITY_CLAIM_PATH = "/api/activity/claim"
+ACTIVITY_DISCONNECT_PATH = "/api/activity/disconnect"
+
+
+def activity_install_line(origin: str, code: str) -> str:
+    """The line the user pastes in Terminal on the Mac. Its code works once, for a short while, so the shell's history
+    keeps nothing that still works."""
+    return f"curl -fsSL {origin}{ACTIVITY_INSTALL_PATH} | bash -s -- {code}"
+PUBLIC_PATHS = frozenset({"/healthz", MANIFEST_PATH, auth.SIGN_IN_PATH, auth.CALLBACK_PATH, ACTIVITY_INSTALL_PATH})
+# A public page's link (SPEC API-5): exactly the shape `secrets.token_urlsafe(32)` makes, so nothing else is served
+# on the public host.
+PUBLIC_PAGE_PATH = re.compile(r"/p/[A-Za-z0-9_-]{43}")
+# A visitor to a page shared with specific people (SPEC API-7) signs in with Google on the public host, through these.
+PUBLIC_SIGN_IN_PATH = re.compile(r"/p/[A-Za-z0-9_-]{43}/sign-in")
+PUBLIC_SIGN_OUT_PATH = "/p/sign-out"
+# Everything after /p/, query too: a link holds the page's token, and Google's answer to a visitor's sign-in a code.
+PUBLIC_PAGE_LINK = re.compile(r"/p/\S*")
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
 # The spec and skills pages show read comments this long after the user wrote them; unread ones always.
@@ -113,6 +160,12 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
+# Cockpit's helper pages, which open in the layers over its main page: a page or the briefing from a step's link
+# (SPEC NEXT-47, `&overlay=1`), and Briefing, Pages, Usage, Spec and Skills from the logo menu (`?center=1`).
+# Cockpit's own pages may frame them; no other site may.
+FRAMED_BY_COCKPIT = SECURITY_HEADERS["Content-Security-Policy"].replace(
+    "frame-ancestors 'none'", "frame-ancestors 'self'"
+)
 # A page a session shares (SPEC API-3) is HTML an agent wrote, so it runs sandboxed in an origin of its own:
 # its scripts reach neither the user's sign-in cookie nor Cockpit's API, and fetch nothing beyond the script,
 # style and font hosts below. A link that opens a new tab opens it outside the sandbox.
@@ -125,6 +178,42 @@ PAGE_CSP = (
 )
 # The same page drawn as a figure in a step (SPEC NEXT-17): the same sandbox, framed by Cockpit's own page only.
 FIGURE_CSP = PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+# A public page (SPEC API-5) opens on a host of its own, with no sign-in there, so a hostile page can't pose as Cockpit.
+# Its visitors never asked for it to reach anywhere, so it loads nothing from elsewhere, opens no other window and starts
+# no download. The sandbox stays, so public pages can't read each other's saved data. allow-modals lets it ask OK or
+# Cancel. A script can still leave the page, taking what a visitor typed with it; no header stops that.
+PUBLIC_PAGE_CSP = (
+    "sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "font-src data:; img-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)
+PUBLIC_PAGE_GONE = "This page isn't shared any more, or the link is wrong."
+# The page that asks a visitor to sign in, or says their account isn't on the list. It names no page and runs no script.
+PUBLIC_DOOR_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
+PUBLIC_DOOR_STYLE = (
+    "body{font:16px/1.5 system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;"
+    "background:#f6f6f4;color:#1d1d1b}main{max-width:26rem;margin:16px;padding:28px;background:#fff;border-radius:14px;"
+    "box-shadow:0 1px 3px #0002}h1{font-size:1.2rem;margin:0 0 8px}p{margin:0 0 18px;color:#55554f}"
+    ".go{display:inline-block;padding:10px 16px;border-radius:9px;background:#1d1d1b;color:#fff;text-decoration:none;"
+    "font-weight:600}form{display:inline}button{font:inherit;background:none;border:0;color:#55554f;"
+    "text-decoration:underline;cursor:pointer;margin-left:14px;padding:0}"
+    "@media (prefers-color-scheme:dark){body{background:#151514;color:#ececea}main{background:#222220}"
+    "p,button{color:#b4b4ae}.go{background:#ececea;color:#151514}}"
+)
+PAGE_TITLE = r"^[^\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+$"
+
+
+class HidePublicLinks(logging.Filter):
+    """Keeps a public page's secret link out of the server's log of requests (uvicorn's access logger)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(PUBLIC_PAGE_LINK.sub("/p/…", arg) if isinstance(arg, str) else arg for arg in record.args)
+        return True
+
+
 # Added to a figure's page: it tells Cockpit's page how tall the figure is, so the frame fits it (app.js).
 # It measures the content itself, from the page's top to the bottom of the body's contents plus the body's
 # padding, border and margin below them, so a body as tall as the frame (min-height: 100vh) does not grow it.
@@ -226,10 +315,14 @@ class Settings:
     exchange: Exchange
     # Where the secrets the user hands sessions go, a file each (secret_files.py, SPEC MSG-15).
     secrets_dir: Path
+    # The connector sign-ins waiting for the address the user pastes, a file each (connector_signin.py).
+    signins_dir: Path
     auth_mode: str = "google"
     local_login_token: str = ""
     providers: tuple[str, ...] = ("claude",)
     default_provider: str = "claude"
+    # Where public pages open (SPEC API-5), a host of their own; "" turns them off.
+    public_origin: str = ""
 
 
 # Request bodies. Fields left out of an upsert keep their stored value.
@@ -239,6 +332,8 @@ Text = Annotated[str, StringConstraints(max_length=20000)]
 Line = Annotated[str, StringConstraints(max_length=300)]
 # A model, effort or account name as config.SESSION_OPTIONS and config.ACCOUNTS spell them.
 OptionName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")]
+# Ids of images on the message's task, sent with the words (store.attach_message_images checks them).
+MessageImages = Annotated[list[int], Field(max_length=store.ITEM_IMAGES_MAX)]
 
 
 class Body(BaseModel):
@@ -260,6 +355,12 @@ class Body(BaseModel):
 
 class Link(Body):
     label: Line
+    url: Url
+
+
+# One of the links a step is about, a chip above its answers; `store._check_core_links` checks the list.
+class CoreLink(Body):
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.CORE_LINK_CHARS)]
     url: Url
 
 
@@ -304,7 +405,7 @@ class Waiting(Body):
     # What the work waits for them to do, in a word or two ("review", "answer"); the row's hover line says it
     # before the name (SPEC VIEW-27).
     what: Annotated[str, StringConstraints(max_length=20)] | None = None
-    # With `until` on an agent: why the work rests until then, in a few words ("check the reminder after lunch"); the
+    # With `until` on an agent: why the work rests until then, in a few words ("check the reminder after the build"); the
     # row's hover line in Waiting says it.
     why: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.WHY_CHARS, pattern=r"^[^\n]*$")] | None = None
     # With `until` on an agent: the user chose the time, such as a reminder they asked for, so the work sits in
@@ -323,7 +424,7 @@ class Waiting(Body):
         if agent and self.until is not None and self.why is None:
             raise ValueError(
                 f"an agent entry with until needs why: in a few words, why the work rests until then, such as"
-                f' "check the reminder after lunch" or "reminder you asked for". {user_name()} reads it on the row\'s'
+                f' "check the reminder after the build" or "reminder you asked for". {user_name()} reads it on the row\'s'
                 " hover in Waiting")
         return self
 
@@ -349,6 +450,8 @@ class ItemFields(Body):
     # A plain to-do (SPEC CONTROL-16): the user's own task, with no PR, ticket or thread behind it. Add sets it;
     # an agent sets it on an item that is clearly one.
     todo: bool | None = None
+    # Work that repeats, such as a review every few days: the sidebar lists it under Background (SPEC BG-3).
+    recurring: bool | None = None
     # Only the user pins an item (SPEC CONTROL-13); an agent's put with it is refused.
     pinned: bool | None = None
 
@@ -407,7 +510,7 @@ class StepClose(Body):
 
 
 class StepPut(Body):
-    nullable = frozenset({"item_id", "item_key", "session_id", "command", "permission", "closes"})
+    nullable = frozenset({"item_id", "item_key", "session_id", "command", "permission", "closes", "expires_at"})
 
     item_id: int | None = None
     item_key: str | None = None
@@ -432,14 +535,47 @@ class StepPut(Body):
     permission: StepPermission | None = None
     # The tasks the session proposes the user closes with one press (SPEC CONTROL-23); null clears the list.
     closes: Annotated[list[StepClose], Field(min_length=1, max_length=store.CLOSES_MAX)] | None = None
+    # The links the step is about, shown as chips above its answers; [] clears them.
+    core_links: list[CoreLink] | None = None
     # An early result or question while the session works on (SPEC NEXT-42): it takes a place only when no other
     # step waits for one.
     early: bool | None = None
+    # The time after which the step is of no use, such as when its sign-in link stops working (SPEC NEXT-60); null
+    # clears it.
+    expires_at: str | None = None
+    # The agent's one line on what a rewrite changed, shown on the card when the user looked at it before (SPEC
+    # NEXT-61); not stored on the step.
+    changed: Annotated[str, StringConstraints(max_length=100)] | None = None
+
+    _expires_at = field_validator("expires_at")(_utc_time)
 
 
 class StepChecked(Body):
     # What the agent checked, e.g. "PR open, CI green on the latest commit, no new comments".
     note: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
+class ItemMerge(Body):
+    # The item that joins another, and the item it joins: an id or a key each.
+    side: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    into: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    # Why the two are one task, shown with the merge on the joined card (SPEC NEXT-55).
+    note: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
+class SnoozeWords(Body):
+    # When the step or warning should come back, in the user's own words (SPEC VIEW-29), and the page's IANA timezone.
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    tz: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+    @field_validator("tz")
+    @classmethod
+    def _known_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError(f"unknown time zone {value!r}; send an IANA name like Europe/Amsterdam") from error
+        return value
 
 
 class StepActionBody(Body):
@@ -451,26 +587,49 @@ class StepActionBody(Body):
     # The user's Done: the step's session as their page showed it, null when it showed none. The page sends it, so
     # Done archives the session the card named (SPEC SESSION-4); an agent's done archives nothing and sends none.
     session_id: SessionId | None = None
+    # snooze: the user's own words for `until`, which then is a stand-in time while Claude reads them (SPEC VIEW-29).
+    words: SnoozeWords | None = None
 
     _until = field_validator("until")(_utc_time)
 
 
-class StepRun(Body):
-    # The command, its folder and the session the output goes to, as the user's page showed them.
+class NewSessionStart(Body):
+    """Where a press on a step with no session starts its new session (SPEC NEXT-18), as the step's Send does: the
+    checkout and the start picks (SPEC SESSION-22), each pick null for the default. The page sends them with every
+    press; they count only while the step has no session."""
+
+    nullable = frozenset({"session_id", "new_cwd", "provider", "model", "effort", "account", "speed"})
+
+    new_cwd: str | None
+    provider: Literal["claude", "codex"] | None
+    model: OptionName | None
+    effort: OptionName | None
+    account: OptionName | None
+    speed: OptionName | None
+
+    def start(self) -> dict[str, Any]:
+        return {"new_cwd": self.new_cwd, "provider": self.provider, "model": self.model, "effort": self.effort,
+                "account": self.account, "speed": self.speed}
+
+
+class StepRun(NewSessionStart):
+    # The command, its folder and the session the output goes to (null for none), as the user's page showed them.
     command: CommandText
     cwd: CommandFolder
-    session_id: SessionId
+    session_id: SessionId | None
 
 
-class StepAllow(StepPermission):
-    # The session told, as the user's page showed it.
-    session_id: SessionId
+class StepAllow(StepPermission, NewSessionStart):
+    # The session told, as the user's page showed it (null for none).
+    session_id: SessionId | None
 
 
 class HandOff(Body):
-    nullable = frozenset({"session_id", "new_cwd", "provider", "model", "effort", "account"})
+    nullable = frozenset({"session_id", "new_cwd", "provider", "model", "effort", "account", "speed"})
 
     text: Text
+    # Images on the step's item that go with the words (SPEC MSG-18).
+    images: MessageImages = []
     # Both left out: the step's own session.
     session_id: SessionId | None = None
     new_cwd: str | None = None
@@ -479,12 +638,27 @@ class HandOff(Body):
     model: OptionName | None = None
     effort: OptionName | None = None
     account: OptionName | None = None
+    speed: OptionName | None = None
 
 
 class SecretIn(HandOff):
     # The secret's file name and its value (SPEC MSG-15); `text` is what the user wrote with it, maybe nothing.
     name: Annotated[str, StringConstraints(pattern=secret_files.NAME_PATTERN)]
     value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=secret_files.VALUE_LIMIT)]
+
+
+class SigninStart(Body):
+    # A session's `cockpit signin start` (SPEC SESSION-25): the account it runs on, the connector and the item.
+    account: OptionName
+    server: Annotated[str, StringConstraints(pattern=connector_signin.SERVER_NAME.pattern)]
+    item_key: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    why: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    session_id: SessionId
+
+
+class SigninFinish(Body):
+    # The address the user's browser landed on after approving; it goes to the sign-in server and nowhere else.
+    address: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
 
 
 class FollowUp(Body):
@@ -505,6 +679,8 @@ class ItemFinish(Body):
     answer: str | None
     # What the user typed in the step's reply box before Task done, sent as their last message; empty for none.
     note: Text
+    # Images on the item that go with the last message (SPEC MSG-18).
+    images: MessageImages = []
     # Why the user closed the item; empty for complete.
     reason: Annotated[str, StringConstraints(max_length=500)]
     # The step's session as the user's page showed it; null when it showed none.
@@ -512,8 +688,8 @@ class ItemFinish(Body):
 
 
 class StepCloseTasks(Body):
-    # The tasks on the step's list that the user left ticked.
-    item_ids: Annotated[list[int], Field(min_length=1, max_length=store.CLOSES_MAX)]
+    # The tasks on the step's list that the user left ticked: none only on a finish step, whose own task closes.
+    item_ids: Annotated[list[int], Field(max_length=store.CLOSES_MAX)]
 
 
 class AwayAnswer(Body):
@@ -521,6 +697,11 @@ class AwayAnswer(Body):
     question: str
     # Add: the time without activity counts too; otherwise Return.
     add: bool
+
+
+class AwayReturned(Body):
+    # The question the user answered with Return: the `id` of the state's `away` then.
+    question: str
 
 
 class AwayStop(Body):
@@ -534,12 +715,6 @@ class AwayStop(Body):
 
 
 PRESS_ID = r"^[A-Za-z0-9-]{8,64}$"
-
-
-class SnoozeWords(Body):
-    # When the step should come back, in the user's own words (SPEC VIEW-29), and the page's IANA timezone.
-    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-    tz: Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
 class TimerStart(Body):
@@ -569,8 +744,16 @@ class GoalIn(Body):
     text: Text
 
 
+class GoalEntry(Body):
+    # The goal the entry is; null for a new goal.
+    nullable: ClassVar[frozenset[str]] = frozenset({"id"})
+    id: int | None
+    text: Text
+    paused: bool
+
+
 class GoalsIn(Body):
-    texts: list[Text]
+    goals: list[GoalEntry]
 
 
 class GoalMove(Body):
@@ -580,7 +763,11 @@ class GoalMove(Body):
 class WrongModelDismissal(Body):
     session_id: str
     model: str
-    calls: int
+
+
+class WrongModelInvestigation(Body):
+    session_id: str
+    model: str
 
 
 class WarningSnooze(Body):
@@ -589,6 +776,8 @@ class WarningSnooze(Body):
     # An account problem's key holds its whole text.
     key: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
     until: str | None  # null wakes the warning
+    # The user's own words for `until`, which then is a stand-in time while Claude reads them (SPEC VIEW-29).
+    words: SnoozeWords | None = None
 
     _until = field_validator("until")(_utc_time)
 
@@ -605,6 +794,17 @@ class PickedPart(Body):
     target: Annotated[str, StringConstraints(pattern=r"^page:", max_length=300)]
     # The text the part showed, "" when it has none.
     quote: Annotated[str, StringConstraints(max_length=2000)]
+    # How a session finds the part again (pick.js describe), "" when the page has nothing more to say.
+    detail: Annotated[str, StringConstraints(max_length=2000)]
+
+
+class WarningMessage(Body):
+    # The warning's key, as a snooze names it (WarningSnooze).
+    key: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+    # What the user wrote on the warning, in the user's words.
+    text: Annotated[str, StringConstraints(min_length=1, max_length=store.ADD_MAX_CHARS)]
+    # The warning as the card showed it: its place on the page and its words.
+    part: PickedPart
 
 
 # Where a page comment sits (SPEC NEXT-38), as the script in the page's frame proposed it: words with up to
@@ -663,7 +863,7 @@ class PageCommentsSend(Body):
 
 
 class ItemAdd(Body):
-    nullable = frozenset({"part", "provider", "model", "effort", "account"})
+    nullable = frozenset({"part", "provider", "model", "effort", "account", "speed", "priority"})
 
     # What the user wants done, in the user's words; the first line is the title.
     text: Annotated[str, StringConstraints(min_length=1, max_length=store.ADD_MAX_CHARS)]
@@ -677,14 +877,19 @@ class ItemAdd(Body):
     model: OptionName | None = None
     effort: OptionName | None = None
     account: OptionName | None = None
+    speed: OptionName | None = None
     # Fire and forget (SPEC CONTROL-24): its session works to the end on its own and closes the item itself; a page
     # loaded before this option sends none.
     fire_and_forget: bool = False
+    # The priority the user picked in the form (SPEC CONTROL-10), or null for none: the words of the text then set
+    # it; a page loaded before this option sends none.
+    priority: Literal["urgent", "high", "normal", "low"] | None = None
 
 
 class ItemAddMore(Body):
-    # More of the user's words for a to-do they added (SPEC CONTROL-18).
+    # More of the user's words for a to-do they added (SPEC CONTROL-18), and the images they put on it with them.
     text: Text
+    images: MessageImages
 
 
 class PermissionRule(Body):
@@ -741,7 +946,7 @@ class PermissionPropose(Body):
 
 
 class Target(Body):
-    nullable = frozenset({"item_id", "step_id", "session_id", "new_cwd", "provider", "model", "effort", "account"})
+    nullable = frozenset({"item_id", "step_id", "session_id", "new_cwd", "provider", "model", "effort", "account", "speed"})
 
     item_id: int | None = None
     step_id: int | None = None
@@ -752,11 +957,14 @@ class Target(Body):
     model: OptionName | None = None
     effort: OptionName | None = None
     account: OptionName | None = None
+    speed: OptionName | None = None
 
 
 class MessageIn(Body):
     text: Text
     target: Target
+    # Images the user put on the message's task to go with the words (SPEC MSG-18); agents send none.
+    images: MessageImages = []
     # An agent's own session, when it sends from one (SPEC MSG-12): the receiver is told how to reply to it.
     from_session: SessionId | None = None
 
@@ -808,6 +1016,8 @@ class FeedbackIn(Body):
     target: Line
     # The text the user saw there, so the reader knows what the user meant even after it changes.
     quote: Text
+    # How a session finds a picked part again (pick.js describe), "" for feedback on no part.
+    detail: Annotated[str, StringConstraints(max_length=2000)]
     # How long the user wrote it: from opening the feedback box (or the first word) to Send (SPEC TRACK-2).
     seconds: Annotated[int, Field(ge=0, le=86_400)]
 
@@ -828,10 +1038,22 @@ class ControlUse(Body):
     count: int = Field(ge=1, le=10000)
 
 
+class ControlPress(Body):
+    at: Annotated[str, StringConstraints(pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$")]
+    control: Line
+    item_id: int | None
+    step_id: int | None
+
+    # A header control has neither a task nor a step, and a control on a step can lack its task.
+    nullable = frozenset({"item_id", "step_id"})
+
+
 class ControlUsesIn(Body):
     batch: Line
     page: Line
     uses: list[ControlUse] = Field(max_length=500)
+    # A page loaded before presses were sent sends none until it reloads.
+    presses: list[ControlPress] = Field(default=[], max_length=500)
 
 
 class FlashIn(Body):
@@ -852,6 +1074,7 @@ class FlashIn(Body):
 
 
 class PageErrorIn(Body):
+    nullable = frozenset({"away_ms"})
     page: Line
     place: Line
     message: Text
@@ -859,6 +1082,9 @@ class PageErrorIn(Body):
     count: int = Field(ge=1, le=100000)
     # When the page that met the error loaded (ISO time): a page loaded before a fix runs the old code.
     loaded_at: Line
+    # For an error from Cockpit being away, how long before this try the page first met it away; null otherwise.
+    # Pages loaded before it was added send none.
+    away_ms: int | None = Field(default=None, ge=0)
 
     _loaded = field_validator("loaded_at")(_utc_time)
 
@@ -924,16 +1150,54 @@ class BriefingIn(Body):
     body: str
 
 
+class ZoneIn(Body):
+    # An IANA zone name, such as Asia/Jakarta: the one the browser reports, or the one the user picked.
+    zone: str
+
+
 class TeamIn(Body):
     # The people the briefing follows, in the user's words; "" for no one.
     team: str
 
 
+class TopCardIn(Body):
+    # A top card (SPEC NEXT-65): top_cards.put checks the fields.
+    need: str
+    title: str
+    body: str = ""
+    answers: list[str] = []
+    ends_at: str | None = None
+    session_id: str | None = None
+
+
+class ScheduleIn(Body):
+    # A scheduled prompt (SPEC BG-14): schedules.put checks the fields. `day` is for a weekly one only.
+    name: str
+    prompt: str
+    cwd: str
+    title: str
+    project: str
+    every: str
+    at: str
+    day: str | None = None
+
+
+class SchedulePause(Body):
+    paused: bool
+
+
+class TopCardDone(Body):
+    answer: str | None = None
+
+
 class ProjectIn(Body):
-    # A project (SPEC VIEW-34): created by its name, or changed; a field left out stays. projects.put checks them.
+    # A project (SPEC VIEW-34): created by its name, or changed; a field left out stays, a null checkout clears it
+    # (SESSION-24). projects.put checks them.
+    nullable = frozenset({"checkout"})
     name: str
     about: str | None = None
     logo: str | None = None
+    checkout: str | None = None
 
 
 class ProjectMerge(Body):
@@ -961,6 +1225,7 @@ class EmergencyIn(Body):
     provider: OptionName | None = None
     model: OptionName | None = None
     effort: OptionName | None = None
+    speed: OptionName = "standard"
 
 
 class EmergencySeen(Body):
@@ -976,9 +1241,25 @@ class EmergencyClose(EmergencySeen):
 
 
 class PageIn(Body):
-    title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    # No line breaks or text-direction marks: the title appears in the question that makes a page public, and those could
+    # push the question's own words out of view.
+    title: Annotated[str, StringConstraints(min_length=1, max_length=300, pattern=PAGE_TITLE)]
     # A whole HTML document; store.PAGE_MAX_BYTES bounds it.
     html: Annotated[str, StringConstraints(min_length=1)]
+
+
+class PublishIn(Body):
+    # The version the user is looking at: a page that changed since then is not made public.
+    revision: int
+
+
+class SharingIn(Body):
+    # Who can open the page at its link (SPEC API-8).
+    access: Literal["me", "people", "anyone"]
+    # The version the user is looking at: a page that changed since then is not shared.
+    revision: int | None = None
+    # When given, the whole list of people (SPEC API-7) in place of the old one.
+    people: Annotated[list[Annotated[str, StringConstraints(max_length=254)]], Field(max_length=50)] | None = None
 
 
 def _error(status: int, detail: str) -> JSONResponse:
@@ -1003,6 +1284,42 @@ def _page(title: str, body_html: str, status: int) -> HTMLResponse:
     )
 
 
+class ActivityMinute(Body):
+    # One minute on the Mac (SPEC TRACK-9): its UTC start, the app in front, the browser's host or null, and away.
+    nullable: ClassVar[frozenset[str]] = frozenset({"site"})
+    minute: Annotated[str, StringConstraints(pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d$")]
+    app: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    site: Annotated[str, StringConstraints(pattern=r"^[a-z0-9.-]{1,253}$")] | None
+    away: StrictBool
+
+    @field_validator("minute")
+    @classmethod
+    def _real_minute(cls, value: str) -> str:
+        # A minute like 25:00 would be stored, then break folding it into its day once it is old.
+        datetime.strptime(value, "%Y-%m-%dT%H:%M")
+        return value
+
+
+class ActivityMinutes(Body):
+    # A day's worth at most: the Mac keeps what it could not send and sends it with the next minute. Each is checked
+    # as an ActivityMinute on its own, so one bad minute is refused and the rest are stored.
+    minutes: Annotated[list[Any], Field(max_length=1440)]
+
+
+
+class ActivityPause(Body):
+    paused: StrictBool
+
+
+class ActivityClaim(Body):
+    code: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+
+
+class ActivityCategory(Body):
+    name: Annotated[str, StringConstraints(min_length=1, max_length=253)]
+    category: Literal["work", "neutral", "distraction"]
+
+
 async def _image_body(request: Request) -> bytes:
     """The request body, read no further than one byte past the image limit, so the store refuses an oversized one."""
     content = bytearray()
@@ -1011,6 +1328,16 @@ async def _image_body(request: Request) -> bytes:
         if len(content) > store.IMAGE_MAX_BYTES:
             break
     return bytes(content)
+
+
+def with_part_tags(page: str, tags: list[Tags]) -> str:
+    """The page with the parts' stylesheets and scripts in place of its two markers; with no parts, nothing there."""
+    for marker in (PART_STYLES, PART_SCRIPTS):
+        if page.count(marker) != 1:
+            raise ValueError(f"a page that takes part tags needs {marker} exactly once")
+    styles = "\n  ".join(f'<link rel="stylesheet" href="/static/{path}">' for one in tags for path in one.styles)
+    scripts = "\n  ".join(f'<script src="/static/{path}" defer></script>' for one in tags for path in one.scripts)
+    return page.replace(PART_STYLES, styles).replace(PART_SCRIPTS, scripts)
 
 
 def build_version(package_dir: Path) -> str:
@@ -1043,6 +1370,7 @@ def create_app(
     session_cache: SessionCache | ProviderSessions,
     spend_index: spend.SpendIndex,
     codex_index: codex.CodexIndex,
+    parts: list[Factory],
 ) -> FastAPI:
     if settings.auth_mode == "local":
         config.validate_local_origin(settings.origin)
@@ -1059,9 +1387,6 @@ def create_app(
         lost = sidechat.mark_interrupted(setup)
         if lost:
             log.error("%d side chat question(s) lost their answer to a restart and are now marked failed", lost)
-        stopped = codex_agent.mark_interrupted(setup)
-        if stopped:
-            log.error("%d Codex turn(s) were left running by a restart and are now marked failed", stopped)
     finally:
         setup.close()
 
@@ -1076,15 +1401,21 @@ def create_app(
 
     app = FastAPI(title="Cockpit", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db_path = settings.db_path
+    app.state.requests = request_stats.Recorder()
+    # When this process started, and began to stop (server.StopNoting), so a page error from the restart is told apart.
+    app.state.started_at = datetime.now(UTC)
+    app.state.stopping_at = None
     key = settings.cookie_key
     # The page compares this with the version it loaded with and offers Reload when they differ.
     version = build_version(PACKAGE_DIR)
+    app.state.version = version
     # The build version alone would not do: a deploy installs the new files before it restarts Cockpit, so the old
     # process can serve them under its own version, and a rollback to that build would then use them.
     static_tag = f"{version}-{secrets.token_hex(4)}"
-    claude_sign_in = logins.SignIn(settings.claude)
-    codex_sign_in = codex_login.SignIn(settings.codex)
+    claude_sign_in = logins.SignIn(False)
+    codex_sign_in = codex_login.SignIn()
     local = settings.auth_mode == "local"
+    public_host = urlsplit(settings.public_origin).netloc.lower()
     session_cookie = auth.LOCAL_SESSION_COOKIE if local else auth.SESSION_COOKIE
     cookie_attributes = auth.LOCAL_COOKIE_ATTRIBUTES if local else auth.COOKIE_ATTRIBUTES
     sign_in_path = auth.LOCAL_SIGN_IN_PATH if local else auth.SIGN_IN_PATH
@@ -1095,7 +1426,7 @@ def create_app(
         value = request.cookies.get(session_cookie)
         valid = auth.local_session_cookie_valid if local else auth.session_cookie_valid
         if value is not None and valid(value, key, settings.email, time.time()):
-            if local and request.url.path.startswith("/api/"):
+            if local and request.scope["path"].startswith("/api/"):
                 expected = auth.local_page_secret(key, value)
                 if not hmac.compare_digest(request.headers.get("x-cockpit-local", "").encode(), expected.encode()):
                     return None
@@ -1103,18 +1434,55 @@ def create_app(
         return None
 
     # Added before the guard, so it runs inside it and sees who signed in.
-    app.add_middleware(actions.Once, db_path=settings.db_path)
+    unrecorded_paths: list[re.Pattern[str]] = []
+    app.add_middleware(actions.Once, db_path=settings.db_path, unrecorded_paths=unrecorded_paths)
+    # POST routes that check a key of their own, with who sends there; the parts add theirs (parts.Context).
+    own_key_posts = {ACTIVITY_MINUTES_PATH: "mac", ACTIVITY_CLAIM_PATH: "mac", ACTIVITY_DISCONNECT_PATH: "mac"}
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
         # When the request arrived, before any wait for the database (a timer's pause counts back from it).
         request.state.arrived = datetime.now(UTC)
-        path = request.url.path
+        # What the router matches, decoded, so the gate and the router can't read a path differently.
+        path = request.scope["path"]
         if local and (
             request.url.netloc != settings.origin.removeprefix("http://")
             or request.client is None or request.client.host not in {"127.0.0.1", "::1"}
         ):
             return _error(403, "local mode accepts only direct loopback requests to its configured host")
+        # The public host (SPEC API-5, API-7) answers shared pages and a visitor's Google sign-in, nothing else. Cockpit's
+        # own cookie and tokens count for nothing here; only the visitor cookie, which names an address and nothing more.
+        if public_host and request.headers.get("host", "").lower() == public_host:
+            request.state.me = None
+            request.state.actor = None
+            reading = request.method in {"GET", "HEAD"}
+            if (
+                (reading and PUBLIC_PAGE_PATH.fullmatch(path) is not None)
+                or (request.method == "GET" and PUBLIC_SIGN_IN_PATH.fullmatch(path) is not None)
+                or (request.method == "GET" and path == auth.VISITOR_CALLBACK_PATH)
+                or (request.method == "POST" and path == PUBLIC_SIGN_OUT_PATH
+                    and request.headers.get("origin") == settings.public_origin)
+            ):
+                response = await call_next(request)
+            else:
+                response = PlainTextResponse("Not found", status_code=404, headers={"Cache-Control": "no-store"})
+            for header, value in SECURITY_HEADERS.items():
+                response.headers.setdefault(header, value)
+            return response
+        # The Mac sends its minutes with its own key, which the route checks; no cookie or other token counts there,
+        # so it needs no Origin either (SPEC TRACK-9). A part's route with a key of its own is the same.
+        if request.method == "POST" and path in own_key_posts:
+            request.state.me = None
+            request.state.actor = own_key_posts[path]
+            response = await call_next(request)
+            # The route checks the key only once the body is read, so a refused request may come from anyone: its
+            # sender is then nobody, and its refusal stays in the request counts and adds no event.
+            if response.status_code >= 400:
+                request.state.actor = None
+            for header, value in SECURITY_HEADERS.items():
+                response.headers.setdefault(header, value)
+            response.headers.setdefault("Cache-Control", "no-store")
+            return response
         me = caller(request)
         request.state.me = me
         if local and path.startswith("/api/") and me is None:
@@ -1147,6 +1515,76 @@ def create_app(
             # Only this process's name is kept: a page from before a restart asks with its old tag.
             response.headers["Cache-Control"] = STATIC_KEPT if request.query_params.get("v") == static_tag else "no-cache"
         return response
+
+    def route_template(request: Request) -> str | None:
+        """The template of the route that answers this request, or None when no route matches its path."""
+        route = request.scope.get("route")
+        if route is not None:
+            return route.path
+        # The guard refuses before the router runs, and static files are a mount, which sets no route: both are
+        # named by the route or mount whose path matches. A method the route lacks still names it. A mount moves the
+        # scope's root to its own path and keeps the app's in app_root_path, so the match starts from the app's.
+        scope = dict(request.scope) | {"root_path": request.scope.get("app_root_path", request.scope.get("root_path", ""))}
+        for candidate in app.router.routes:
+            if candidate.matches(scope)[0] is not Match.NONE:
+                return getattr(candidate, "path", None)
+        return None
+
+    def count_request(request: Request, status: int, started: float) -> None:
+        name = route_template(request) or "(none)"
+        caller = getattr(request.state, "me", None) or "anonymous"
+        ms = round((time.perf_counter() - started) * 1000)
+        app.state.requests.add(datetime.now(UTC), request.method, name, status, caller, ms)
+
+    def record_refusal_logged(request: Request, actor: str, status: int, body: bytes) -> None:
+        try:
+            record_refusal(request, actor, status, body)
+        except Exception:
+            log.exception("could not record a refused %s %s", request.method, request.scope["path"])
+
+    def record_refusal(request: Request, actor: str, status: int, body: bytes) -> None:
+        try:
+            detail = json.loads(body).get("detail", "")
+        except ValueError:
+            detail = body.decode(errors="replace")
+        # The route's template, not its path: a path can hold a public page's secret link.
+        data = {"method": request.method, "route": route_template(request),
+                "status": status, "detail": str(detail)[:500]}
+        conn = db.connect(settings.db_path)
+        try:
+            patterns.record(conn, "request.refused", actor, None, None, None, data)
+        finally:
+            conn.close()
+
+    # Inside the compression and outside the guard, so it counts and times every answer, the guard's refusals included
+    # (SPEC TRACK-13). A refused write is an event too: an agent's reason shows where the skill reads unclear, the
+    # user's where the page offered what Cockpit then refused.
+    @app.middleware("http")
+    async def measure(request: Request, call_next):  # type: ignore[no-untyped-def]
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except BaseException:
+            count_request(request, 500, started)
+            raise
+        count_request(request, response.status_code, started)
+        # The guard names an agent's write once it has the agent's name, and the user's once signed in. A write by the
+        # agent sign-in without a name can be the page itself opened under that sign-in, whose own presence and press
+        # reports the guard refuses: the request counts keep those, under the caller "agent".
+        actor = getattr(request.state, "actor", None) or ("user" if getattr(request.state, "me", None) == "user" else None)
+        if request.method in SAFE_METHODS or not 400 <= response.status_code < 500 or actor is None:
+            return response
+        body = b"".join([chunk async for chunk in response.body_iterator])
+        # Recorded once the answer has gone, so a busy database delays only the event, not the caller.
+        answer = Response(body, status_code=response.status_code,
+                          background=BackgroundTask(record_refusal_logged, request, actor, response.status_code, body))
+        answer.raw_headers = list(response.raw_headers)
+        return answer
+
+    # Added last, so it wraps every answer. The state is a large JSON document, which the page asks for at each poll
+    # and each return; the lightest level cuts most of its size quickly, where the heaviest takes several times as
+    # long for little more. Images and event streams pass as they are.
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=1)
 
     @app.exception_handler(store.NotFound)
     async def not_found(_: Request, exc: store.NotFound) -> JSONResponse:
@@ -1181,6 +1619,12 @@ def create_app(
         log.error("database error: %s", exc)
         return _error(503, f"database busy or failing: {exc}")
 
+    @app.exception_handler(sessions.LookupFailed)
+    async def lookup_failed(_: Request, exc: sessions.LookupFailed) -> JSONResponse:
+        # list_sessions logged the listing's failure, as an error unless it timed out.
+        log.warning("a request could not look up a session: %s", exc)
+        return _error(503, f"listing Claude sessions failed, so Cockpit cannot tell whether the session runs: {exc}")
+
     def user_only(request: Request) -> None:
         if request.state.me != "user":
             raise store.Forbidden(f"only {user_name()}, signed in on the page, can do this")
@@ -1194,6 +1638,14 @@ def create_app(
     @app.get("/healthz")
     def healthz() -> dict[str, bool]:
         return {"ok": True}
+
+    @app.get(MANIFEST_PATH)
+    def app_manifest() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "manifest.webmanifest",
+            media_type="application/manifest+json",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.get(auth.SIGN_IN_PATH)
     def sign_in() -> Response:
@@ -1219,7 +1671,7 @@ def create_app(
         retry = f"<p><a href='{auth.SIGN_IN_PATH}'>Try again</a>"
         if request.query_params.get("error"):
             response = _page("Sign-in cancelled", f"<h1>Sign-in cancelled</h1>{retry}", 400)
-        elif expected is None or not state or not hmac.compare_digest(expected[0], state) or not code:
+        elif expected is None or not state or not hmac.compare_digest(expected[0].encode(), state.encode()) or not code:
             response = _page("Sign-in expired", f"<h1>Sign-in expired or was not started here</h1>{retry}", 400)
         else:
             try:
@@ -1298,13 +1750,61 @@ def create_app(
 
     # Page
 
+    # Each page says which Cockpit sent it. Its Reload (UI-13) compares against this, not against the first answer it
+    # happens to get, which may already come from a newer Cockpit.
+    def with_version(page: str) -> str:
+        return page.replace("<head>", f'<head>\n  <meta name="cockpit-version" content="{version}">', 1)
+
+    # Built for each request rather than sent as a file: a file's ETag could answer 304 and keep an old version.
+    def plain_page(name: str) -> HTMLResponse:
+        return HTMLResponse(with_version((STATIC_DIR / name).read_text()), headers={"Cache-Control": "no-cache"})
+
+    # The helper pages also open in the layers over Cockpit's main page, so Cockpit's own pages may frame them.
+    def framed_page(name: str) -> HTMLResponse:
+        text = (STATIC_DIR / name).read_text()
+        if name in PART_PAGES:
+            tags = [part.page_tags[name] for part in built if name in part.page_tags]
+            text = with_part_tags(text, tags)
+            text = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', text)
+        return HTMLResponse(with_version(text), headers={
+            "Cache-Control": "no-cache", "Content-Security-Policy": FRAMED_BY_COCKPIT,
+        })
+
+    # The install's parts (parts.py). Their routes go in after Cockpit's own, at the end.
+    context = Context(
+        user_only=user_only,
+        framed_page=framed_page,
+        session_cache=session_cache,
+        claude_settings=settings.claude_settings,
+        db_path=settings.db_path,
+        unrecorded_paths=unrecorded_paths,
+        own_key_posts=own_key_posts,
+        origin=settings.origin,
+    )
+    built: list[Part] = [factory(context) for factory in parts]
+    for part in built:
+        unknown = sorted(set(part.page_tags) - set(PART_PAGES))
+        if unknown:
+            raise ValueError(f"a part has tags for pages that take none: {', '.join(unknown)}")
+    index_tags = [part.page_tags["index.html"] for part in built if "index.html" in part.page_tags]
+
     def cockpit_page(layout: str) -> HTMLResponse:
         # CodeMirror creates its own styles. A fresh style-only nonce permits
         # those without allowing inline scripts or arbitrary inline styles.
         nonce = secrets.token_urlsafe(24)
-        page = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', (STATIC_DIR / "index.html").read_text())
-        page = page.replace("__COCKPIT_STYLE_NONCE__", nonce).replace("<body>", f'<body data-layout="{layout}">', 1)
+        page = with_part_tags((STATIC_DIR / "index.html").read_text(), index_tags)
+        page = with_version(STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', page))
+        options = installed_parts.page_options()
+        marks = f'data-layout="{layout}"'
+        if options:
+            for name, value in options.marks.items():
+                marks += f" {name}" if value is None else f' {name}="{html.escape(value, quote=True)}"'
+            prefixes = html.escape(json.dumps(options.unrecorded_prefixes), quote=True)
+            marks += f' data-unrecorded-prefixes="{prefixes}"'
+        page = page.replace("__COCKPIT_STYLE_NONCE__", nonce).replace("<body>", f"<body {marks}>", 1)
         policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
+        if options and options.frame_origins:
+            policy += "; frame-src 'self' " + " ".join(options.frame_origins)
         return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
     # The Cockpit page with the list of items at its left (SPEC VIEW-26). The page from before it stays at /classic
@@ -1328,25 +1828,28 @@ def create_app(
     @app.get("/skills")
     @app.get("/skills/{name}")
     @app.get("/writing")
-    def spec_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "spec.html", headers={"Cache-Control": "no-cache"})
+    def spec_page() -> HTMLResponse:
+        return framed_page("spec.html")
 
     @app.get("/briefing")
-    def briefing_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "briefing.html", headers={"Cache-Control": "no-cache"})
+    def briefing_page() -> HTMLResponse:
+        return framed_page("briefing.html")
 
     @app.get("/usage")
-    def usage_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "usage.html", headers={"Cache-Control": "no-cache"})
+    def usage_page() -> HTMLResponse:
+        return framed_page("usage.html")
+
+    @app.get("/server")
+    def server_page() -> HTMLResponse:
+        return framed_page("server.html")
 
     # The Pages view also opens in the layer over Cockpit's main page (SPEC NEXT-47, `&overlay=1`), so Cockpit's own
     # pages may frame it. It names its files with the main page's tag, so the layer takes them from the browser's
     # cache, which already has most of them from the main page, and asks Cockpit only for the page itself.
     @app.get("/pages")
     def pages_page() -> HTMLResponse:
-        policy = SECURITY_HEADERS["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'")
-        page = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', (STATIC_DIR / "pages.html").read_text())
-        return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
+        page = with_version(STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', (STATIC_DIR / "pages.html").read_text()))
+        return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": FRAMED_BY_COCKPIT})
 
     # The emergency session (SPEC SESSION-21): a page and three calls that use no database, so they keep working
     # while the rest of the page is broken.
@@ -1376,7 +1879,7 @@ def create_app(
             return _error(400, "provider, model and effort go together")
         provider, model, effort = picks
         try:
-            emergency.send(body.session_id, body.count, body.text, provider, body.account, model, effort, settings.checkouts_dir)  # ty: ignore[invalid-argument-type]  # All three picks are set above.
+            emergency.send(body.session_id, body.count, body.text, provider, body.account, model, effort, body.speed, settings.checkouts_dir)  # ty: ignore[invalid-argument-type]  # All three picks are set above.
             return JSONResponse(emergency.view())
         except (LookupError, ValueError) as exc:
             return _error(400, str(exc))
@@ -1428,9 +1931,12 @@ def create_app(
         the session got past folds away under its own line (SPEC PERM-18). The session's own list (`cockpit permission
         list`) shows all three. A dialog that closed in its session stays a minute, marked closed, out of the Blocked
         count (PERM-23)."""
-        cards = permissions.open_requests(
+        return blocked_groups(permissions.open_requests(
             conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
-        )
+        ))
+
+    def blocked_groups(cards: list[dict]) -> dict[str, list[dict]]:
+        """The open requests by the list the page shows each in."""
         return {
             "permission_requests": [
                 card for card in cards if not card["held"] and not card["moved_past"] and not card["settled"]
@@ -1451,30 +1957,49 @@ def create_app(
         asking |= permissions.just_answered(conn, now, dialogs)
         return [session_id for session_id in waiting if session_id not in asking]
 
+    def opened_items(request: Request) -> set[int]:
+        """?opened=12,40: the items a part keeps off the main page that the page opened by their id."""
+        opened = request.query_params.get("opened", "")
+        if not re.fullmatch(r"(\d+(,\d+)*)?", opened):
+            raise store.Invalid(f"opened is a comma-separated list of item ids, not {opened!r}")
+        return {int(item_id) for item_id in opened.split(",") if item_id}
+
     @app.get("/api/listed")
-    def listed(conn: Conn) -> dict[str, Any]:
+    def listed(request: Request, conn: Conn) -> dict[str, Any]:
         """The ids of what the page lists in Next up, Blocked and waiting and the queue, in a fraction of the state's
         time: a page back from the background shows its cards again once none of them has gone, rather than
         "Updating…" until the whole state came (SPEC UI-60)."""
         now = datetime.now(UTC)
+        opened = opened_items(request)
+        hidden = installed_parts.hidden_items(conn)
         sessions = session_cache.snapshot(wait=False).sessions
         dialogs = store.open_dialogs(sessions)
-        blocked = blocked_lists(conn, now, dialogs)
+        # The requests without their cards' text, which takes most of the state's time to work out.
+        blocked = blocked_groups(permissions.open_rows(conn, now, dialogs))
         waiting = [session.session_id for session in store.at_dialogs(sessions)]
         return {
-            "steps": store.listed_steps(conn, now),
-            # The items the state lists: All work's (store.on_all_work).
+            "steps": store.listed_steps(conn, now, opened),
+            # All work, including items a part keeps off the main page only when opened by their id.
             "items": [
-                row["id"] for row in conn.execute("SELECT id, archived, stage, updated_at, done_at, pinned_at FROM items WHERE archived = 0")
-                if store.on_all_work(row, now)
+                row["id"] for row in db.rows(conn.execute(
+                    "SELECT id, archived, stage, updated_at, done_at, pinned_at FROM items WHERE archived = 0"
+                ).fetchall())
+                if store.on_all_work(row, now) and (row["id"] not in hidden or row["id"] in opened)
             ],
             **{key: [card["id"] for card in cards] for key, cards in blocked.items()},
             "codex_requests": [request["id"] for request in deliverer.codex.requests()] if deliverer.codex is not None else [],
             "waiting_sessions": dialog_waiters(conn, now, dialogs, waiting, blocked["permission_requests"]),
         }
 
+    # The pages other than the main one ask only this, to say when a newer Cockpit is running (SPEC UI-13).
+    @app.get("/api/version")
+    def running_version() -> dict[str, str]:
+        return {"version": version}
+
+    state_versions = state_sync.StateVersions()
+
     @app.get("/api/state")
-    def state(request: Request, conn: Conn) -> dict[str, Any]:
+    def state(request: Request, conn: Conn) -> Response:
         now = datetime.now(UTC)
         # A tab in the background asks with ?background=1: it keeps its cards current, but the user is not looking.
         if request.state.me == "user" and "background" not in request.query_params:
@@ -1482,13 +2007,16 @@ def create_app(
         listing = session_cache.snapshot(wait=False)
         sessions = listing.sessions
         dialogs = store.open_dialogs(sessions)
-        result = store.page_state(conn, request.state.me, sessions, listing.warnings, settings.checkouts_dir)
+        warnings = listing.warnings + schedules.warnings(conn)
+        result = store.page_state(conn, request.state.me, sessions, warnings, settings.checkouts_dir, opened_items(request))
         result |= blocked_lists(conn, now, dialogs)
         result["account_problems"] = [
             {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
         ]
         result["attach"] = settings.attach
-        result["goals_summary"] = history.goals_summary(conn, [goal["text"] for goal in result["goals"]])
+        result["goals_summary"] = history.goals_summary(
+            conn, [goal["text"] for goal in result["goals"] if goal["paused_at"] is None]
+        )
         result["projects"] = projects.listing(conn)
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
@@ -1498,7 +2026,8 @@ def create_app(
         # defaults, and the Claude accounts to pick from.
         result["session_options"] = {
             provider: {
-                "models": [{"name": name, "label": label} for name, label in config.SESSION_OPTIONS[provider]["models"]],
+                "models": [{"name": name, "label": label, "speeds": config.session_speeds(provider, name)}
+                           for name, label in config.SESSION_OPTIONS[provider]["models"]],
                 "efforts": config.SESSION_OPTIONS[provider]["efforts"],
                 "effort": config.SESSION_OPTIONS[provider]["effort"],
             }
@@ -1522,10 +2051,15 @@ def create_app(
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
         result["sweeps_paused"] = sweeper.paused(conn)
-        result["usage"] = usage.read(
+        # Sessions using a custom API server have no usage on the local subscription accounts.
+        claude_usage = {"accounts": [], "error": ""} if accounts.on_api_server(settings.claude_settings) else usage.read(
             settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
             running(sessions),
-        ) | {"codex": codex_index.weeks(now), "machine": machine.read()}
+        )
+        result["usage"] = claude_usage | {
+            "codex": codex_index.weeks(now),
+            "machine": machine.read() | {"tasks_now": resources.now_tasks(conn)},
+        }
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
@@ -1535,6 +2069,9 @@ def create_app(
             for row in store.not_dismissed(conn, spend_index.wrong_models(now, store.started_models(conn)))
         ]
         result["snoozed_warnings"] = store.snoozed_warnings(conn, now)
+        result["snooze_reads"] = store.snooze_reads(conn, now)
+        result["handed_warnings"] = store.handed_warnings(conn)
+        result["top_cards"] = top_cards.showing(conn, now)
         waiting = claude_sign_in.waiting()
         result["claude_sign_ins"] = [
             entry | {"waiting": entry["account"] in waiting} for entry in accounts.sign_ins(settings.claude_accounts, now)
@@ -1550,7 +2087,16 @@ def create_app(
             log.exception("emergency session: could not read it for the main page")
             result["emergency"] = None
         result["version"] = version
-        return result
+        for part in built:
+            fields = part.state(now, request.state.me == "user")
+            taken = sorted(fields.keys() & result.keys())
+            if taken:
+                raise ValueError(f"a part's state fields are already in the state: {', '.join(taken)}")
+            result |= fields
+        since = request.headers.get("x-cockpit-since")
+        if since or request.headers.get("x-cockpit-sync") == "1":
+            return state_versions.response(result, since, request.state.me)
+        return JSONResponse(result)
 
     @app.get("/api/items")
     def get_item(conn: Conn, key: Annotated[str, Query(min_length=1)]) -> dict[str, Any]:
@@ -1566,13 +2112,22 @@ def create_app(
         fields = body.model_dump(exclude_unset=True)
         store.check_agent_title(fields, request.state.actor)
         store.check_agent_waiting(fields, request.state.actor)
+        stored = conn.execute("SELECT id, key, title FROM items WHERE key = ?", (fields["key"],)).fetchone()
+        store.refuse_long_stored_title(stored, fields, request.state.actor)
         return store.upsert_item(conn, fields, request.state.actor)
+
+    # Two items that are one task become one (SPEC NEXT-55); held while the user is on a step of either.
+    @app.post("/api/items/merge")
+    def merge_items(body: ItemMerge, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.merge_item(conn, body.side, body.into, body.note, request.state.actor)
 
     @app.patch("/api/items/{item_id}")
     def patch_item(item_id: int, body: ItemFields, request: Request, conn: Conn) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
         store.check_agent_title(fields, request.state.actor)
         store.check_agent_waiting(fields, request.state.actor)
+        stored = conn.execute("SELECT id, key, title FROM items WHERE id = ?", (item_id,)).fetchone()
+        store.refuse_long_stored_title(stored, fields, request.state.actor)
         return store.patch_item(conn, item_id, fields, request.state.actor)
 
     @app.get("/api/items/{item_id}/history")
@@ -1585,9 +2140,10 @@ def create_app(
     @app.post("/api/items/add", dependencies=[Depends(user_only)])
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a to-do")
-        start = {"provider": body.provider, "model": body.model, "effort": body.effort, "account": body.account}
+        start = {"provider": body.provider, "model": body.model, "effort": body.effort, "account": body.account, "speed": body.speed}
         return store.add_item(
-            conn, body.text, body.part.model_dump() if body.part else None, body.pinned, start, body.fire_and_forget
+            conn, body.text, body.part.model_dump() if body.part else None, body.pinned, start, body.fire_and_forget,
+            body.priority,
         )
 
     # More words for a to-do the user added (SPEC CONTROL-18): they join its text and go to its session. A session
@@ -1595,7 +2151,7 @@ def create_app(
     @app.post("/api/items/{item_id}/add-more", dependencies=[Depends(user_only)])
     def add_more(item_id: int, body: ItemAddMore, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         try:
-            added = store.add_more(conn, item_id, body.text, settings.checkouts_dir)
+            added = store.add_more(conn, item_id, body.text, body.images, settings.checkouts_dir)
         except store.Conflict:
             first = conn.execute(
                 "SELECT new_cwd FROM messages WHERE item_id = ? AND author = 'user' AND new_cwd IS NOT NULL"
@@ -1603,7 +2159,7 @@ def create_app(
             if first is None:
                 raise
             deliverer.wait_for_start(first[0])
-            added = store.add_more(conn, item_id, body.text, settings.checkouts_dir)
+            added = store.add_more(conn, item_id, body.text, body.images, settings.checkouts_dir)
         message = added["message"]
         if message is not None and not message.get("joined"):
             background.add_task(deliverer.send, message["id"])
@@ -1634,13 +2190,31 @@ def create_app(
     def remove_item_image(image_id: int, request: Request, conn: Conn) -> dict[str, Any]:
         return store.remove_item_image(conn, image_id, request.state.actor)
 
-    def page_out(page: dict[str, Any]) -> dict[str, Any]:
-        return page | {"url": f"{settings.origin}/pages/{page['id']}"}
+    # A session sees that a page is public, never its link, so a session can't pass the link on. The token leaves only
+    # inside the link, for the user, who asks for it with `link`.
+    def page_out(page: dict[str, Any], link: bool = False) -> dict[str, Any]:
+        token = page["public_token"]
+        # `public`: someone besides the user can open the page at its link (SPEC API-8).
+        public = page["access"] != "me" and token is not None
+        fields = {key: value for key, value in page.items() if key != "public_token"}
+        return fields | {
+            "url": f"{settings.origin}/pages/{page['id']}",
+            "public": public,
+            # Sharing a page again brings back a link sent before, so Share says so.
+            "link_kept": token is not None and not public,
+            "public_url": f"{settings.public_origin}/p/{token}" if link and public and settings.public_origin else None,
+            # Whom the user shared it with stays between Cockpit and the user.
+            "people": page["people"] if link else None,
+        }
 
     # Every page on every item, open or closed, for the Pages tab (SPEC API-4).
     @app.get("/api/pages")
-    def list_pages(conn: Conn) -> dict[str, Any]:
-        return {"pages": [page_out(page) for page in store.all_pages(conn, datetime.now(UTC))]}
+    def list_pages(request: Request, conn: Conn) -> dict[str, Any]:
+        link = request.state.me == "user"
+        return {
+            "pages": [page_out(page, link) for page in store.all_pages(conn, datetime.now(UTC))],
+            "public_pages": bool(settings.public_origin),
+        }
 
     @app.post("/api/items/{item_id}/pages")
     def add_item_page(item_id: int, body: PageIn, request: Request, conn: Conn) -> dict[str, Any]:
@@ -1653,6 +2227,157 @@ def create_app(
     @app.delete("/api/item-pages/{page_id}")
     def remove_item_page(page_id: int, request: Request, conn: Conn) -> dict[str, Any]:
         return page_out(store.remove_item_page(conn, page_id, request.state.actor))
+
+    def sharing_allowed() -> None:
+        if local:
+            raise store.Conflict("local mode answers only this computer, so a shared link would reach nobody")
+        if not settings.public_origin:
+            raise store.Conflict("sharing is off: set public_origin in the setup file to turn it on")
+
+    # Who can open a page at its link (SPEC API-5, API-7, API-8). Only the user shares, on the page, at the version they
+    # are reading; an agent may only choose 'me', which stops the sharing.
+    @app.put("/api/item-pages/{page_id}/sharing")
+    def set_page_sharing(page_id: int, body: SharingIn, request: Request, conn: Conn) -> dict[str, Any]:
+        if body.access != "me" or body.people is not None:
+            user_only(request)
+            sharing_allowed()
+        page = store.set_page_sharing(conn, page_id, body.access, body.revision, body.people, request.state.actor)
+        return page_out(page, link=request.state.me == "user")
+
+    # Before the Share menu, the page made itself public here; it stays for anything that still asks this way.
+    @app.post("/api/item-pages/{page_id}/public")
+    def publish_item_page(page_id: int, body: PublishIn, request: Request, conn: Conn) -> dict[str, Any]:
+        user_only(request)
+        sharing_allowed()
+        return page_out(store.set_page_sharing(conn, page_id, "anyone", body.revision, None, request.state.actor),
+                        link=True)
+
+    # Stopping is the safe direction, so an agent can do it too (`cockpit page unpublish`).
+    @app.delete("/api/item-pages/{page_id}/public")
+    def unpublish_item_page(page_id: int, request: Request, conn: Conn) -> dict[str, Any]:
+        page = store.set_page_sharing(conn, page_id, "me", None, None, request.state.actor)
+        return page_out(page, link=request.state.me == "user")
+
+    # New link ends the old link for good. Only the user asks, since the answer holds the new link.
+    @app.post("/api/item-pages/{page_id}/public/new-link")
+    def renew_public_link(page_id: int, request: Request, conn: Conn) -> dict[str, Any]:
+        user_only(request)
+        return page_out(store.renew_public_link(conn, page_id, request.state.actor), link=True)
+
+    def on_public_host(request: Request) -> bool:
+        return bool(public_host) and request.headers.get("host", "").lower() == public_host
+
+    visitor_key = auth.visitor_key(key)
+    # Lax, so the cookie comes along when Google sends the visitor back and when they open a link from an email. A page's
+    # own requests carry none: the page runs sandboxed in an origin of its own.
+    visitor_cookie_attributes = "Path=/; Secure; HttpOnly; SameSite=Lax"
+
+    def gone() -> Response:
+        return PlainTextResponse(PUBLIC_PAGE_GONE, status_code=404, headers={"Cache-Control": "no-store"})
+
+    def door(title: str, body_html: str, status: int) -> HTMLResponse:
+        """The public host's own small page: sign in, or not on the list. It names no page."""
+        return HTMLResponse(
+            f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            f"<meta name=robots content='noindex'><title>{html.escape(title)}</title><style>{PUBLIC_DOOR_STYLE}</style>"
+            f"<main>{body_html}</main>",
+            status_code=status,
+            # same-origin rather than no-referrer, so the Sign out form sends its real Origin, which the public
+            # host checks; a no-referrer form post sends "Origin: null".
+            headers={"Content-Security-Policy": PUBLIC_DOOR_CSP, "Cache-Control": "no-store",
+                     "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "same-origin"},
+        )
+
+    def admits(people: list[str], email: str) -> bool:
+        listed = {auth.canonical_email(person) for person in [*people, settings.email]}
+        return auth.canonical_email(email) in listed
+
+    # Open to whoever the page is shared with, on the public host only. It answers with the page's HTML and nothing
+    # about the item it sits on. A page shared with specific people first asks the visitor to sign in with Google.
+    @app.api_route("/p/{token}", methods=["GET", "HEAD"])
+    def show_public_page(token: str, request: Request, conn: Conn) -> Response:
+        page = store.shared_page(conn, token) if on_public_host(request) else None
+        if page is None:
+            return gone()
+        if page["access"] == "people":
+            email = auth.visitor_cookie_email(request.cookies.get(auth.VISITOR_COOKIE), visitor_key, time.time())
+            sign_in = f"/p/{token}/sign-in"
+            if email is None:
+                return door("Sign in to open this page", (
+                    "<h1>This page is shared with specific people</h1>"
+                    "<p>Sign in with your Google account to open it.</p>"
+                    f"<a class=go href='{sign_in}'>Sign in with Google</a>"
+                ), 401)
+            if not admits(page["people"], email):
+                return door("Not shared with this account", (
+                    "<h1>This page isn't shared with you</h1>"
+                    f"<p>You're signed in as {html.escape(email)}. Ask whoever sent the link to add this address,"
+                    " or sign in with another account.</p>"
+                    f"<a class=go href='{sign_in}'>Use another account</a>"
+                    f"<form method=post action='{PUBLIC_SIGN_OUT_PATH}'><button>Sign out</button></form>"
+                ), 403)
+        return HTMLResponse(page["html"], headers={
+            "Content-Security-Policy": PUBLIC_PAGE_CSP, "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow",
+        })
+
+    @app.get("/p/{token}/sign-in")
+    def visitor_sign_in(token: str, request: Request, conn: Conn) -> Response:
+        page = store.shared_page(conn, token) if on_public_host(request) and settings.google else None
+        if page is None or page["access"] != "people":
+            return gone()
+        assert settings.google is not None
+        start = auth.start_visitor_sign_in(settings.google, settings.public_origin, token)
+        response = RedirectResponse(start.redirect_url, status_code=303)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Set-Cookie"] = (
+            f"{auth.VISITOR_SIGN_IN_COOKIE}={start.cookie_value}; Max-Age={auth.SIGN_IN_MAX_AGE}; "
+            f"{visitor_cookie_attributes}"
+        )
+        return response
+
+    @app.get(auth.VISITOR_CALLBACK_PATH)
+    def visitor_callback(request: Request) -> Response:
+        if not on_public_host(request) or settings.google is None:
+            return gone()
+        expected = auth.parse_visitor_sign_in_cookie(request.cookies.get(auth.VISITOR_SIGN_IN_COOKIE))
+        state = request.query_params.get("state", "")
+        code = request.query_params.get("code", "")
+        clear = f"{auth.VISITOR_SIGN_IN_COOKIE}=; Max-Age=0; {visitor_cookie_attributes}"
+        again = "<p>Open the link you were sent again to try once more.</p>"
+        if request.query_params.get("error"):
+            response = door("Sign-in cancelled", f"<h1>Sign-in cancelled</h1>{again}", 400)
+        elif expected is None or not state or not hmac.compare_digest(expected[0].encode(), state.encode()) or not code:
+            response = door("Sign-in expired", f"<h1>Sign-in expired or was not started here</h1>{again}", 400)
+        else:
+            email = None
+            try:
+                claims = auth.id_token_claims(settings.exchange(
+                    settings.google, code, settings.public_origin + auth.VISITOR_CALLBACK_PATH, expected[1]
+                ))
+            except auth.SignInError as exc:
+                log.error("a visitor's sign-in failed: %s", exc)
+            else:
+                email = auth.visitor_email(claims, settings.google.client_id, time.time(), settings.email)
+            if email is None:
+                response = door("Sign-in failed", f"<h1>Google couldn't confirm your address</h1>{again}", 502)
+            else:
+                expires = int(time.time()) + auth.VISITOR_MAX_AGE
+                response = RedirectResponse(f"/p/{expected[2]}", status_code=303)
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Set-Cookie"] = (
+                    f"{auth.VISITOR_COOKIE}={auth.visitor_cookie_value(visitor_key, email, expires)}; "
+                    f"Max-Age={auth.VISITOR_MAX_AGE}; {visitor_cookie_attributes}"
+                )
+        response.headers.append("Set-Cookie", clear)
+        return response
+
+    @app.post(PUBLIC_SIGN_OUT_PATH)
+    def visitor_sign_out(request: Request) -> Response:
+        if not on_public_host(request):
+            return gone()
+        response = door("Signed out", "<h1>Signed out</h1><p>Open the link you were sent to sign in again.</p>", 200)
+        response.headers["Set-Cookie"] = f"{auth.VISITOR_COOKIE}=; Max-Age=0; {visitor_cookie_attributes}"
+        return response
 
     @app.get("/pages/{page_id}")
     def show_item_page(page_id: int, conn: Conn) -> HTMLResponse:
@@ -1719,13 +2444,19 @@ def create_app(
             fields["answers"] = [
                 {"text": answer, "closes": False} if isinstance(answer, str) else answer for answer in fields["answers"]
             ]
+        if fields["need"].startswith(connector_signin.NEED_PREFIX):
+            raise store.Invalid("a sign-in step comes from `cockpit signin start`, which makes its link")
         if fields.get("permission") is not None:
             wanted = fields["permission"]
             wanted["rule"] = permissions.check_rule(wanted["list"], wanted["rule"])
         # One transaction, so a hand-off cannot land between the check and the put.
         with db.transaction(conn):
             actor = request.state.actor
+            stored = conn.execute("SELECT id, key, title FROM items WHERE id = ?", (fields["item_id"],)).fetchone()
+            store.refuse_long_stored_title(stored, {}, actor)
             store.refuse_answer_elsewhere(conn, fields, actor)
+            store.refuse_second_card(conn, fields, actor)
+            store.refuse_unexplained_rewrite(conn, fields, actor)
             closes = store.last_handed_step(conn, fields, actor)
             put = store.upsert_step(conn, fields, actor)
             if closes is None:
@@ -1742,8 +2473,8 @@ def create_app(
     def hand_off(step_id: int, body: HandOff, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "handed off a step")
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
-                  "model": body.model, "effort": body.effort, "account": body.account}
-        return store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
+                  "model": body.model, "effort": body.effort, "account": body.account, "speed": body.speed}
+        return store.hand_off_step(conn, step_id, body.text, target, body.images, settings.checkouts_dir)
 
     # A secret for the step's session (SPEC MSG-15): its value goes to a file of its own, and the step goes to the
     # session with a message that says only where the file is. It goes at once: Take back could not unwrite the file.
@@ -1751,7 +2482,7 @@ def create_app(
     def hand_secret(step_id: int, body: SecretIn, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "handed off a step")
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
-                  "model": body.model, "effort": body.effort, "account": body.account}
+                  "model": body.model, "effort": body.effort, "account": body.account, "speed": body.speed}
         # The value is written before the hand-off and takes the secret's name inside its transaction: a write that
         # fails leaves no message, and a hand-off or commit that fails leaves the secret of that name as it was.
         with secret_files.staged(settings.secrets_dir, body.name, body.value) as secret, db.transaction(conn):
@@ -1763,10 +2494,38 @@ def create_app(
         background.add_task(deliverer.send, message["id"])
         return store.get_message(conn, message["id"])
 
+    # A connector sign-in (SPEC SESSION-25): a session asks for one, and the user finishes it on the card.
+    @app.post("/api/signins")
+    def start_signin(body: SigninStart, request: Request, conn: Conn) -> dict[str, Any]:
+        session_only(request)
+        account = next((each for each in settings.claude_accounts if each.name == body.account), None)
+        if account is None:
+            names = ", ".join(each.name for each in settings.claude_accounts)
+            raise store.Invalid(f"no Claude account {body.account!r}; Cockpit has {names}")
+        item = conn.execute("SELECT id FROM items WHERE key = ?", (body.item_key,)).fetchone()
+        if item is None:
+            raise store.NotFound(f"no item with key {body.item_key}")
+        return connector_signin.start(
+            conn, settings.signins_dir, account, body.server, item["id"], body.why, body.session_id, request.state.actor
+        )
+
+    @app.post("/api/steps/{step_id}/signin", dependencies=[Depends(user_only)])
+    def finish_signin(step_id: int, body: SigninFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "handed off a step")
+        done = connector_signin.finish_step(
+            conn, settings.signins_dir, settings.claude_accounts, settings.checkouts_dir, step_id, body.address
+        )
+        if "message" in done:
+            store.release_held(conn)
+            background.add_task(deliverer.send, done["message"]["id"])
+        return done
+
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "ran a step's command")
-        run, message = commands.start(conn, step_id, body.command, body.cwd, body.session_id, settings.checkouts_dir)
+        run, message = commands.start(
+            conn, step_id, body.command, body.cwd, body.session_id, body.start(), settings.checkouts_dir
+        )
         deliverer.start(
             f"command-run-{run['id']}",
             commands.execute, settings.db_path, settings.checkouts_dir, run["id"], message["id"], deliverer.send,
@@ -1777,8 +2536,8 @@ def create_app(
     def allow_step_permission(step_id: int, body: StepAllow, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "allowed a step's permission")
         message = permissions.allow_step(
-            conn, settings.claude_settings, settings.checkouts_dir, step_id, body.model_dump(exclude={"session_id"}),
-            body.session_id,
+            conn, settings.claude_settings, settings.checkouts_dir, step_id, {"list": body.list, "rule": body.rule},
+            body.session_id, body.start(),
         )
         background.add_task(deliverer.send, message["id"])
         return message
@@ -1796,19 +2555,30 @@ def create_app(
         pressed = request.state.arrived - timedelta(milliseconds=body.ago_ms)
         return store.pause_timer_at(conn, step_id, pressed, body.start_press)
 
-    # A snooze time the user typed (SPEC VIEW-29): Claude reads the words as a time, which the page then snoozes the
-    # step until. Reading changes nothing.
-    @app.post("/api/snooze/read", dependencies=[Depends(user_only)])
-    def read_snooze_words(body: SnoozeWords) -> dict[str, str]:
+    # A snooze time the user typed (SPEC VIEW-29). The snooze holds a stand-in time at once; this reads the words with
+    # the user's coming week of events, after the response, and moves the snooze to that time or wakes the target.
+    def snooze_by_words(
+        conn: sqlite3.Connection, target: str, words: SnoozeWords, until: str, background: BackgroundTasks
+    ) -> None:
+        started = datetime.now(UTC)
+        read_id = store.start_snooze_read(conn, target, words.text, until, started)
+        background.add_task(read_snooze_words, target, read_id, words, started)
+
+    def read_snooze_words(target: str, read_id: str, words: SnoozeWords, started: datetime) -> None:
+        reason = ""
         try:
-            zone = ZoneInfo(body.tz)
-        except (ZoneInfoNotFoundError, ValueError) as error:
-            raise store.Invalid(f"unknown time zone {body.tz!r}; send an IANA name like Europe/Amsterdam") from error
-        try:
-            at = snooze_words.read(body.text, zone, datetime.now(UTC))
+            at = snooze_words.read(words.text, ZoneInfo(words.tz), started, installed_parts.calendar(started))
+            until = at.strftime("%Y-%m-%dT%H:%M:%SZ")
         except snooze_words.Unread as exc:
-            raise store.Invalid(str(exc)) from exc
-        return {"until": at.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            until, reason = None, str(exc)
+        except Exception:
+            log.exception("reading the snooze words %r failed", words.text)
+            until, reason = None, "Cockpit could not read the time"
+        conn = db.connect(settings.db_path)
+        try:
+            store.settle_snooze_read(conn, target, read_id, until, reason, datetime.now(UTC))
+        finally:
+            conn.close()
 
     # The user opened, pressed or started answering a queued step: it keeps its place (SPEC NEXT-16).
     @app.post("/api/steps/{step_id}/hold", dependencies=[Depends(user_only)])
@@ -1824,6 +2594,11 @@ def create_app(
     def answer_away(step_id: int, body: AwayAnswer, conn: Conn) -> dict[str, Any]:
         return store.answer_away(conn, step_id, body.question, body.add)
 
+    # Undo of Return: the time without activity counts after all, as Add would have counted it.
+    @app.post("/api/steps/{step_id}/timer/answer/undo", dependencies=[Depends(user_only)])
+    def undo_away_return(step_id: int, body: AwayReturned, conn: Conn) -> dict[str, Any]:
+        return store.undo_away_return(conn, step_id, body.question)
+
     @app.post("/api/items/{item_id}/time", dependencies=[Depends(user_only)])
     def set_item_time(item_id: int, body: ItemTime, conn: Conn) -> dict[str, Any]:
         return store.set_item_time(conn, item_id, body.seconds)
@@ -1836,8 +2611,10 @@ def create_app(
     # own, and the user's one press completes the ones left ticked, each as its Task done would, from its finish
     # step (`store.finish_step_for`). One transaction holds the press: a task that changed since the session listed
     # it (closed, or gone) is refused in its own savepoint and the others still close, and any other failure closes
-    # none. Once one closes, the step is done, and its session hears what closed and what stayed open. Undo is each
-    # item's reopen route, then the step's.
+    # none. Once one closes, the step is done, and its session hears what closed and what stayed open. On a finish
+    # step (need `complete…`) the list is the card's one close key: the press also completes the step's own task,
+    # last, even with nothing ticked, and that finish closes the step and tells its session; when it fails, nothing
+    # closes. Undo is each item's reopen route, then the step's; on a finish step the own task's reopen restores it.
     @app.post("/api/steps/{step_id}/close-tasks", dependencies=[Depends(user_only)])
     def close_tasks(step_id: int, body: StepCloseTasks, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "completed tasks a session listed")
@@ -1848,6 +2625,8 @@ def create_app(
             if step["status"] != "open" or step["withdrawn_at"]:
                 raise store.Conflict(f"step {step_id} is not open")
             whys = {entry["item_id"]: entry["why"] for entry in step["closes"] or []}
+            if not body.item_ids and not rank.finishing(step):
+                raise store.Invalid(f"step {step_id} closes only the tasks it lists; tick at least one")
             for item_id in body.item_ids:
                 if item_id not in whys:
                     raise store.Invalid(f"step {step_id} does not list item {item_id}")
@@ -1855,12 +2634,19 @@ def create_app(
                     with db.transaction(conn):
                         finishing = store.finish_step_for(conn, item_id, whys[item_id], step["prepared_by"])
                         seen = store.target_session(conn, item_id, finishing)
-                        finish(conn, item_id, finishing, "complete", None, "", whys[item_id], seen, background)
+                        finish(conn, item_id, finishing, "complete", None, "", [], whys[item_id], seen, background)
                 except (store.Conflict, store.Invalid, store.NotFound) as error:
                     refused.append({"item_id": item_id, "error": str(error)})
                 else:
                     finished.append(item_id)
-            if finished:
+            if rank.finishing(step):
+                # The own task's finish closes the step and tells its session (`finish_text`), and its reopen is
+                # the Undo; each listed task's session heard of its own close.
+                seen = store.target_session(conn, step["item_id"], step_id)
+                finish(conn, step["item_id"], step_id, "complete", None, "", [], "", seen, background)
+                finished.append(step["item_id"])
+                step = store.get_step(conn, step_id)
+            elif finished:
                 step = store.step_action(conn, step_id, "done", {}, "user")
                 session_id = store.target_session(conn, step["item_id"], step_id)
                 if session_id is not None:
@@ -1880,6 +2666,9 @@ def create_app(
     ) -> dict[str, Any]:
         fields = body.model_dump(exclude_unset=True)
         seen = fields.pop("session_id", None)
+        fields.pop("words", None)
+        if body.words is not None and (action != "snooze" or body.until is None or request.state.actor != "user"):
+            raise store.Invalid("words come only with the user's snooze to a stand-in time")
         user_done = action == "done" and request.state.actor == "user"
         session_id = None
         # One transaction: Done resolves the step's session, refuses when it is no longer the one the page showed,
@@ -1891,6 +2680,11 @@ def create_app(
                 if "session_id" in body.model_fields_set and not store.is_read(current):
                     store.check_seen_target(step_id, session_id, seen)
             step = store.step_action(conn, step_id, action, fields, request.state.actor)
+            if request.state.actor == "user":
+                if body.words is not None:
+                    snooze_by_words(conn, f"step:{step_id}", body.words, step["snoozed_until"], background)
+                else:
+                    store.forget_snooze_read(conn, f"step:{step_id}", datetime.now(UTC))
         # Done on a result to read (need `read:…`, VIEW-16) closes only that step: the item's work goes on.
         if user_done and not store.is_read(step):
             step["session_end"] = archive_after_done(conn, step, session_id, background)
@@ -1913,7 +2707,8 @@ def create_app(
         conn: sqlite3.Connection, step: dict[str, Any], session_id: str | None, background: BackgroundTasks
     ) -> dict[str, Any] | None:
         session = deliverer.lookup(session_id) if session_id else None
-        if session is None or session.name in store.SWEEP_SESSION_NAMES:
+        if (session is None or session.name in store.SWEEP_SESSION_NAMES
+                or installed_parts.is_standing(session.session_id)):
             return None
         name = store.shown_session_names(conn, [session])[session.session_id]
         # The count and the archive in one transaction, so a step put between them keeps the session.
@@ -1933,16 +2728,18 @@ def create_app(
     # A closing answer (`answer`) or the last message typed before Task done (`note`) goes to the session as the
     # user's message and waits for Take back like a hand-off; the page releases it. Undo is the reopen route.
     def finish(
-        conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, note: str, reason: str,
-        seen_session: str | None, background: BackgroundTasks,
+        conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, note: str,
+        images: list[int], reason: str, seen_session: str | None, background: BackgroundTasks,
     ) -> dict[str, Any]:
         session_id = store.target_session(conn, item_id, step_id)
         store.check_seen_target(step_id, session_id, seen_session)
         session = deliverer.lookup(session_id) if session_id else None
-        if session is not None and session.name in store.SWEEP_SESSION_NAMES:
+        if session is not None and (
+            session.name in store.SWEEP_SESSION_NAMES or installed_parts.is_standing(session.session_id)
+        ):
             session = None
         finished = store.finish_item(
-            conn, item_id, step_id, how, answer, note, reason, seen_session, session, settings.checkouts_dir,
+            conn, item_id, step_id, how, answer, note, images, reason, seen_session, session, settings.checkouts_dir,
         )
         if finished["send"] is not None:
             background.add_task(deliverer.send, finished["send"]["id"])
@@ -1952,9 +2749,12 @@ def create_app(
     @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
     def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
-        return finish(conn, item_id, body.step_id, body.how, body.answer, body.note, body.reason, body.session_id, background)
+        return finish(
+            conn, item_id, body.step_id, body.how, body.answer, body.note, body.images, body.reason, body.session_id,
+            background,
+        )
 
-    # Reopen on a finished task (SPEC CONTROL-29): back to Busy as a message would take it, with no words to write.
+    # Reopen on a finished task (SPEC CONTROL-33): back to Busy as a message would take it, with no words to write.
     @app.post("/api/items/{item_id}/take-up", dependencies=[Depends(user_only)])
     def take_up_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "reopened a task")
@@ -1963,7 +2763,7 @@ def create_app(
             background.add_task(deliverer.send, reopened["send"]["id"])
         return reopened
 
-    # A session reopens a completed task it must still post on, with no step for the user (SPEC CONTROL-29).
+    # A session reopens a completed task it must still post on, with no step for the user (SPEC CONTROL-33).
     @app.post("/api/items/{item_id}/agent-reopen", dependencies=[Depends(session_only)])
     def agent_reopen_item(item_id: int, body: ItemReopen, request: Request, conn: Conn) -> dict[str, Any]:
         return store.reopen_by_agent(conn, item_id, request.state.actor, body.why)
@@ -1985,11 +2785,11 @@ def create_app(
         sweeper.resume(conn, "added a goal")
         return store.add_goal(conn, body.text)
 
-    # The whole list as the user wrote it in the Priorities box, one goal per line (UI-65).
+    # The whole list as the user left it in the Priorities editor, in order, each goal holding or paused (UI-65).
     @app.put("/api/goals", dependencies=[Depends(user_only)])
     def set_goals(body: GoalsIn, conn: Conn) -> list[dict[str, Any]]:
         sweeper.resume(conn, "changed their goals")
-        return store.set_goals(conn, body.texts)
+        return store.set_goals(conn, [(goal.id, goal.text, goal.paused) for goal in body.goals])
 
     @app.put("/api/goals/{goal_id}", dependencies=[Depends(user_only)])
     def reword_goal(goal_id: int, body: GoalIn, conn: Conn) -> dict[str, Any]:
@@ -2040,7 +2840,7 @@ def create_app(
             earlier = permissions.earlier_call(calls, label, Path.home())
         return permissions.report(
             conn, request.state.actor, body.kind, body.session_id, body.cwd, body.tool_name, body.tool_input,
-            body.tool_use_id, body.reason, asked_by, earlier, settings.checkouts_dir,
+            body.tool_use_id, body.reason, asked_by, earlier, Path.home(),
         )
 
     @app.get("/api/permissions/requests/{request_id}")
@@ -2136,10 +2936,17 @@ def create_app(
             )
             if body.from_session is not None:
                 message = store.mark_sender(conn, message["id"], body.from_session)
+            message = store.attach_message_images(conn, message, body.images)
             if request.state.me == "user" and message["item_id"] is not None:
                 store.reopen_for_message(conn, message["item_id"])
         background.add_task(deliverer.send, message["id"])
         return message
+
+    def copyable_session(session_id: str) -> Session:
+        """A session Ask or Fork may copy; standing sessions keep their conversation in their own terminal."""
+        if installed_parts.is_standing(session_id):
+            raise store.Invalid(installed_parts.standing().copy_refusal)
+        return listed_session(session_id)
 
     def listed_session(session_id: str) -> Session:
         found = next((entry for entry in session_cache.snapshot(wait=True).sessions if entry.session_id == session_id), None)
@@ -2151,7 +2958,7 @@ def create_app(
     # question and answer then go to the session (SPEC MSG-11).
     @app.post("/api/items/{item_id}/ask", dependencies=[Depends(user_only)])
     def ask(item_id: int, body: AskIn, conn: Conn) -> dict[str, Any]:
-        session = listed_session(body.session_id)
+        session = copyable_session(body.session_id)
         chat = sidechat.ask(conn, item_id, body.step_id, session, body.text)
         threading.Thread(
             target=sidechat.answer,
@@ -2165,7 +2972,7 @@ def create_app(
     @app.post("/api/items/{item_id}/fork", dependencies=[Depends(user_only)])
     def fork(item_id: int, body: ForkIn, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "forked a session")
-        session = listed_session(body.session_id)
+        session = copyable_session(body.session_id)
         if session.provider != "claude":
             raise store.Invalid("Fork copies a Claude session; this one runs on Codex")
         forked = store.fork(conn, item_id, session.session_id, session.cwd, body.text, settings.checkouts_dir)
@@ -2193,10 +3000,13 @@ def create_app(
         return message
 
     # A message that waits for its session's turn to end goes now: the session stops and resumes with it (SPEC MSG-3).
+    # One that waits for a place among the working sessions goes past the limit, and no session stops (SPEC SESSION-23).
     @app.post("/api/messages/{message_id}/send-now", dependencies=[Depends(user_only)])
     def send_now(message_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         message = store.send_now_message(conn, message_id)
-        background.add_task(deliverer.restart, message_id)
+        background.add_task(
+            deliverer.restart if message["capacity_since"] is None else deliverer.send_past_limit, message_id
+        )
         return message
 
     # The page's notice with Take back after a hand-off is gone (SPEC MSG-8): the message stops waiting for Take
@@ -2246,6 +3056,8 @@ def create_app(
         session = deliverer.lookup(session_id)
         if session is None:
             raise store.NotFound(f"no Claude session {session_id} on this machine")
+        if installed_parts.is_standing(session.session_id):
+            raise store.Conflict(installed_parts.standing().keeps)
         message = store.restart_message(conn, session, settings.checkouts_dir, store.restart_text(session))
         background.add_task(deliverer.restart, message["id"])
         return message
@@ -2294,12 +3106,13 @@ def create_app(
     # Signing a Claude account in again from the page (SPEC UI-40): Claude's link, then the code it shows.
     @app.post("/api/claude/{name}/sign-in", dependencies=[Depends(user_only)])
     def claude_start(name: str) -> dict[str, str]:
-        return claude_sign_in.start(claude_account(name))
+        account = claude_account(name)
+        return claude_sign_in.start(account.name, [*accounts.claude_env(account), *settings.claude, "auth", "login", "--claudeai"])
 
     @app.post("/api/claude/{name}/code", dependencies=[Depends(user_only)])
     def claude_code(name: str, body: ClaudeCode) -> dict[str, Any]:
         account = claude_account(name)
-        claude_sign_in.finish(account, body.attempt, body.code)
+        claude_sign_in.finish(account.name, body.attempt, body.code)
         return {"account": account.name, "signed_out": accounts.signed_out(account, datetime.now(UTC))}
 
     def claude_account(name: str) -> Account:
@@ -2312,10 +3125,25 @@ def create_app(
     @app.post("/api/codex/{folder}/sign-in", dependencies=[Depends(user_only)])
     def codex_start(folder: str, conn: Conn) -> dict[str, bool]:
         home = codex_home(folder)
+        if codex.on_own_provider(home):
+            raise store.Invalid(f"Codex in {folder} uses a custom model provider; sign in with that provider")
         address = codex.email(home)
         codex_login.remember(conn, folder, address)
-        codex_sign_in.start(home, address or codex_login.held(conn).get(folder, ""), datetime.now(UTC))
+        codex_sign_in.start(home.name, [settings.codex, "login", "--device-auth"], {"CODEX_HOME": str(home)},
+                            address or codex_login.held(conn).get(folder, ""), datetime.now(UTC))
         return {"ok": True}
+
+    # The Server page (SPEC TRACK-16): processor time and memory per task and part over the last day, week or month,
+    # what runs now, and every recorded day's totals.
+    @app.get("/api/resources")
+    def get_resources(conn: Conn, span: Annotated[Literal["day", "week", "month"], Query(alias="range")]) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        zone = config.setup().timezone
+        return {
+            **resources.report(conn, span, now, zone, os.cpu_count() or 1, resources.memory_total_mb()),
+            "now": resources.now_tasks(conn),
+            "daily": resources.daily(conn, now, zone),
+        }
 
     @app.post("/api/codex/{folder}/keep", dependencies=[Depends(user_only)])
     def codex_keep(folder: str, conn: Conn) -> dict[str, bool]:
@@ -2346,27 +3174,81 @@ def create_app(
         preference = accounts.preference(conn, now)
         return {"account": preference and preference.account, "until": preference and preference.until.isoformat()}
 
-    # The user's close on a wrong-model banner: it stays away until the session answers on that model again (SESSION-20).
+    # The user's close on a wrong-model banner: it stays away while the session stays on that model (SESSION-20).
     @app.post("/api/wrong-models/dismiss", dependencies=[Depends(user_only)])
     def dismiss_wrong_model(body: WrongModelDismissal, conn: Conn) -> dict[str, Any]:
-        store.dismiss_wrong_model(
-            conn, body.session_id, body.model, body.calls, datetime.now(UTC), spend.WRONG_MODEL_HOURS
-        )
+        now = datetime.now(UTC)
+        rows = spend_index.wrong_models(now, store.started_models(conn))
+        store.dismiss_wrong_model(conn, body.session_id, body.model, rows, now)
         return {"ok": True}
+
+    # The user's Investigate on a wrong-model warning (SPEC SESSION-20): a to-do, as Add makes one, whose new session
+    # in Cockpit's checkout finds out why the session changed model. The to-do now tracks it, so the warning closes,
+    # as with the close button. Returns the to-do.
+    @app.post("/api/wrong-models/investigate", dependencies=[Depends(user_only)])
+    def investigate_wrong_model(body: WrongModelInvestigation, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        rows = spend_index.wrong_models(now, store.started_models(conn))
+        if rows is None:
+            raise store.Invalid("Cockpit is still counting the sessions' calls after a restart; try again in a minute")
+        row = next((row for row in rows if row["session_id"] == body.session_id and row["model"] == body.model), None)
+        if row is None:
+            raise store.NotFound(f"session {body.session_id[:8]} has no recent calls on {body.model}")
+        sessions = session_cache.snapshot(wait=False).sessions
+        name = store.shown_session_names(conn, sessions).get(row["session_id"]) or row["title"] or row["first_prompt"]
+        sweeper.resume(conn, "investigates a session on the wrong model")
+        item = store.add_item(conn, store.wrong_model_investigation(row, name), None, False, dict.fromkeys(
+            ("provider", "model", "effort", "account")), False, None)
+        with db.transaction(conn):
+            message = store.create_message(
+                conn, "user", item["summary"],
+                {"item_id": item["id"], "step_id": None, "session_id": None, "new_cwd": str(settings.spec_repo)},
+                settings.checkouts_dir,
+            )
+        store.dismiss_wrong_model(conn, row["session_id"], row["model"], rows, now)
+        background.add_task(deliverer.send, message["id"])
+        return item
+
+    # The user's message on a warning in Inbox (SPEC UI-82): a to-do, as Add makes one with the warning attached,
+    # whose new session in Cockpit's checkout acts on it. The warning is handed to that to-do and stays out of Inbox
+    # while the to-do is open. Returns the to-do and the warnings handed now.
+    @app.post("/api/warnings/message", dependencies=[Depends(user_only)])
+    def message_on_warning(body: WarningMessage, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "left a message on a warning")
+        item = store.add_item(conn, body.text, body.part.model_dump(), False, dict.fromkeys(
+            ("provider", "model", "effort", "account")), False, None)
+        with db.transaction(conn):
+            message = store.create_message(
+                conn, "user", item["summary"],
+                {"item_id": item["id"], "step_id": None, "session_id": None, "new_cwd": str(settings.spec_repo)},
+                settings.checkouts_dir,
+            )
+        store.hand_warning(conn, body.key, item["id"])
+        background.add_task(deliverer.send, message["id"])
+        return {"item": item, "handed_warnings": store.handed_warnings(conn)}
 
     # The user's snooze on a warning in Inbox (SPEC UI-72): it stays away until its time, on every page.
     @app.post("/api/warnings/snooze", dependencies=[Depends(user_only)])
-    def snooze_warning(body: WarningSnooze, conn: Conn) -> dict[str, Any]:
+    def snooze_warning(body: WarningSnooze, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         now = datetime.now(UTC)
         if body.until is not None and datetime.fromisoformat(body.until) <= now:
             raise store.Invalid("a warning snoozes until a time still to come")
-        store.snooze_warning(conn, body.key, body.until, now)
-        return {"snoozed_warnings": store.snoozed_warnings(conn, now)}
+        if body.words is not None and body.until is None:
+            raise store.Invalid("words come only with a snooze to a stand-in time")
+        with db.transaction(conn):
+            store.snooze_warning(conn, body.key, body.until, now)
+            if body.words is not None and body.until is not None:
+                snooze_by_words(conn, f"warning:{body.key}", body.words, body.until, background)
+            else:
+                store.forget_snooze_read(conn, f"warning:{body.key}", now)
+        return {"snoozed_warnings": store.snoozed_warnings(conn, now), "snooze_reads": store.snooze_reads(conn, now)}
 
     @app.post("/api/feedback", dependencies=[Depends(user_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "gave feedback")
-        return store.add_feedback(conn, body.text, body.step_id, body.item_id, body.target, body.quote, body.seconds)
+        return store.add_feedback(
+            conn, body.text, body.step_id, body.item_id, body.target, body.quote, body.detail, body.seconds
+        )
 
     @app.post("/api/feedback/read")
     def read_feedback(body: FeedbackRead, conn: Conn) -> dict[str, int]:
@@ -2412,6 +3294,24 @@ def create_app(
     def put_briefing(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
         return briefing.put(conn, request.state.actor, body.day, body.body)
 
+    # The user's time zone (SPEC CONTROL-32): each page reports its browser's zone and learns whether to ask about
+    # switching; the user switches, keeps the zone, or picks one in the menu.
+    @app.get("/api/timezone", dependencies=[Depends(user_only)])
+    def get_zone(conn: Conn) -> dict[str, Any]:
+        return zones.state(conn, None, datetime.now(UTC))
+
+    @app.post("/api/timezone/report", dependencies=[Depends(user_only)])
+    def report_zone(body: ZoneIn, conn: Conn) -> dict[str, Any]:
+        return zones.report(conn, body.zone, datetime.now(UTC))
+
+    @app.post("/api/timezone/keep", dependencies=[Depends(user_only)])
+    def keep_zone(body: ZoneIn, conn: Conn) -> dict[str, Any]:
+        return zones.keep(conn, body.zone, datetime.now(UTC))
+
+    @app.put("/api/timezone", dependencies=[Depends(user_only)])
+    def put_zone(body: ZoneIn, conn: Conn) -> dict[str, Any]:
+        return zones.put(conn, config.SETUP_PATH, body.zone, datetime.now(UTC))
+
     # The people the briefing follows: the page asks the user, and an agent may set them on the user's word.
     @app.put("/api/team")
     def put_team(body: TeamIn, conn: Conn) -> dict[str, str]:
@@ -2429,7 +3329,16 @@ def create_app(
 
     @app.put("/api/projects")
     def put_project(body: ProjectIn, request: Request, conn: Conn) -> dict[str, Any]:
-        return projects.put(conn, request.state.actor, body.name, body.about, body.logo)
+        return projects.put(
+            conn,
+            request.state.actor,
+            body.name,
+            body.about,
+            body.logo,
+            "checkout" in body.model_fields_set,
+            body.checkout,
+            settings.checkouts_dir,
+        )
 
     @app.post("/api/projects/{name}/merge")
     def merge_project(name: str, body: ProjectMerge, request: Request, conn: Conn) -> dict[str, Any]:
@@ -2494,11 +3403,10 @@ def create_app(
     def sweep_run(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         """Send the sweeper session a full sweep, unless a sweep or check is under way."""
         sweeper.resume(conn, "pressed Full sweep now")
-        # Whether the sweeper's session still exists decides between resuming it and starting a new one.
+        # Whether the sweeper's session still exists on its model decides between resuming it and starting a new one.
         known = {session.session_id for session in session_cache.snapshot(wait=True).sessions}
-        message = sweeper.launch(
-            conn, "user", settings.sweep_prompt, settings.sweep_cwd, known.__contains__, "sweep", []
-        )
+        exists = sweeper.resumable(conn, known.__contains__, spend_index.latest_model)
+        message = sweeper.launch(conn, "user", settings.sweep_prompt, settings.sweep_cwd, exists, "sweep", [])
         background.add_task(deliverer.send, message["id"])
         return message
 
@@ -2506,9 +3414,10 @@ def create_app(
     def update(background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         """The user's Update: the sweeper checks the top of the queue, or sweeps when the queue is empty."""
         sweeper.resume(conn, "pressed Update")
-        # Whether the sweeper's session still exists decides between resuming it and starting a new one.
+        # Whether the sweeper's session still exists on its model decides between resuming it and starting a new one.
         known = {session.session_id for session in session_cache.snapshot(wait=True).sessions}
-        message = sweeper.update(conn, settings.sweep_cwd, known.__contains__, settings.sweep_prompt)
+        exists = sweeper.resumable(conn, known.__contains__, spend_index.latest_model)
+        message = sweeper.update(conn, settings.sweep_cwd, exists, settings.sweep_prompt)
         background.add_task(deliverer.send, message["id"])
         return message
 
@@ -2597,11 +3506,28 @@ def create_app(
     @app.post("/api/control-uses", dependencies=[Depends(user_only)])
     def post_control_uses(body: ControlUsesIn, conn: Conn) -> dict[str, int]:
         uses = [use.model_dump() for use in body.uses]
-        return {"recorded": control_uses.record(conn, body.batch, body.page, uses, datetime.now(UTC))}
+        presses = [press.model_dump() for press in body.presses]
+        return {"recorded": control_uses.record(conn, body.batch, body.page, uses, presses, datetime.now(UTC))}
 
     @app.get("/api/control-uses")
     def get_control_uses(conn: Conn, days: Annotated[int, Query(ge=1, le=365)]) -> dict[str, Any]:
         return control_uses.report(conn, days, datetime.now(UTC))
+
+    @app.get("/api/page-presses")
+    def get_page_presses(
+        conn: Conn, days: Annotated[int, Query(ge=1, le=90)], item: Annotated[int | None, Query()] = None
+    ) -> dict[str, Any]:
+        return control_uses.presses(conn, days, item, datetime.now(UTC))
+
+    # What the server logged at warning and above (SPEC TRACK-12), and how its routes answered (SPEC TRACK-13).
+
+    @app.get("/api/server-logs")
+    def get_server_logs(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
+        return server_logs.report(conn, days, datetime.now(UTC))
+
+    @app.get("/api/request-stats")
+    def get_request_stats(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
+        return request_stats.report(conn, days, datetime.now(UTC))
 
     # Cards that left the user's page within a minute of showing (SPEC PERM-24).
 
@@ -2620,9 +3546,14 @@ def create_app(
 
     @app.post("/api/page-errors", dependencies=[Depends(user_only)])
     def post_page_error(body: PageErrorIn, conn: Conn) -> dict[str, Any]:
-        recorded = page_errors.record(
-            conn, body.page, body.place, body.message[:2000], body.stack[:8000], body.count, body.loaded_at
+        restart = body.away_ms is not None and page_errors.met_restart(
+            datetime.now(UTC) - timedelta(milliseconds=body.away_ms), app.state.started_at, app.state.stopping_at
         )
+        recorded = page_errors.record(
+            conn, body.page, body.place, body.message[:2000], body.stack[:8000], body.count, body.loaded_at, restart
+        )
+        if recorded is None:
+            return {"restart": True}
         return {"id": recorded["id"], "count": recorded["count"]}
 
     @app.get("/api/page-errors")
@@ -2635,7 +3566,10 @@ def create_app(
 
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:
-        return patterns.summary(conn, days, datetime.now(UTC))
+        now = datetime.now(UTC)
+        report = patterns.summary(conn, days, now)
+        requests = permissions.review(conn, days, now)
+        return report | {"repeats": report["repeats"] + requests.pop("repeats"), "permissions": requests}
 
     # Claude use per session and per skill at API list prices and as a share of a weekly limit (SPEC SESSION-9),
     # the accounts' own weekly meters, Codex use (SPEC SESSION-10), and the last DAILY_DAYS of use and closed steps. `period` is "week", since the earliest start
@@ -2643,6 +3577,13 @@ def create_app(
     @app.get("/api/spend")
     def get_spend(conn: Conn, period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
         now = datetime.now(UTC)
+        # Keep the page's last completed reading across restarts while both indexes rebuild.
+        cache_key = f"spend-report-v1:{period}" if period in ("week", "1", "7", "30") else None
+        refreshing = spend_index.ready_at is None or codex_index.ready_at is None
+        if refreshing and cache_key:
+            saved = db.kv_get(conn, cache_key)
+            if saved is not None:
+                return saved | {"refreshing": True}
         limits = usage.read(
             settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
             running(session_cache.get()),
@@ -2662,7 +3603,11 @@ def create_app(
         daily_since = now - timedelta(days=spend.DAILY_DAYS)
         daily = {"since": daily_since.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours": spend_index.hours(daily_since),
                  "codex_hours": codex_index.hours(daily_since), "steps": store.steps_closed(conn, daily_since)}
-        return result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now), "daily": daily}
+        report = result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now), "daily": daily,
+                           "refreshing": refreshing}
+        if cache_key and not refreshing:
+            db.kv_set(conn, cache_key, report)
+        return report
 
     # The user's time per day, task and kind of step (SPEC TRACK-3); the days are the user's, in `tz`.
     @app.get("/api/time")
@@ -2672,5 +3617,154 @@ def create_app(
         except (ZoneInfoNotFoundError, ValueError) as error:
             raise store.Invalid(f"unknown time zone {tz!r}; send an IANA name like Europe/Amsterdam") from error
         return timesheet.report(conn, days, datetime.now(UTC), zone)
+
+    # One day of the user's time as stretches, in the setup's time zone unless asked otherwise.
+    @app.get("/api/time/stretches")
+    def get_time_stretches(conn: Conn, day: str | None = None, tz: str | None = None) -> dict[str, Any]:
+        try:
+            zone = ZoneInfo(tz) if tz else config.setup().timezone
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise store.Invalid(f"unknown time zone {tz!r}; send an IANA name like Europe/Amsterdam") from error
+        now = datetime.now(UTC)
+        try:
+            wanted = date.fromisoformat(day) if day else now.astimezone(zone).date()
+        except ValueError as error:
+            raise store.Invalid(f"day must look like 2026-01-15, not {day!r}") from error
+        return timesheet.stretches(conn, wanted, now, zone)
+
+    # What the user's Mac records each minute (SPEC TRACK-9, TRACK-10, TRACK-11).
+    own_host = urlsplit(settings.origin).hostname or ""
+
+    @app.post(ACTIVITY_MINUTES_PATH)
+    def post_activity_minutes(request: Request, conn: Conn, body: ActivityMinutes) -> Response:
+        if not activity.key_matches(conn, request.headers.get("authorization")):
+            return _error(401, "this Mac's key does not match; press Connect a Mac in Cockpit for a new one")
+        minutes, refused = [], []
+        for each in body.minutes:
+            try:
+                minutes.append(ActivityMinute.model_validate(each).model_dump())
+            except ValidationError as error:
+                refused.append(f"{str(each)[:200]}: {error.errors()[0]['msg']}")
+        found = activity.record(conn, minutes, datetime.now(UTC), config.setup().timezone)
+        refused += found["refused"]
+        if refused:
+            # The recorder should send only good minutes; a refused one means it or this check is wrong.
+            log.error("refused %d of the Mac's %d minutes; the first: %s", len(refused), len(body.minutes), refused[0])
+        return JSONResponse(found | {"refused": len(refused), "why": refused[0] if refused else None})
+
+    @app.get("/api/activity/day")
+    def get_activity_day(conn: Conn, day: str | None = None) -> dict[str, Any]:
+        # Always the setup's zone: minutes older than KEEP_DAYS are kept only as that zone's day totals.
+        zone = config.setup().timezone
+        now = datetime.now(UTC)
+        try:
+            wanted = date.fromisoformat(day) if day else now.astimezone(zone).date()
+        except ValueError as error:
+            raise store.Invalid(f"day must look like 2026-01-15, not {day!r}") from error
+        return activity.day_summary(conn, wanted, now, zone, own_host)
+
+    @app.get("/api/activity/now")
+    def get_activity_now(conn: Conn) -> dict[str, Any]:
+        return activity.now_summary(conn, datetime.now(UTC), own_host)
+
+    @app.get("/api/items/{item_id}/activity")
+    def get_item_activity(conn: Conn, item_id: int) -> dict[str, Any]:
+        store.get_item(conn, item_id)
+        return activity.item_breakdown(conn, item_id, datetime.now(UTC), own_host)
+
+    @app.post("/api/activity/pause", dependencies=[Depends(user_only)])
+    def post_activity_pause(conn: Conn, body: ActivityPause) -> dict[str, Any]:
+        activity.set_paused(conn, body.paused, datetime.now(UTC))
+        return activity.mac_state(conn)
+
+    # The line the user pastes in Terminal, with a new one-time code; the Mac's key changes when the installer uses it.
+    @app.post("/api/activity/key", dependencies=[Depends(user_only)])
+    def post_activity_key(conn: Conn) -> dict[str, str]:
+        return {"install": activity_install_line(settings.origin, activity.new_code(conn, datetime.now(UTC)))}
+
+    # The installer trades the line's one-time code for the Mac's key; the code is the only thing checked here.
+    @app.post(ACTIVITY_CLAIM_PATH)
+    def post_activity_claim(conn: Conn, body: ActivityClaim) -> Response:
+        key = activity.claim(conn, body.code, datetime.now(UTC))
+        if key is None:
+            return _error(401, "this line was used already or is over 15 minutes old; in Cockpit's Your time, press "
+                               "New key and paste the new line")
+        return JSONResponse({"key": key}, headers={"Cache-Control": "no-store"})
+
+    # The uninstaller, with the Mac's own key, tells Cockpit to stop taking it.
+    @app.post(ACTIVITY_DISCONNECT_PATH)
+    def post_activity_disconnect(request: Request, conn: Conn) -> Response:
+        if not activity.key_matches(conn, request.headers.get("authorization")):
+            return _error(401, "this Mac's key does not match; it no longer works anyway")
+        activity.disconnect(conn)
+        return JSONResponse({"connected": False})
+
+    @app.put("/api/activity/categories", dependencies=[Depends(user_only)])
+    def put_activity_category(conn: Conn, body: ActivityCategory) -> dict[str, str]:
+        activity.set_category(conn, body.name, body.category)
+        return {"name": body.name, "category": body.category}
+
+    @app.get(ACTIVITY_INSTALL_PATH)
+    def get_activity_install() -> PlainTextResponse:
+        script = (PACKAGE_DIR / "activity_install.sh").read_text().replace("__ORIGIN__", settings.origin)
+        return PlainTextResponse(script, headers={"Cache-Control": "no-store"})
+
+    # Scheduled prompts (SPEC BG-14): sessions put and remove them; only the user may pause one.
+    @app.get("/api/schedules")
+    def get_schedules(conn: Conn) -> list[dict[str, Any]]:
+        return schedules.listing(conn, datetime.now(UTC), config.setup().timezone)
+
+    @app.post("/api/schedules")
+    def post_schedule(body: ScheduleIn, request: Request, conn: Conn) -> dict[str, Any]:
+        return schedules.put(
+            conn, body.model_dump(), request.state.actor, settings.checkouts_dir, datetime.now(UTC), config.setup().timezone,
+        )
+
+    @app.post("/api/schedules/{name}/pause", dependencies=[Depends(user_only)])
+    def pause_schedule(name: str, body: SchedulePause, conn: Conn) -> dict[str, Any]:
+        return schedules.pause(conn, name, body.paused, datetime.now(UTC), config.setup().timezone)
+
+    @app.delete("/api/schedules/{name}")
+    def delete_schedule(name: str, conn: Conn) -> dict[str, bool]:
+        schedules.remove(conn, name)
+        return {"removed": True}
+
+    # Top cards: what the user should do now that is not a step on a task (SPEC NEXT-65).
+    @app.get("/api/top-cards")
+    def get_top_cards(conn: Conn) -> list[dict[str, Any]]:
+        return top_cards.recent(conn, datetime.now(UTC))
+
+    @app.post("/api/top-cards")
+    def post_top_card(body: TopCardIn, request: Request, conn: Conn) -> dict[str, Any]:
+        return top_cards.put(conn, body.model_dump(), request.state.actor)
+
+    @app.post("/api/top-cards/{card_id}/done")
+    def close_top_card(
+        card_id: int, body: TopCardDone, request: Request, background: BackgroundTasks, conn: Conn,
+    ) -> dict[str, Any]:
+        message = None
+        # One transaction, so of two closes at the same moment only the first finds the card open and writes the message.
+        with db.transaction(conn):
+            was_open = conn.execute("SELECT 1 FROM top_cards WHERE id = ? AND done_at IS NULL", (card_id,)).fetchone()
+            card = top_cards.close(conn, card_id, request.state.actor, body.answer)
+            # The user's answer goes to the session that asked. If that session is down, it waits like any other message.
+            if was_open and request.state.me == "user" and card["session_id"]:
+                words = f"answered {body.answer!r}" if body.answer else "tapped Done"
+                message = store.create_message(
+                    conn, "cockpit", f"{user_name()} {words} on your top card {card['need']}: {card['title']}",
+                    {"session_id": card["session_id"]}, settings.checkouts_dir,
+                )
+        if message:
+            background.add_task(deliverer.send, message["id"])
+        return card
+
+    # Only the user's page marks a card seen; a session reading the list must not count as the user seeing it.
+    @app.post("/api/top-cards/{card_id}/seen", dependencies=[Depends(user_only)])
+    def see_top_card(card_id: int, conn: Conn) -> dict[str, Any]:
+        return top_cards.seen(conn, card_id)
+
+    # After Cockpit's own routes, which so win a path both have.
+    for part in built:
+        part.register(app)
 
     return app

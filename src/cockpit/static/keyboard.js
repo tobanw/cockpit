@@ -5,8 +5,9 @@
 (() => {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const modifier = mac ? "⌘" : "Ctrl";
-  const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
-  // Each place with its page's icon, as the rail shows it (sidebar.js PAGE_ICONS).
+  // Where keys belong to the control: text being written, and a list's grip, whose arrows move its row.
+  const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox'], .inbox-grip";
+  // Each place with its page's icon, as the rail shows it.
   const destinations = [
     ["home", "Cockpit", "/", "h", "home next up inbox", "step"],
     ["sessions", "Sessions", "/classic#sessions", "s", "all work board projects items agents conversations in progress done", "terminal"],
@@ -15,6 +16,7 @@
     ["briefing", "Briefing", "/briefing", "r", "morning team", "log"],
     ["pages", "Pages", "/pages", "a", "html reports charts plans shared", "chart"],
     ["usage", "Usage", "/usage", "u", "tokens costs limits", "meter"],
+    ["server", "Server", "/server", "v", "processor cpu memory load machine host tasks resources", "box"],
     ["spec", "Spec", "/spec", "d", "documentation requirements", "doc"],
     ["skills", "Skills", "/skills", "k", "instructions", "bolt"],
   ];
@@ -61,7 +63,7 @@
   };
   // With the sidebar the main column always shows the picked row's task, so it takes no mark of being picked:
   // J/K and a click move through the rows, never onto the card, a conversation or their column.
-  const shownCard = (node) => document.body.dataset.layout === "sidebar" && node.matches("#next, #next > .next-card, #session-view, #session-view > .session-card");
+  const shownCard = (node) => document.body.dataset.layout === "sidebar" && node.matches("#next, #next > .next-card, #session-view, #session-view > .session-card, #settings-view, #settings-view > .settings-card");
   // R replies on the highlighted row; with the sidebar and nothing highlighted, on the task the card shows.
   const replyTarget = () => {
     if (current() || document.body.dataset.layout !== "sidebar") return current();
@@ -104,8 +106,10 @@
     if (!rows.length) return;
     const at = rows.findIndex((node) => identity(node) === selected);
     // With no row selected, J starts at the first row on screen and K at the last, so the page stays where the
-    // user is: lower on the page in the list of work, J starts there (VIEW-3).
-    const top = document.querySelector("header")?.getBoundingClientRect().bottom || 0;
+    // user is: lower on the page in the list of work, J starts there (VIEW-3). A header held as a rail at the
+    // left (page-rail.css) covers none of the window's top.
+    const header = document.querySelector("header");
+    const top = header && getComputedStyle(header).position !== "fixed" ? header.getBoundingClientRect().bottom : 0;
     const onScreen = (node) => { const box = node.getBoundingClientRect(); return box.bottom > top && box.top < window.innerHeight; };
     const shown = delta > 0 ? rows.findIndex(onScreen) : rows.findLastIndex(onScreen);
     const start = shown >= 0 ? shown : delta > 0 ? 0 : rows.length - 1;
@@ -148,6 +152,7 @@
       } else if (!target.hash) window.scrollTo(0, 0);
     } else {
       if (section) try { sessionStorage.setItem(SHOW_KEY, section[1]); } catch { /* blocked storage: it shows as left */ }
+      if (window.CockpitCenter?.openHelper(target.href)) return;
       location.assign(target.href);
     }
   }
@@ -194,14 +199,20 @@
   function commands() {
     const state = bridge.state?.() || cachedState;
     const liveItems = (state?.items || []).filter((item) => !item.archived);
-    // A to-do's summary holds the user's own words, so either finds the work, and the sessions on it (SESSION-3
+    // A to-do's summary holds the user's own words, so either finds the work, and the sessions on it (SESSION-3).
     const itemWords = (item) => `${item.title} ${item.summary || ""} ${item.agent_summary || ""}`;
     const openWork = liveItems.filter((item) => item.stage !== "done");
     // A session works on an item it is listed on or that one of the item's steps goes to.
     const worksOn = (item, sessionId) => item.sessions.includes(sessionId) || item.step_sessions.includes(sessionId);
     return [
+      // An install's parts can give a page more search words (the state's `page_words`, absent without parts).
       ...destinations.map(([id, title, url, key, words, mark]) => ({
-        id, title, subtitle: "Go to", mark, words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
+        id, title, subtitle: "Go to", mark, words: `${words} ${state?.page_words?.[url] || ""}`,
+        keys: ["G", key.toUpperCase()], run: () => navigate(url),
+      })),
+      // The helper pages the install's parts serve (the state's `helper_pages`, absent without parts).
+      ...(state?.helper_pages || []).map((page) => ({
+        id: `helper:${page.path}`, title: page.title, subtitle: "Go to", mark: page.mark, words: page.words, run: () => navigate(page.path),
       })),
       ...(bridge.actions?.() || []).map((action) => ({ subtitle: "Action", mark: "bolt", ...action })),
       { id: "help", title: "Keyboard shortcuts", subtitle: "Help", mark: "info", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
@@ -611,6 +622,8 @@
     else if (key === "k" || event.key === "ArrowUp") { consume(event); move(-1); }
     else if ((event.key === "Enter" || key === "o") && current()
         && !(event.key === "Enter" && event.target.closest?.("button, a, summary, [role='button']"))) { consume(event); openSelected(); }
+    // An opened view (center.js) covers the main column, so the keys that act on a step there wait until it closes.
+    else if (["r", "t"].includes(key) && document.documentElement.classList.contains("center-open")) return;
     else if (key === "r" && replyTarget() && bridge.reply) { consume(event); bridge.reply(replyTarget()); }
     else if (key === "t" && current() && bridge.take?.(current())) consume(event);
     else if (key === "c" && bridge.add) { consume(event); bridge.add(); }
@@ -650,6 +663,5 @@
     subtree: true, childList: true, attributes: true, attributeFilter: ["class"],
   });
 
-  window.CockpitKeys = { open, help: showHelp, selection: current, highlight, chording: () => prefixTimer !== null,
-    connect: (options) => { bridge = options; followRoute(); } };
+  window.CockpitKeys = { highlight, connect: (options) => { bridge = options; followRoute(); } };
 })();

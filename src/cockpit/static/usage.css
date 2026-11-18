@@ -259,7 +259,8 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   .sort-key { min-height: 32px; }
 }
 
-/* While another period loads, the figures shown fade back; the period and measure buttons stay as they are (UI-48). */
-.spend-layout > :not(.spend-head) { transition: opacity 160ms ease-out; }
-.spend-layout.switching > :not(.spend-head) { opacity: .45; transition-delay: 120ms; }
-@media (prefers-reduced-motion: reduce) { .spend-layout > :not(.spend-head) { transition: none; } }
+/* While another period loads, the figures shown fade back; the period and measure buttons stay as they are (UI-48),
+   and so do a part's sections (class usage-part), which no period changes. */
+.spend-layout > :not(.spend-head, .usage-part) { transition: opacity 160ms ease-out; }
+.spend-layout.switching > :not(.spend-head, .usage-part) { opacity: .45; transition-delay: 120ms; }
+@media (prefers-reduced-motion: reduce) { .spend-layout > :not(.spend-head, .usage-part) { transition: none; } }

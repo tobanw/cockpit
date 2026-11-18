@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -20,5 +21,7 @@ def test_checkouts_skips_a_child_whose_probe_fails(tmp_path, monkeypatch, caplog
         return original(path)
 
     monkeypatch.setattr(Path, probe, inspect)
-    assert store.checkouts(tmp_path) == [str(tmp_path), str(tmp_path / "a-repo"), str(tmp_path / "z-repo")]
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE projects (name TEXT, checkout TEXT)")
+    assert store.checkouts(conn, tmp_path) == [str(tmp_path), str(tmp_path / "a-repo"), str(tmp_path / "z-repo")]
     assert str(blocked) in caplog.text and "unreadable child" in caplog.text

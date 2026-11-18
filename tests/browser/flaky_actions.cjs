@@ -1,6 +1,7 @@
 // The user's actions go through a connection that drops (SPEC CODE-5).
 // Checks, on the main page at phone width:
-// - an answer pressed offline shows at once, the header says it waits to send, and nothing reaches Cockpit;
+// - an answer pressed offline shows at once, the header says it waits to send with the hold of the step that takes
+//   its place, and nothing reaches Cockpit;
 // - back online, it reaches Cockpit once, the header note goes, and no failure shows;
 // - an answer whose first answer from Cockpit is lost on the way back is sent again and still makes one message;
 // - an action whose try stalls (no answer at all) shows as waiting after a few seconds, and is dropped after its try
@@ -13,7 +14,7 @@
 //   choice it was sent with, and the page says so;
 // - another open tab leaves a reply waiting in the first tab alone, and sends it once that tab is closed.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about three minutes.
 //
@@ -56,8 +57,8 @@ async function main() {
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
     // The fixture database's open steps are snoozed, so this run's steps take the user's places.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
     for (const name of ["offline", "lost", "stalled", "order", "reload", "refused", "closed", "typing"]) {
@@ -108,8 +109,8 @@ async function main() {
 
     // 1. Offline: the press shows at once, waits, and goes once the connection is back.
     await card(steps.offline).waitFor();
-    // The user opened the step while online: the press on it holds its place (NEXT-16), so offline only the
-    // answer waits to send.
+    // The user opened the step while online: the press on it holds its place (NEXT-16). Offline the answer waits to
+    // send, and so does the hold of the step shown in its place (holdFollowing).
     const holding = page.waitForResponse((response) => response.url().endsWith(`/api/steps/${steps.offline}/hold`));
     await card(steps.offline).locator(".ask, .row-title").first().click();
     await holding;
@@ -118,7 +119,7 @@ async function main() {
     await sleep(1500);
     check("an answer pressed offline leaves the queue at once", await card(steps.offline).count() === 0 || !(await card(steps.offline).isVisible()),
       "the step still shows in the queue");
-    check("the header says it waits to send", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
+    check("the header says it waits to send", await unsentReads("2 waiting to send"), `the header says "${await unsent()}"`);
     await sleep(5000);
     check("nothing reaches Cockpit while offline", messagesFor(work, steps.offline) === 0, `${messagesFor(work, steps.offline)} messages`);
     await context.setOffline(false);
@@ -173,8 +174,9 @@ async function main() {
       act(step, "reopen");
       act(step, "done");
     }, steps.order);
-    // The Undo and the second Done wait in the page behind the first Done, so one is on its way.
-    check("Done, Undo, Done offline wait to send", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
+    // The Undo and the second Done wait in the page behind the first Done, so one is on its way, beside the hold of
+    // the step shown in its place (holdFollowing).
+    check("Done, Undo, Done offline wait to send", await unsentReads("2 waiting to send"), `the header says "${await unsent()}"`);
     await context.setOffline(false);
     const closed = await until(async () => (await unsent()) === "" && stepStatus(work, steps.order) === "done", 20e3);
     check("back online, the last Done holds", closed, `the step is ${stepStatus(work, steps.order)}`);
@@ -246,6 +248,10 @@ async function main() {
 
     // 8. A reply waits in this tab while a second tab opens: the second leaves it to this one, and sends it once
     // this tab is closed (the second tab looks every minute).
+    // No timer runs while the second tab goes without input: a running one would veil that tab after a minute and ask
+    // about the time away after two (TRACK-5), over the reply box section 9 clicks.
+    const timed = await user("GET", "/api/state");
+    if (timed.timer) await user("POST", `/api/steps/${timed.timer.step_id}/timer/pause`);
     reach = "down";
     await reply(steps.closed, "Words from a closed tab", false);
     await until(async () => (await kept()) === 1, 5e3);

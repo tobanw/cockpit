@@ -1,7 +1,10 @@
 // Figures in a step (SPEC NEXT-17): a step's body shows one of its item's shared pages in a sandboxed frame
 // and one of its item images, each with its words under it. Checks, on the main page at phone and desktop
 // width, for the step in Next up:
-// - the frame takes the height its page reports, within 80 to 900 px, and keeps it through a redraw;
+// - the frame takes the height its page reports, from 80 px, and keeps it through a redraw;
+// - a page taller than 900 px, which would scroll inside its frame, shows as a button that opens the page
+//   (SPEC NEXT-57), in every step that draws it and through a redraw, and so does a link to a page on a line of
+//   its own;
 // - the page in the frame reaches neither Cockpit's page nor the cookie, and a height message from
 //   anywhere but a figure's frame changes nothing;
 // - a page whose body is as tall as its frame (min-height: 100vh) stays its content's height, and content that
@@ -63,8 +66,8 @@ async function main() {
       body === undefined ? undefined : JSON.stringify(body));
 
     // The fixture database's open steps are snoozed, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const key = `note:figures-${run}`;
     const item = await agent("PUT", "/api/items", { key, title: "Figures test", priority: "urgent" });
@@ -76,7 +79,8 @@ async function main() {
     const answer = await agent("POST", "/api/steps", {
       item_key: key, need: `figures-${run}`, ask: "Ship the export change?", score: 100, session_id: SESSION_B,
       body: `Exports rose each week since the change.\n\n![Exports by week, last five weeks](page:${chart.id})\n\n`
-        + `![The new form](image:${image.id})`,
+        + `![The new form](image:${image.id})\n\nThe chart alone is [the weekly chart](page:${chart.id}), in a sentence.\n\n`
+        + `[The whole export report](page:${tall.id})\n\n[The report by its address](${info.origin}/pages/${tall.id})`,
       details: [{ title: "A tall page", body: `![Tall](page:${tall.id})\n\n![Full height](page:${full.id})\n\n![Growing](page:${grow.id})` }],
     });
     const stepId = answer.step.id;
@@ -88,6 +92,15 @@ async function main() {
       const page = await context.newPage();
       page.setDefaultTimeout(30000);
       page.setDefaultNavigationTimeout(60000);
+      // On a slow machine the run outlasts the user's idle minute while the step's timer runs. The "Back after"
+      // dialog is answered with Return whenever it shows, so it never takes the test's clicks.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        // The test may close its page while an answer is under way.
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
+      // A minute without the mouse fades the idle veil in over the page; a move clears it.
+      let moves = 0;
+      await page.addLocatorHandler(page.locator("#idle-veil"), () => page.mouse.move(5 + (moves++ % 2), 5)
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);
@@ -101,6 +114,29 @@ async function main() {
       check(`${width} px: the frame takes its page's height`, Math.abs(fitted - 420) <= 30, `${fitted} px`);
       check(`${width} px: the words under the frame say what it shows`,
         (await card.locator(".figure-caption").first().textContent()) === "Exports by week, last five weeks", await card.locator(".figure-caption").first().textContent());
+      const lone = card.locator(".prose.body > p > a.page-button").first();
+      const byAddress = card.locator(".prose.body > p > a.page-button").nth(1);
+      check(`${width} px: a link by the page's web address on a line of its own is a button too`,
+        (await byAddress.locator(".page-button-name").textContent()) === "The report by its address"
+          && (await byAddress.getAttribute("href")).includes(String(tall.id)), await byAddress.evaluate((el) => el.outerHTML));
+      const inSentence = card.locator(".prose.body a", { hasText: "the weekly chart" });
+      check(`${width} px: a link to a page inside a sentence stays a link, with the page icon before its words`,
+        (await card.locator(".prose.body a.page-button").count()) === 2
+          && (await inSentence.evaluate((el) => el.className)) === "page-link" && (await inSentence.locator("svg.icon-doc").count()) === 1
+          && (await inSentence.textContent()) === "the weekly chart",
+        await inSentence.evaluate((el) => el.outerHTML));
+      check(`${width} px: a link to a page on a line of its own is a button with the page's name and Open page`,
+        (await lone.locator(".page-button-name").textContent()) === "The whole export report"
+          && (await lone.locator(".page-button-open").textContent()).trim() === "Open page"
+          && (await lone.getAttribute("href")).includes(String(tall.id)), await lone.evaluate((el) => el.outerHTML));
+      const loneBox = await lone.boundingBox();
+      check(`${width} px: the button is a row at least 44 px high`, loneBox.height >= 44 && loneBox.width >= 240, JSON.stringify(loneBox));
+      const open = card.locator(".figure").first().locator("a.figure-open");
+      check(`${width} px: under the frame a link opens the page full size`,
+        (await open.textContent()).trim() === "Open full size" && /\/pages(\/|\?id=)/.test(await open.getAttribute("href"))
+          && (await open.getAttribute("href")).includes(String(chart.id)), await open.getAttribute("href"));
+      const fullscreenEnabled = await (await frame.elementHandle()).contentFrame().then((inner) => inner.evaluate(() => document.fullscreenEnabled));
+      check(`${width} px: the frame lets its page go full screen`, fullscreenEnabled === true, fullscreenEnabled);
 
       const inChart = async () => (await frame.elementHandle()).contentFrame();
       const inside = await inChart();
@@ -139,16 +175,44 @@ async function main() {
       await card.screenshot({ path: shot });
       console.error(`  screenshot ${shot}`);
 
-      // A page taller than a figure may be stops at 900 px. The frames load as they scroll into view and
-      // move the summary, so the check scrolls to it first, to the middle, clear of the step's sticky keys.
+      // A page taller than a figure may be shows as a button in its frame's place. The frames load as they scroll
+      // into view and move the summary, so the check scrolls to it first, to the middle, clear of the step's
+      // sticky keys.
       const fold = card.locator("summary", { hasText: "A tall page" });
       await fold.evaluate((el) => el.scrollIntoView({ block: "center" }));
       await sleep(300);
       await fold.click();
-      const tallFrame = card.locator(`iframe.figure-frame[src^="/pages/${tall.id}/figure?"]`);
-      await tallFrame.scrollIntoViewIfNeeded();
-      const tallHeight = await waitFor(() => tallFrame.evaluate((el) => el.getBoundingClientRect().height), (value) => value === 900);
-      check(`${width} px: a taller page stops at 900 px`, tallHeight === 900, `${tallHeight} px`);
+      const tallFigure = card.locator(".details .figure").first();
+      const tallButton = tallFigure.locator("a.page-button.figure-open");
+      await tallButton.waitFor({ timeout: 10000 }).catch(() => {});
+      const tallFrames = () => page.locator(`iframe.figure-frame[src^="/pages/${tall.id}/figure?"], iframe.figure-frame[data-src^="/pages/${tall.id}/figure?"]`).count();
+      check(`${width} px: a page too tall for a frame shows as a button named after it, with no frame`,
+        (await tallButton.count()) === 1 && (await tallButton.locator(".page-button-name").textContent()) === "Tall"
+          && (await tallFigure.locator(".figure-caption").count()) === 0 && (await tallFrames()) === 0,
+        await tallFigure.evaluate((el) => el.outerHTML));
+      check(`${width} px: the button opens the page for the step and stands alone, with no links under it`,
+        new RegExp(`/pages\\?id=${tall.id}&step=${stepId}$`).test(await tallButton.getAttribute("href"))
+          && (await tallFigure.locator(".figure-links").count()) === 0, await tallButton.getAttribute("href"));
+      // A poll may redraw the step while the picture is taken, so the picture tries again once.
+      const tallShot = () => tallFigure.screenshot({ path: path.join(work, `figures-tall-${width}.png`) });
+      await tallShot().catch(() => sleep(500).then(tallShot));
+      // A redraw draws the button at once, without loading the page to measure it again.
+      let tallLoads = 0;
+      const countTall = (request) => { if (request.url().includes(`/pages/${tall.id}/figure`)) tallLoads += 1; };
+      page.on("request", countTall);
+      await page.evaluate(() => { ui.pendingRender = true; return refresh(); });
+      await sleep(1500);
+      page.off("request", countTall);
+      check(`${width} px: a redraw keeps the button and loads no frame for the page`,
+        (await tallButton.count()) === 1 && (await tallFrames()) === 0 && tallLoads === 0, `${await tallFrames()} frames, ${tallLoads} loads`);
+      // The button opens the page over Cockpit, in a layer named after the page.
+      await tallButton.click();
+      const tallLayer = page.locator("dialog.page-overlay[open]:not(.page-overlay-preload)");
+      await tallLayer.locator("iframe.page-overlay-frame").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+      const tallLayerName = await tallLayer.getAttribute("aria-label").catch(() => null);
+      check(`${width} px: the button opens the page over Cockpit, in a layer named after the page`, tallLayerName === "Tall", tallLayerName);
+      await tallLayer.locator(".page-overlay-close").click();
+      await tallLayer.waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
       const fullFrame = card.locator(`iframe.figure-frame[src^="/pages/${full.id}/figure?"]`);
       await fullFrame.scrollIntoViewIfNeeded();
       const fullHeight = await waitFor(() => fullFrame.evaluate((el) => el.getBoundingClientRect().height), (value) => value < 120);
@@ -179,6 +243,21 @@ async function main() {
       check(`${width} px: the image shows`, await picture.evaluate((el) => el.complete && el.naturalWidth === 240), "not loaded");
       await picture.click();
       check(`${width} px: a click opens it full size`, await page.locator("#lightbox").isVisible(), "no lightbox");
+      await page.keyboard.press("Escape");
+      const openLink = card.locator("a.figure-open").first();
+      await openLink.scrollIntoViewIfNeeded();
+      await openLink.click();
+      // The layer the click opened, not one of the hidden layers that load pages ahead.
+      const shown = page.locator("dialog.page-overlay[open]:not(.page-overlay-preload) iframe.page-overlay-frame");
+      await shown.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+      const box = await shown.boundingBox().catch(() => null);
+      check(`${width} px: Open full size shows the page over Cockpit, ${width < 700 ? "filling the screen" : "beside the step"}`,
+        box !== null && box.height >= height * 0.8 && (width >= 700 || box.width >= width - 2), JSON.stringify(box));
+      const layerName = await page.locator("dialog.page-overlay[open]:not(.page-overlay-preload)").getAttribute("aria-label").catch(() => null);
+      check(`${width} px: the layer is named after the page, not the link`, !!layerName && layerName !== "Open full size", layerName);
+      const loadedAhead = await page.$$eval("dialog.page-overlay-preload iframe", (frames) => frames.map((each) => new URL(each.src).searchParams.get("id")));
+      check(`${width} px: no page loads ahead twice`, new Set(loadedAhead).size === loadedAhead.length, loadedAhead.join(","));
+      await page.screenshot({ path: path.join(work, `figures-open-${width}.png`) });
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }

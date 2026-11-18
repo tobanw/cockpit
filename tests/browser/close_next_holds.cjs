@@ -1,7 +1,7 @@
 // After a close, Next up shows the queue's first step by rank and keeps it, also while the server is slow to answer
-// (SPEC NEXT-16). On a copy of the live database, each round snoozes the steps there, puts four queued steps, the first
-// a finish step on an item of its own, and a fifth, higher-scored step that waits in Ready next because no queued step
-// is more than 10 below it. It starts the first step's timer, presses Task done and checks:
+// (SPEC NEXT-16). On a synthetic database, each round snoozes the steps there, puts four queued steps, each on an
+// item of its own and the first a finish step, and a fifth, higher-scored step that waits in Ready next because no
+// queued step is more than 10 below it. It starts the first step's timer, presses Task done and checks:
 // - Next up shows the step that ranks first once the freed place is filled, and no other, until the close's answer came
 //   and the page polled: the step that waited, which takes the freed place;
 // - the page asks the server to hold that step: before the close's answer comes when the step had a place already
@@ -10,13 +10,13 @@
 // - the close re-sorts the queue (SPEC RANK-19): a sixth step, scored 72, waits within 10 of the lowest queued step it
 //   can replace and takes that step's place with the close, and the list at the left changes once from the press to the
 //   server's answer and after.
-// Each round also withdraws the blocked calls the copy holds, which Next up would show first.
+// Each round also withdraws the blocked calls the fixture holds, which Next up would show first.
 // Round one keeps the page focused, so the next step's timer starts too, also before the close's answer, and runs on
 // the server after it. Round two takes the page's focus away right after the press, so no timer starts. Round three,
 // focused, has the user open the second queued step before a higher step joins the queue below it; Next up then shows
 // the higher step.
 //
-// Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/ request held 2 s;
+// Starts serve_slow.py (this checkout's Cockpit on a synthetic database, every non-GET /api/ request held 2 s;
 // README.md says what it needs) and drives a headless Chromium at 1280 px on the page at /. Prints one line per check
 // and exits 1 when one failed.
 //
@@ -72,29 +72,35 @@ async function main() {
 
 async function closeRound({ browser, info, user, call, check, work, round, focused, opened }) {
   const named = (words) => `${round}: ${words}`;
-  const copied = await call(user, "GET", "/api/state");
-  // Steps the copy has snoozed already are snoozed for longer too, so none wakes during the round.
-  await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  const initial = await call(user, "GET", "/api/state");
+  // Steps the fixture has snoozed already are snoozed for longer too, so none wakes during the round.
+  await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
   // A blocked call seeded in the fixture database would show on Next up above the queue.
-  await Promise.all(copied.permission_requests.map((request) =>
+  await Promise.all(initial.permission_requests.map((request) =>
     call(AGENT, "POST", `/api/permissions/requests/${request.id}/withdraw`, { session_id: request.session_id })));
   const stamp = `${round}-${Date.now()}`;
-  const keys = { finish: `note:close-next-finish-${stamp}`, work: `note:close-next-work-${stamp}`, late: `note:close-next-late-${stamp}`,
+  // One item per step: an item shows one card at a time (SPEC NEXT-55).
+  const keys = { finish: `note:close-next-finish-${stamp}`, lists: `note:close-next-lists-${stamp}`, completed: `note:close-next-completed-${stamp}`,
+    dates: `note:close-next-dates-${stamp}`, late: `note:close-next-late-${stamp}`, thanks: `note:close-next-thanks-${stamp}`,
     jump: `note:close-next-jump-${stamp}` };
-  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Weekly reminder selector", stage: "prod", sessions: [SESSION_B] });
-  await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Shared list exports", stage: "building", sessions: [SESSION_B] });
+  // A new item goes on prod only with its next move open (SPEC STATE-5), so the finish item waits at building.
+  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Weekly reminder selector", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.lists, title: "Shared list exports", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.completed, title: "Completed tasks in exports", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.dates, title: "Reminder dates in exports", stage: "building", sessions: [SESSION_B] });
   await call(AGENT, "PUT", "/api/items", { key: keys.late, title: "Reply to Alex", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.thanks, title: "Thank Alex for review", stage: "building", sessions: [SESSION_B] });
   await call(AGENT, "PUT", "/api/items", { key: keys.jump, title: "Export button disabled", stage: "building", sessions: [SESSION_B] });
   const put = async (body) => (await call(AGENT, "POST", "/api/steps", { session_id: SESSION_B, ...body })).step;
   const finish = await put({ item_key: keys.finish, need: "complete", ask: "Weekly reminders are ready: confirm it is done", score: 90 });
-  const second = await put({ item_key: keys.work, need: "n1", ask: "Show shared lists in exports?", score: 70 });
-  await put({ item_key: keys.work, need: "n2", ask: "Export completed tasks too?", score: 69 });
+  const second = await put({ item_key: keys.lists, need: "n1", ask: "Show shared lists in exports?", score: 70 });
+  await put({ item_key: keys.completed, need: "n2", ask: "Export completed tasks too?", score: 69 });
   // Round three puts the rest once the user opened the second step.
   const rest = async () => {
     const jump = opened ? await put({ item_key: keys.jump, need: "fix", ask: "Enable the export button?", score: 85 }) : null;
-    await put({ item_key: keys.work, need: "n3", ask: "Include reminder dates in exports?", score: 68 });
+    await put({ item_key: keys.dates, need: "n3", ask: "Include reminder dates in exports?", score: 68 });
     const late = await put({ item_key: keys.late, need: "reply", ask: "Post this reply to Alex?", score: 75 });
-    const resort = await put({ item_key: keys.late, need: "thanks", ask: "Thank Alex for the review?", score: 72 });
+    const resort = await put({ item_key: keys.thanks, need: "thanks", ask: "Thank Alex for the review?", score: 72 });
     const before = await call(user, "GET", "/api/state");
     check(named("the sixth step waits in Ready next"), before.ready_next.some((step) => step.id === resort.id),
       JSON.stringify(before.queue.map((step) => [step.id, step.score])));

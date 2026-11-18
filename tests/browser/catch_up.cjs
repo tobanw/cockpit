@@ -1,8 +1,12 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/catch_up.cjs. Uses the keyboard
 // fixture's isolated database; never touches live work or real agents.  UI-60: on the sidebar page and the classic
-// page, - a tab back after less than a poll (5 s) away shows its cards as they are; - a tab back after longer, while
-// a step it shows left, veils the open card, Blocked and waiting and the queue   (blurred and faded under a moving
-// line
+// page, - a tab back after less than a poll (5 s) away shows its cards as they are; - a tab back after longer keeps
+// its cards as drawn and in use while it asks the quick list (/api/listed) which still stand; - when the quick list
+// names a step that left, only that step's card is veiled (blurred, faded and inert) under a moving line until the
+// state comes, and the other cards and Next up stay sharp and in use; - when the quick list has not answered within
+// the grace, every part is veiled and inert and Next up's keys wait, and the quick list's late answer narrows the veil
+// to the card that left.  The page's grace is 2.5 s; the test serves the page's script with a longer one, so a slow
+// host's quick list still answers inside it
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -21,6 +25,11 @@ let serverLog = "";
 server.stdout.on("data", (data) => { serverLog += data; });
 server.stderr.on("data", (data) => { serverLog += data; });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The grace the test's pages run with, in place of the page's own.
+const PAGE_GRACE = "const CATCH_UP_GRACE_MS = 2500;";
+const GRACE = 8000;
+const pageScript = fs.readFileSync(path.join(root, "src/cockpit/static/app.js"), "utf8");
+assert.equal(pageScript.split(PAGE_GRACE).length, 2, "the page's script no longer sets its grace as the test expects");
 // The fixture's session (tests/conftest.py) and agent token.
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "permission-hook", "content-type": "application/json" };
@@ -93,14 +102,22 @@ function shown(id) {
       Object.defineProperty(document, "hidden", { get: () => state !== "visible", configurable: true });
       window.setShown = (shownNow) => { state = shownNow ? "visible" : "hidden"; document.dispatchEvent(new Event("visibilitychange")); };
     });
+    await context.route("**/static/app.js*", (route) => route.fulfill({
+      body: pageScript.replace(PAGE_GRACE, `const CATCH_UP_GRACE_MS = ${GRACE};`), contentType: "text/javascript",
+    }));
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    page.on("console", (message) => { if (message.type() === "error" && !/Failed to load resource/.test(message.text())) errors.push(message.text()); });
+    // The state this test refuses ("test refusal") is reported by the page whenever its answer lands, so it is left
+    // out here and not at one moment of the run.
+    page.on("console", (message) => {
+      if (message.type() === "error" && !/Failed to load resource|test refusal/.test(message.text())) errors.push(message.text());
+    });
     await page.goto(origin + address);
-    const stepRow = (id) => (address === "/" ? page.locator(`#sidebar .sidebar-group.queue li[data-step="${id}"]`)
-      : page.locator(`#next [data-step="${id}"], #queue [data-step="${id}"]`).first());
+    const rowShown = (id) => (address === "/" ? `#sidebar .sidebar-group.queue li[data-step="${id}"]`
+      : `#next [data-step="${id}"], #queue [data-step="${id}"]`);
+    const stepRow = (id) => page.locator(rowShown(id)).first();
     const stepCard = stepRow(step.id);
     const goneCard = stepRow(gone.id);
     // The rail page shows a blocked call as a warning row in Your queue (PERM-25); the classic page in Blocked and waiting.
@@ -132,10 +149,20 @@ function shown(id) {
       for (let at = el; at; at = at.parentElement) if (getComputedStyle(at).filter.includes("blur")) return true;
       return false;
     });
-    const waitVeiled = (selector, why) => page.waitForFunction((one) => {
+    const waitVeiled = (selector, timeout, why) => page.waitForFunction((one) => {
       for (let at = document.querySelector(one); at; at = at.parentElement) if (getComputedStyle(at).filter.includes("blur")) return true;
       return false;
-    }, selector, { timeout: 3000 }).catch(() => assert.fail(why));
+    }, selector, { timeout }).catch(() => assert.fail(why));
+    // A card takes no clicks, focus or keys when it or a part around it is inert.
+    const inert = (locator) => locator.evaluate((el) => Boolean(el.closest("[inert]")));
+    // The card the quick list named as gone: blurred by its own class, and inert.
+    const markedGone = (locator) => locator.evaluate((el) => el.classList.contains("catch-up-gone") && el.inert);
+    const bodyHas = (name) => page.evaluate((one) => document.body.classList.contains(one), name);
+    const nextWaits = () => page.evaluate(() => {
+      const next = document.getElementById("next");
+      return { busy: next.getAttribute("aria-busy") === "true", inert: next.inert };
+    });
+    const sidebarInert = () => page.evaluate(() => document.querySelector("#sidebar .sidebar-group.queue .sidebar-list").inert);
     // The moving line over a veiled part.
     const line = (selector) => page.evaluate((one) => getComputedStyle(document.querySelector(one), "::before").animationName, selector);
     // Whether the page veiled anything since the last call.
@@ -144,10 +171,17 @@ function shown(id) {
       window.veiledSeen = false;
       return was;
     });
+    // The observer also notes when the page last began veiling every part, on the page's own clock.
     await page.evaluate(() => {
       window.veiledSeen = false;
-      new MutationObserver(() => { if (document.body.classList.contains("catch-up-veiled")) window.veiledSeen = true; })
-        .observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      window.veiledAt = null;
+      let was = false;
+      new MutationObserver(() => {
+        const now = document.body.classList.contains("catch-up-veiled");
+        if (now && !was) window.veiledAt = performance.now();
+        if (now) window.veiledSeen = true;
+        was = now;
+      }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
     });
 
     // A tab away for less than a poll is as current as one in view: no "Updating…".
@@ -156,36 +190,45 @@ function shown(id) {
     await page.evaluate(() => window.setShown(true));
     assert.equal(await catching(), false, "a page away for a second showed Updating…");
 
-    // Away for longer, while the step left: back, the page veils its cards until the state comes.
+    // Away for longer, while a step in the queue left: back, the quick list names it, and only its card is veiled
+    // until the state comes. The step is neither Next up's nor the queue's top (the steps of score 100 rank by age, and
+    // the sidebar page's pick is the older one), so Next up stays in use.
     const flashesBefore = (await noted()).length;
+    await everVeiled();
     let open;
     const gate = new Promise((resolve) => { open = resolve; });
     await page.route("**/api/state**", async (route) => { await gate; await route.continue(); });
     await page.evaluate(() => window.setShown(false));
     await delay(6000);
     await withdrawStep(gone.id);
+    const listedAnswer = page.waitForResponse((response) => response.url().includes("/api/listed"));
     await page.evaluate(() => window.setShown(true));
+    const backA = Date.now();
     assert.equal(await catching(), true, "a page back after six seconds away did not catch up");
     assert.equal(await goneCard.count(), 1, "the withdrawn step should still be drawn, veiled, until the state comes");
-    // The quick list says the step left: the veil comes at once, without waiting out the grace.
-    await waitVeiled(address === "/" ? `#sidebar .sidebar-group.queue li[data-step="${gone.id}"]` : `[data-step="${gone.id}"]`,
-      "the step that left was not veiled while the page caught up");
-    assert.equal(await veiled(blockedCard), true, "the card in Blocked and waiting was not veiled while the page caught up");
-    assert.equal(await line("#next"), "catch-up-line", "Next up showed no moving line while veiled");
+    // The checks below need the quick list's answer inside the grace; a host too slow for that fails here, by name.
+    await listedAnswer;
+    const answered = Date.now() - backA;
+    assert.ok(answered < GRACE, `the quick list took ${answered} ms to answer, past the grace: the host is too slow for this check`);
+    // The quick list says the step left: its veil comes at once, without waiting out the grace.
+    await waitVeiled(rowShown(gone.id), 2000, "the step that left was not veiled while the page caught up");
+    assert.equal(await markedGone(goneCard), true, "the step that left was not marked gone and inert");
+    assert.equal(await bodyHas("catch-up-noted"), true, "the page did not note that it catches up");
+    assert.equal(await bodyHas("catch-up-veiled"), false, "a quick list that named the step that left veiled every card");
+    for (const [card, what] of [[stepCard, "the step that still stands"], [blockedCard, "the card in Blocked and waiting"]]) {
+      assert.equal(await veiled(card), false, `${what} was veiled beside the step that left`);
+      assert.equal(await inert(card), false, `${what} was inert beside the step that left`);
+    }
+    assert.equal(await line("#next"), "catch-up-line", "Next up showed no moving line while the page caught up");
     if (address === "/") {
       assert.equal(await line("#sidebar .sidebar-group.queue .sidebar-list"), "catch-up-line", "the sidebar's queue showed no moving line");
+      assert.equal(await sidebarInert(), false, "the sidebar's queue was inert beside the step that left");
     }
-    assert.equal(await page.evaluate(() => document.getElementById("next").getAttribute("aria-busy")), "true");
-    // The parts take no clicks, focus or keyboard rows meanwhile.
-    assert.equal(await page.evaluate(() => document.getElementById("next").inert), true, "Next up was not inert while veiled");
-    if (address === "/") {
-      assert.equal(await page.evaluate(() => document.querySelector("#sidebar .sidebar-group.queue .sidebar-list").inert), true,
-        "the sidebar's queue was not inert while veiled");
-    }
-    await page.locator("body").press("e");
-    await page.locator("#toast", { hasText: "Updating" }).waitFor();
-    await delay(1500);
+    assert.deepEqual(await nextWaits(), { busy: false, inert: false }, "Next up waited though its card and the queue's top stand");
+    // The grace passes without veiling the rest: the quick list answered.
+    await delay(GRACE + 500);
     assert.equal(await catching(), true, "the page stopped catching up before its state came");
+    assert.equal(await everVeiled(), false, "the page veiled every card after the quick list named the step that left");
     open();
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"));
     await goneCard.waitFor({ state: "detached" });
@@ -194,6 +237,84 @@ function shown(id) {
     await page.unroute("**/api/state**");
     await delay(1500);
     assert.equal((await noted()).length, flashesBefore, "the step that left while the tab was away was noted as a flash");
+
+    // Away for longer, while a step left and the quick list is slow: while it is asked, the cards stay as drawn and in
+    // use, and Next up's keys work. Once the grace passes without its answer, every part is veiled and inert, and Next
+    // up's keys wait. Its answer then narrows the veil to the step that left.
+    const late = await queued(`${name}-late`);
+    await stepRow(late.id).waitFor();
+    await everVeiled();
+    let openListed;
+    let openSlow;
+    const listedGate = new Promise((resolve) => { openListed = resolve; });
+    const slowGate = new Promise((resolve) => { openSlow = resolve; });
+    await page.route("**/api/state**", async (route) => { await slowGate; await route.continue(); });
+    await page.route("**/api/listed**", async (route) => { await listedGate; await route.continue(); });
+    await page.evaluate(() => window.setShown(false));
+    await delay(6000);
+    await withdrawStep(late.id);
+    // The page is read in the same call that shows it, before any timer or answer can run, so a slow host cannot
+    // carry these checks past the grace. R goes to the page's key handler as a key press would.
+    const asked = await page.evaluate(({ lateRow, blockedRow }) => {
+      window.setShown(true);
+      window.backAt = performance.now();
+      const blurred = (one) => {
+        for (let at = document.querySelector(one); at; at = at.parentElement) if (getComputedStyle(at).filter.includes("blur")) return true;
+        return false;
+      };
+      const next = document.getElementById("next");
+      const seen = {
+        catching: document.body.classList.contains("catching-up"),
+        waiting: document.querySelectorAll("[inert], .catch-up-gone").length,
+        veiledAll: document.body.classList.contains("catch-up-veiled"),
+        noted: document.body.classList.contains("catch-up-noted"),
+        next: { busy: next.getAttribute("aria-busy") === "true", inert: next.inert },
+        lateVeiled: blurred(lateRow),
+        blockedVeiled: blurred(blockedRow),
+      };
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }));
+      seen.replyOpen = Boolean(document.activeElement?.closest("#next"));
+      document.activeElement?.blur();
+      return seen;
+    }, { lateRow: rowShown(late.id), blockedRow: blockedShown });
+    assert.equal(asked.catching, true, "a page back after six seconds away did not catch up");
+    assert.equal(asked.waiting, 0, "a card or part waited while the quick list was asked");
+    assert.equal(asked.veiledAll, false, "the page veiled its cards before the grace passed");
+    assert.equal(asked.noted, false, "the page showed the moving line before the quick list answered");
+    assert.deepEqual(asked.next, { busy: false, inert: false }, "Next up waited while the quick list was asked");
+    assert.equal(asked.lateVeiled, false, "the step that left was veiled while the quick list was asked");
+    assert.equal(asked.blockedVeiled, false, "the card in Blocked and waiting was veiled while the quick list was asked");
+    // R opens Next up's reply box, as Next up's keys do while it is in use.
+    assert.equal(asked.replyOpen, true, "R did not open Next up's reply box while the quick list was asked");
+    assert.equal(await everVeiled(), false, "the page veiled its cards before the grace passed");
+    await waitVeiled(blockedShown, GRACE + 6000, "Blocked and waiting was not veiled once the grace passed without the quick list");
+    const graced = await page.evaluate(() => window.veiledAt - window.backAt);
+    assert.ok(graced >= GRACE - 500, `the page veiled its cards ${Math.round(graced)} ms after the return, before the grace passed`);
+    assert.equal(await bodyHas("catch-up-veiled"), true, "the page did not veil every part once the grace passed");
+    assert.equal(await veiled(stepCard), true, "the step that still stands was not veiled once the grace passed");
+    assert.equal(await line("#next"), "catch-up-line", "Next up showed no moving line while veiled");
+    assert.deepEqual(await nextWaits(), { busy: true, inert: true }, "Next up did not wait once the grace passed");
+    if (address === "/") assert.equal(await sidebarInert(), true, "the sidebar's queue was not inert once the grace passed");
+    await page.locator("body").press("e");
+    await page.locator("#toast", { hasText: "Updating" }).waitFor();
+    // The quick list's late answer names the step that left: only its card stays veiled.
+    openListed();
+    await page.waitForFunction(() => !document.body.classList.contains("catch-up-veiled"), null, { timeout: 3000 })
+      .catch(() => assert.fail("the quick list's late answer did not lift the veil from the cards that stand"));
+    assert.equal(await catching(), true, "the quick list's late answer ended the catch-up though a step left");
+    assert.equal(await bodyHas("catch-up-noted"), true, "the moving line went with the quick list's late answer");
+    assert.equal(await markedGone(stepRow(late.id)), true, "the step that left was not marked gone after the quick list's late answer");
+    assert.deepEqual(await nextWaits(), { busy: false, inert: false }, "Next up still waited after the quick list's late answer");
+    if (address === "/") assert.equal(await sidebarInert(), false, "the sidebar's queue stayed inert after the quick list's late answer");
+    await comesBack(blockedShown, "the card in Blocked and waiting stayed veiled after the quick list's late answer");
+    assert.equal(await inert(blockedCard), false, "the card in Blocked and waiting stayed inert after the quick list's late answer");
+    assert.equal(await inert(stepCard), false, "the step that still stands stayed inert after the quick list's late answer");
+    openSlow();
+    await page.waitForFunction(() => !document.body.classList.contains("catching-up"));
+    await stepRow(late.id).waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll("[inert]")].length), 0, "a part stayed inert after the page was current");
+    await page.unroute("**/api/state**");
+    await page.unroute("**/api/listed**");
 
     // Away for longer while nothing shown left: the quick list says so, and the cards show before the state comes,
     // never veiled.
@@ -204,7 +325,7 @@ function shown(id) {
     await page.evaluate(() => window.setShown(false));
     await delay(6000);
     await page.evaluate(() => window.setShown(true));
-    await page.waitForFunction(() => !document.body.classList.contains("catching-up"), null, { timeout: 5000 })
+    await page.waitForFunction(() => !document.body.classList.contains("catching-up"), null, { timeout: GRACE })
       .catch(() => assert.fail("a page back with nothing gone waited for the full state"));
     assert.equal(await seen(blockedCard), true, "the card in Blocked and waiting stayed out of sight with nothing gone");
     assert.equal(await everVeiled(), false, "a page back with nothing gone veiled its cards");
@@ -214,17 +335,21 @@ function shown(id) {
     await stateCame;
     await page.unroute("**/api/state**");
 
-    // A state Cockpit refuses shows the cards again (the banner says they are old).
+    // A state Cockpit refuses shows the cards again (the banner says they are old). The quick list is held back: its
+    // answer that nothing left would end the catch-up before the state fails, and the banner would then wait.
+    let openRefused;
+    const refusedGate = new Promise((resolve) => { openRefused = resolve; });
+    await page.route("**/api/listed**", async (route) => { await refusedGate; await route.continue(); });
     await page.route("**/api/state**", (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{\"detail\": \"test refusal\"}" }));
     await page.evaluate(() => window.setShown(false));
     await delay(6000);
     await page.evaluate(() => window.setShown(true));
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"), null, { timeout: 5000 });
     await comesBack(blockedShown, "the cards stayed out of sight after the state failed");
-    await page.locator("#banner", { hasText: "Cockpit could not refresh" }).waitFor({ timeout: 3000 });
+    await page.locator("#banner", { hasText: "Cockpit could not refresh" }).waitFor({ timeout: 5000 });
+    openRefused();
     await page.unroute("**/api/state**");
-    // The refused state's own error is the point of that check.
-    errors.splice(0, errors.length, ...errors.filter((text) => !/refreshing the page|test refusal|500/.test(text)));
+    await page.unroute("**/api/listed**");
 
     // A box the user types in keeps its part of the page in view; the other parts catch up.
     const box = page.locator("#next textarea").first();
@@ -241,7 +366,7 @@ function shown(id) {
     assert.equal(await catching(), true, "the parts without the box did not catch up");
     assert.equal(await seen(box), true, "the box in use went out of sight");
     // The quick list is held, so the veil comes once the grace passes.
-    await waitVeiled(blockedShown, "Blocked and waiting was not veiled while the page caught up beside a box in use");
+    await waitVeiled(blockedShown, GRACE + 6000, "Blocked and waiting was not veiled while the page caught up beside a box in use");
     assert.equal(await veiled(box), false, "the box in use was veiled");
     openTyped();
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"));
@@ -268,7 +393,7 @@ function shown(id) {
     assert.equal(await everVeiled(), false, "a page kept current in the background veiled its cards on return");
 
     assert.deepEqual(errors, []);
-    console.log(`PASS ${address}: back after a poll's time away with a step gone, the cards are veiled until the state comes; not after a second away; Next up's keys wait; nothing gone shows the cards before the state, never veiled; a box in use stays; a failed state shows the cards under the banner; a tab hidden for half a minute is drawn current and veils nothing on return`);
+    console.log(`PASS ${address}: not after a second away; back after a poll's time away with a step gone, only its card is veiled until the state comes and Next up stays in use; while the quick list is asked the cards stay in use and Next up's keys work, past the grace every part is veiled and Next up's keys wait, and the late answer narrows the veil to the step that left; nothing gone shows the cards before the state, never veiled; a box in use stays; a failed state shows the cards under the banner; a tab hidden for half a minute is drawn current and veils nothing on return`);
     await context.close();
     await fetch(`${origin}/api/permissions/requests/${refusal}/withdraw`, { method: "POST", headers: AGENT, body: JSON.stringify({ session_id: SESSION_A }) });
   }

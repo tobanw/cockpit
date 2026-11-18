@@ -39,9 +39,9 @@ def main() -> int:
         flush=True,
     )
     finish = home / "finish"
-    while not finish.exists():
+    # The file appears empty first and gets its text a moment later: wait for the text.
+    while not (finish.exists() and (said := finish.read_text().strip())):
         time.sleep(0.05)
-    said = finish.read_text().strip()
     finish.unlink()
     if said == "fail":
         print("Error logging in with device code: device auth timed out after 15 minutes", flush=True)

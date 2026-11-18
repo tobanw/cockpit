@@ -298,6 +298,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 .unplaced-where { flex-shrink: 0; min-width: 64px; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
 .unplaced-where.req-id { min-width: 64px; line-height: inherit; }
 .unplaced-text { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.unplaced-text.kept-writing { white-space: pre-wrap; }
 
 /* Narrow screens: one column, with the sections as a row of chips that sticks under the header,
    tucks away while the user reads down and comes back on the way up. The layout is a plain block so

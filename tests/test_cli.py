@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, config, spec
-from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
+from cockpit import cli, config, db, spec
+from tests.conftest import ORIGIN, PUBLIC_ORIGIN, SESSION_A, SESSION_B, World
 
 
 @pytest.mark.parametrize("method,path", [("GET", "/api/state"), ("POST", "/api/permissions/requests")])
@@ -111,14 +111,43 @@ def test_get_lists_items_user_added_first_while_they_wait_for_the_sweeper(world:
     assert "Renew passport" not in text.split("Queue (Sam's order):")[0]
 
 
+def test_get_lists_work_no_one_moves_that_is_not_an_untriaged_to_do(world: World) -> None:
+    head = "Work no one has the next move on: nothing in its wait list and no step for Sam."
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:left", "title": "Fix the test hang", "stage": "planning"}, headers=world.agent())
+    agent.put("/api/items", json={"key": "note:moving", "title": "Build exports", "stage": "building", "sessions": [SESSION_A]},
+              headers=world.agent())
+    world.client.post("/api/items/add", json={"text": "Call the bank", "part": None, "pinned": False}, headers=world.user())
+    state = world.client.get("/api/state").json()
+    left = next(item for item in state["items"] if item["key"] == "note:left")
+    assert left["wait"] == "stuck" and left["tip"] == "no next move"
+
+    listed = cli.summary(state).split(head)[1].split("\n\n")[0]
+    assert f"  item {left['id']} note:left Fix the test hang (normal, stage planning)\n    sessions: none; unchanged" in listed
+    # Work with a session is the agents', and the untriaged to-do has its own list above.
+    assert "Build exports" not in listed and "Call the bank" not in listed
+    # A step the user snoozed is the item's next move.
+    agent.put("/api/items", json={"key": "note:later", "title": "Clean up old notes"}, headers=world.agent())
+    later = agent.post("/api/steps", json={"item_key": "note:later", "need": "define", "ask": "Which notes go?"},
+                       headers=world.agent()).json()["step"]
+    world.client.post(f"/api/steps/{later['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    state = world.client.get("/api/state").json()
+    assert next(item for item in state["items"] if item["key"] == "note:later")["ball"] == "nobody"
+    assert "Clean up old notes" not in cli.summary(state).split(head)[1].split("\n\n")[0]
+    agent.put("/api/items", json={"key": "note:left", "waiting_on": [{"kind": "bot", "who": "review-bot", "until": "2026-02-05T00:00:00Z"}]},
+              headers=world.agent())
+    assert head not in cli.summary(world.client.get("/api/state").json())
+
+
 def test_item_by_key_lists_every_step(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "gh:example-org/app#40", "title": "PR 40"}, headers=world.agent())
-    for need in ("merge", "review:abc"):
-        agent.post("/api/steps", json={"item_key": "gh:example-org/app#40", "need": need, "ask": need, "answers": ["Go ahead"]},
-                   headers=world.agent())
-    first = agent.get("/api/items", params={"key": "gh:example-org/app#40"}, headers=world.agent()).json()
-    world.client.post(f"/api/steps/{first['steps'][0]['id']}/dismiss", json={}, headers=world.user())
+    for need in ("merge", "review:abc"):  # put and closed in turn, as one task shows one card (SPEC NEXT-55)
+        put = agent.post("/api/steps", json={"item_key": "gh:example-org/app#40", "need": need, "ask": need, "answers": ["Go ahead"]},
+                         headers=world.agent())
+        assert put.status_code == 200, put.text
+        if need == "merge":
+            world.client.post(f"/api/steps/{put.json()['step']['id']}/dismiss", json={}, headers=world.user())
     item = agent.get("/api/items", params={"key": "gh:example-org/app#40"}, headers=world.agent()).json()
     assert [(step["need"], step["status"]) for step in item["steps"]] == [("merge", "dismissed"), ("review:abc", "open")]
     assert agent.get("/api/items", params={"key": "note:none"}, headers=world.agent()).status_code == 404
@@ -143,7 +172,7 @@ def route_cli_to(world: World, monkeypatch) -> None:
 def test_feedback_mark_read_by_ids_leaves_the_rest_unread(world: World, monkeypatch, capsys) -> None:
     ids = [
         world.client.post(
-            "/api/feedback", json={"text": text, "target": target, "quote": "", "step_id": None, "item_id": None, "seconds": 40},
+            "/api/feedback", json={"text": text, "target": target, "quote": "", "detail": "", "step_id": None, "item_id": None, "seconds": 40},
             headers=world.user(),
         ).json()["id"]
         for text, target in (("general", ""), ("on a row", "spec:ONE-1"))
@@ -195,11 +224,20 @@ def test_goals_prints_user_s_goals_most_important_first(world: World, monkeypatc
     for text in ("Lists first", "Then the export PRs,\nmost of them"):
         world.client.post("/api/goals", json={"text": text}, headers=world.user())
     world.client.post("/api/goals/1/pause", headers=world.user())
+    # The pause lands in the same second as the add in a fast run, and a goal changed when it was added prints no
+    # "last changed"; the pause gets a later time of its own.
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE events SET at = '2099-01-01T00:00:00Z' WHERE kind = 'goal.paused'")
+    finally:
+        conn.close()
     assert cli.main(["goals"]) == 0
     stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d UTC"
     expected = (
-        rf"1\. Goal 2, {stamp}:\nThen the export PRs,\nmost of them\n\n"
-        rf"Goal 1 \(paused by Sam: leave it aside until they resume it\), {stamp}:\nLists first\n"
+        rf"1\. Goal 2, added {stamp}:\nThen the export PRs,\nmost of them\n\n"
+        rf"Goal 1 \(paused by Sam: leave it aside until they resume it\), added {stamp},"
+        r" last changed 2099-01-01 00:00 UTC:\n"
+        "Lists first\n"
     )
     assert re.fullmatch(expected, capsys.readouterr().out)
 
@@ -303,6 +341,28 @@ def test_page_add_update_get_and_remove(world: World, tmp_path: Path, monkeypatc
     assert "cannot read" in capsys.readouterr().err
     assert cli.main(["page", "remove", str(page_id), "--as", "app-pr"]) == 0
     assert capsys.readouterr().out == f"removed page {page_id} from item {item['id']}\n"
+
+
+def test_page_unpublish_stops_sharing_a_page(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "gh:example-org/app#41", "title": "PR 41"},
+                     headers=world.agent()).json()
+    route_cli_to(world, monkeypatch)
+    report = tmp_path / "report.html"
+    report.write_text("<!doctype html><p>first</p>")
+    assert cli.main(["page", "add", item["key"], "--file", str(report), "--title", "Plain", "--as", "app-pr"]) == 0
+    page_id = page_id_in(capsys.readouterr().out)
+    public = world.client.post(f"/api/item-pages/{page_id}/public", json={"revision": 1},
+                               headers=world.user()).json()["public_url"]
+
+    report.write_text("<!doctype html><p>second</p>")
+    assert cli.main(["page", "update", str(page_id), "--file", str(report), "--title", "Plain", "--as", "app-pr"]) == 1
+    assert "page unpublish" in capsys.readouterr().err
+    assert cli.main(["page", "unpublish", str(page_id), "--as", "app-pr"]) == 0
+    assert capsys.readouterr().out == f"page {page_id} is shared with nobody now; its link stops working until it is shared again\n"
+    visitor = TestClient(world.client.app, base_url=PUBLIC_ORIGIN)
+    assert visitor.get(public.removeprefix(PUBLIC_ORIGIN)).status_code == 404
+    assert cli.main(["page", "update", str(page_id), "--file", str(report), "--title", "Plain", "--as", "app-pr"]) == 0
 
 
 def page_id_in(out: str) -> int:

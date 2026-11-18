@@ -63,8 +63,8 @@ def test_a_dialog_keeps_its_card_after_the_hook_gave_up_while_the_session_waits_
 
 
 def test_a_dialog_keeps_its_explained_card_when_the_job_file_changed_as_the_hook_gave_up(world: World, tmp_path: Path) -> None:
-    # The job file changed when the hook gave up, 25 minutes after its report, so the explained card once gave way to
-    # one headed with the raw command.
+    # The job file changes when the hook gives up, long after its report. The explained card stays; the change does
+    # not bring a card headed with the raw command.
     session = dialog_now(tmp_path)
     world.cache.sessions = [session]
     asked = report(world, "asked", PUSH)

@@ -1,9 +1,21 @@
 // Next up's marks on a phone (SPEC UI-32, UI-16): the step's marks have the card's first row to themselves, at its
 // right, above the item's line, so a crowded set (Updated and a timer running over an hour; the check and the info
-// mark sit under More) never covers that line. The card has no "Next up" label. Checks, for the step in Next up: -
-// at 390 and 360 px, with only its usual marks, they sit at the card's right above the item's line, with no   label
-// before it; - at 390 and 360 px, with every mark showing and the timer running, paused or held, the marks overlap
-// neither the label nor the item's line (priority, chips, title), stay in the card, their 44 px tap areas (read
+// mark sit under More) never covers that line. The card has no "Next up" label. Checks, for the step in Next up:
+// - at 390 and 360 px, with only its usual marks, they sit at the card's right above the item's line, with no label
+//   before it;
+// - at 390 and 360 px, with every mark showing and the timer running, paused or held, the marks overlap neither the
+//   label nor the item's line (priority, chips, title), and their 44 px tap areas (each mark's box joined with its
+//   ::after box) stay apart and clear of the item's line's; with the timer running, the marks also stay in the card,
+//   their tap areas reach no higher than its top, and the item's line starts below them;
+// - from 320 to 640 px, in steps of 8 px, the ask keeps its place as the timer runs, pauses or is held and as
+//   Updated, the size bar and the check come or go, and in all six states the marks cover nothing and stay in the card;
+// - no page errors.
+// Saves a screenshot of the card at 390 and 360 px in the work folder.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives
+// a headless Chromium on /classic. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/next_strip.cjs
 
 "use strict";
 
@@ -43,8 +55,8 @@ async function main() {
       body === undefined ? undefined : JSON.stringify(body));
 
     // The fixture database's open steps are snoozed, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const key = `note:next-strip-${run}`;
     await agent("PUT", "/api/items", { key, title: "Strip test", priority: "urgent" });
@@ -71,9 +83,9 @@ async function main() {
     const show = (crowded, timer) => page.evaluate(([id, crowdedOn, state]) => {
       const step = ui.state.queue.find((one) => one.id === id);
       const item = ui.state.items.find((one) => one.id === step.item_id);
-      const started = new Date(Date.now() - 83 * 60e3).toISOString();
+      const started = new Date(Date.now() - 90 * 60e3).toISOString();
       step.timer = { started_at: state === "running" ? started : null };
-      item.time_spent = state === "running" ? { seconds: 0, started_at: started } : { seconds: 83 * 60, started_at: null };
+      item.time_spent = state === "running" ? { seconds: 0, started_at: started } : { seconds: 90 * 60, started_at: null };
       ui.feedbackHold = state === "held" ? { stepId: id } : null;
       if (crowdedOn) ui.seenText.set(id, "older words");
       else ui.seenText.delete(id);

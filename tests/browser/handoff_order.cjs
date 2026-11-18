@@ -42,13 +42,17 @@ async function main() {
     const info = await harnessUp(work, server);
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    const key = `note:handoff-order-${Date.now()}`;
-    await agent("PUT", "/api/items", { key, title: "Hand-off order test", priority: "urgent", sessions: [SESSION_B] });
-    const { step: first } = await agent("POST", "/api/steps", { item_key: key, need: "decide:first", ask: "first question?",
+    // One task shows one card at a time, so each step has its own item; all three belong to the same session.
+    const stamp = Date.now();
+    const keys = { first: `note:handoff-order-first-${stamp}`, second: `note:handoff-order-second-${stamp}`, other: `note:handoff-order-other-${stamp}` };
+    for (const [name, key] of Object.entries(keys)) {
+      await agent("PUT", "/api/items", { key, title: `Hand-off order ${name}`, priority: "urgent", sessions: [SESSION_B] });
+    }
+    const { step: first } = await agent("POST", "/api/steps", { item_key: keys.first, need: "decide:first", ask: "first question?",
       body: "Hand-off order check.", score: 60, session_id: SESSION_B });
-    const { step: second } = await agent("POST", "/api/steps", { item_key: key, need: "decide:second", ask: "second question?",
+    const { step: second } = await agent("POST", "/api/steps", { item_key: keys.second, need: "decide:second", ask: "second question?",
       body: "Done check.", score: 50, session_id: SESSION_B });
-    const { step: other } = await agent("POST", "/api/steps", { item_key: key, need: "decide:other", ask: "other question?",
+    const { step: other } = await agent("POST", "/api/steps", { item_key: keys.other, need: "decide:other", ask: "other question?",
       body: "Second hand-off.", score: 40, session_id: SESSION_B });
 
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -80,8 +84,8 @@ async function main() {
     }, first.id);
     await page.evaluate(([id, otherId, session]) => {
       const steps = [...ui.state.queue, ...ui.state.ready_next];
-      handOffStep(steps.find((one) => one.id === id), "Hand-off words (order check)", { session_id: session }, "the test session", null, null, null);
-      handOffStep(steps.find((one) => one.id === otherId), "Other hand-off (order check)", { session_id: session }, "the test session", null, null, null);
+      handOffStep(steps.find((one) => one.id === id), "Hand-off words (order check)", { session_id: session }, [], "the test session", null, null, null);
+      handOffStep(steps.find((one) => one.id === otherId), "Other hand-off (order check)", { session_id: session }, [], "the test session", null, null, null);
     }, [first.id, other.id, SESSION_B]);
     const otherEnd = Date.now() + 20000;
     while (Date.now() < otherEnd && !events.some((one) => one.what === "answer" && one.where === `/api/steps/${other.id}/hand-off`)) await page.waitForTimeout(200);
@@ -113,7 +117,7 @@ async function main() {
     }
     check("Done sends the session the card showed", done && done.body && done.body.session_id === SESSION_B, JSON.stringify(done));
     await page.waitForTimeout(2000);
-    const state = await agent("GET", `/api/items?key=${encodeURIComponent(key)}`).catch(() => null);
+    const state = await agent("GET", `/api/items?key=${encodeURIComponent(keys.second)}`).catch(() => null);
     const closed = state && (state.steps || []).find((one) => one.id === second.id);
     check("Cockpit took the Done", Boolean(closed) && closed.state !== "open", JSON.stringify(closed && closed.state));
     check("no page errors", errors.length === 0, errors.join(" | "));

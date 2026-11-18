@@ -16,7 +16,7 @@ item's steps, waiting on the user once an answer is on Cockpit, and waiting othe
 
 Cockpit reads each turn of every item's sessions from the session's transcript (`read_turns`), and Claude writes
 a one-line summary of each long agent text in the background (`summarize_next`). Until a summary is ready the page
-shows the text's first words. The user's own messages show in their own words, never summarised .
+shows the text's first words. The user's own messages show in their own words, never summarised.
 
 An item with an open step and two exchanges or more also gets its story: one short dated line per turn of the
 work, from how it started to where it stands, which a step card shows above the earlier exchanges. Claude writes it
@@ -24,7 +24,7 @@ in the background from the whole history, again whenever the history changed; me
 Once the item has no open step, it keeps the last story written and Claude writes no new one.
 
 An install without Claude as a provider writes neither (server.py starts `history_forever` only with it): the page
-shows the texts' first words and no story, rather than a story it waits for for ever .
+shows the texts' first words and no story, rather than a story it waits for for ever.
 """
 
 from __future__ import annotations
@@ -33,21 +33,25 @@ import hashlib
 import json
 import logging
 import re
+import signal
 import sqlite3
 import subprocess
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, render, sessions, store
+from cockpit import accounts, config, db, render, sessions, store
 from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
-VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes", "reply_hint")
-VERSION_JSON = ("details", "answers", "command", "permission", "closes")
+VERSION_FIELDS = (
+    "ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes", "reply_hint", "core_links",
+)
+VERSION_JSON = ("details", "answers", "command", "permission", "closes", "core_links")
 # An agent's text up to this long shows whole; a longer one gets a summary.
 SHORT_CHARS = 140
 # A to-do started from the sweeper's ideas opens with this (SPEC NEXT-45). The words after it are the sweeper's, so the
@@ -67,8 +71,9 @@ TIMEOUT_SECONDS = 120
 GOALS_CHARS = 26
 # The priority label must keep the subject in very few words.
 GOALS_MODEL = "sonnet"
-# A summary of the priorities that failed, such as while both accounts were at their limit, is asked for again after this.
-GOALS_RETRY = timedelta(hours=1)
+# A summary or story that failed, such as while both accounts were at their limit, is asked for again this long after
+# its last try, once its history or the priorities are read again.
+RETRY = timedelta(hours=1)
 # A story takes judgement on what mattered, so a larger model writes it, with more time.
 STORY_MODEL = "opus"
 STORY_TIMEOUT_SECONDS = 300
@@ -81,6 +86,8 @@ STORY_LINE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?: UTC)?: (\S.*)")
 # The story's first line: one sentence on the whole task so far, which the step card keeps in view (NEXT-52).
 STORY_SUMMARY = "Summary: "
 ATTEMPTS = 2
+# Summaries pause this long after a limit whose end Claude's answer does not name, such as a short model cooldown.
+LIMIT_PAUSE = timedelta(minutes=30)
 # claude -p runs here. Its empty --setting-sources keeps every CLAUDE.md, AGENTS.md and settings file out, also
 # ~/AGENTS.md above this folder.
 WORK_DIR = config.DATA_DIR / "summaries"
@@ -94,6 +101,20 @@ Ask = Callable[[str, str], str]
 
 class SummaryError(Exception):
     """Claude gave no summary: the run failed, timed out, or its answer had the wrong form."""
+
+
+class Stopped(SummaryError):
+    """The run ended on SIGTERM, as every run does when Cockpit stops. The text is not at fault, so it keeps waiting
+    for the next pass."""
+
+
+class Limited(SummaryError):
+    """Claude refused the run on a rate or usage limit (HTTP 429). The text is not at fault, so it keeps waiting and
+    summarizing pauses until `resets`, the limit's end as Claude's answer names it (None when it names none)."""
+
+    def __init__(self, message: str, resets: datetime | None) -> None:
+        super().__init__(message)
+        self.resets = resets
 
 
 def _iso(moment: datetime) -> str:
@@ -245,9 +266,20 @@ def _summary(conn: sqlite3.Connection, ref: str, at: str, text: str) -> str | No
     is written."""
     if len(text) <= SHORT_CHARS or not claude_writes():
         return None
-    conn.execute("INSERT OR IGNORE INTO summaries (ref, at, text, asked_at) VALUES (?, ?, ?, ?)", (ref, at, text, db.now_iso()))
+    _ask(conn, ref, at, text)
     record = conn.execute("SELECT summary FROM summaries WHERE ref = ?", (ref,)).fetchone()
     return record["summary"]
+
+
+def _ask(conn: sqlite3.Connection, ref: str, at: str, text: str) -> None:
+    """Have `text` wait for its summary under `ref`, unless it waits or is written already. One that failed waits
+    again once RETRY has passed since its last try (`asked_at`, which summarize_next sets when the try fails)."""
+    now = db.now_iso()
+    conn.execute("INSERT OR IGNORE INTO summaries (ref, at, text, asked_at) VALUES (?, ?, ?, ?)", (ref, at, text, now))
+    conn.execute(
+        "UPDATE summaries SET failed = NULL, asked_at = ? WHERE ref = ? AND failed IS NOT NULL AND asked_at <= ?",
+        (now, ref, _iso(_parse(now) - RETRY)),
+    )
 
 
 def goals_summary(conn: sqlite3.Connection, texts: list[str]) -> str | None:
@@ -258,14 +290,20 @@ def goals_summary(conn: sqlite3.Connection, texts: list[str]) -> str | None:
         return None
     listed = "\n".join(texts)
     ref = f"goals:{hashlib.sha256(listed.encode()).hexdigest()[:16]}"
-    now = db.now_iso()
-    record = conn.execute("SELECT summary, failed, asked_at FROM summaries WHERE ref = ?", (ref,)).fetchone()
-    if record is None:
-        conn.execute("INSERT OR IGNORE INTO summaries (ref, at, text, asked_at) VALUES (?, ?, ?, ?)", (ref, now, listed, now))
-        return None
-    if record["failed"] is not None and _parse(now) - _parse(record["asked_at"]) >= GOALS_RETRY:
-        conn.execute("UPDATE summaries SET failed = NULL, asked_at = ? WHERE ref = ?", (now, ref))
+    _ask(conn, ref, db.now_iso(), listed)
+    record = conn.execute("SELECT summary FROM summaries WHERE ref = ?", (ref,)).fetchone()
     return record["summary"]
+
+
+def goals_label(line: str) -> str:
+    """Claude's label for the priorities cut to fit GOALS_CHARS: the leading subjects it names, ", " between them, that
+    fit, as "billing backend, onboarding emails" becomes "billing backend". A SummaryError when even the first
+    subject is over the limit."""
+    parts = line.split(", ")
+    fitting = next((", ".join(parts[:n]) for n in range(len(parts), 0, -1) if len(", ".join(parts[:n])) <= GOALS_CHARS), None)
+    if fitting is None:
+        raise SummaryError(f"the priorities' label is over {GOALS_CHARS} characters: {line[:200]}")
+    return fitting
 
 
 def _version_text(version: dict[str, Any]) -> str:
@@ -371,8 +409,14 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
     steps = {
         record["id"]: dict(record)
         for record in conn.execute(
-            "SELECT id, ask, need, status, withdrawn_at, created_at, closed_at FROM steps WHERE item_id = ?", (item_id,)
+            "SELECT id, ask, need, status, withdrawn_at, created_at, closed_at, merged_from FROM steps WHERE item_id = ?",
+            (item_id,),
         )
+    }
+    # The items merged into this one (SPEC NEXT-55), by id, for the steps that came with them.
+    merged_titles = {
+        record["from_item_id"]: record["from_title"]
+        for record in conn.execute("SELECT from_item_id, from_title FROM item_merges WHERE item_id = ?", (item_id,))
     }
     step_ids = list(steps)
     marks = ", ".join("?" for _ in step_ids) or "NULL"
@@ -532,7 +576,15 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
         # when delivery moves it.
         "story": _story(conn, item, start_entry, [entry for entry in entries if entry["answer"]["kind"] != "unsent"], steps),
         "entries": entries,
-        "steps": {str(step_id): {"ask": step["ask"], "status": step["status"]} for step_id, step in steps.items()},
+        "steps": {
+            str(step_id): {
+                "ask": step["ask"], "status": step["status"],
+                "merged_from": None if step["merged_from"] is None else {
+                    "item_id": step["merged_from"], "title": merged_titles.get(step["merged_from"], ""),
+                },
+            }
+            for step_id, step in steps.items()
+        },
     }
 
 
@@ -540,7 +592,7 @@ def _fold_presses(
     entries: list[dict[str, Any]], entry_checks: list[list[dict[str, Any]]], steps: dict[int, dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """An entry that only records a press (Run, Allow, Done or Dismiss) with nothing back but a closure becomes a
-    note on the entry before it, which gains its time and what others did after it . The entry's `folded` keeps each such press's
+    note on the entry before it, which gains its time and what others did after it. The entry's `folded` keeps each such press's
     time, step and note: the card counts the press as an action on its step, and the story reads it in order. A
     press the agent answered, or still has to, stays an entry."""
     kept: list[dict[str, Any]] = []
@@ -654,10 +706,7 @@ def _story(
             conn.execute(
                 "DELETE FROM summaries WHERE ref LIKE ? AND summary IS NULL AND failed IS NULL", (prefix + "%",)
             )
-            conn.execute(
-                "INSERT INTO summaries (ref, at, text, asked_at) VALUES (?, ?, ?, ?)",
-                (ref, entries[-1]["at"], text, db.now_iso()),
-            )
+        _ask(conn, ref, entries[-1]["at"], text)
         newest = conn.execute("SELECT summary, failed FROM summaries WHERE ref = ?", (ref,)).fetchone()
         written = conn.execute(
             "SELECT summary, made_at FROM summaries WHERE ref LIKE ? AND summary IS NOT NULL"
@@ -756,7 +805,7 @@ def story_text(
 def backfill(conn: sqlite3.Connection, now: datetime) -> int:
     """Assemble the history of every item with an action, which asks for the summaries it lacks;
     the number of items. Each write commits on its own, as on the page's request: the assembly reads for
-    seconds, and a transaction around it held the write lock past the other workers' busy timeout."""
+    seconds, and a transaction around it would hold the write lock past the other workers' busy timeout."""
     item_ids = [
         record["item_id"]
         for record in conn.execute(
@@ -835,24 +884,38 @@ def ask_claude(account: Account, kind: str, text: str) -> str:
         kind, (MODEL, TIMEOUT_SECONDS)
     )
     args = [
-        "claude", "-p", "--model", model, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+        "claude", "-p", "--model", model, "--tools", "", "--setting-sources", "",
+        *accounts.api_server_flags(config.CLAUDE_SETTINGS), "--strict-mcp-config",
         "--no-session-persistence", "--output-format", "json", "--system-prompt", system_prompt(kind),
     ]
     try:
         done = subprocess.run(
             sessions.claude_command(account, args), input=text, capture_output=True, text=True, timeout=timeout,
             cwd=WORK_DIR, check=False,
+            env=accounts.api_server_env(config.CLAUDE_SETTINGS),
         )
     except subprocess.TimeoutExpired as exc:
         raise SummaryError(f"claude gave no answer within {timeout} seconds") from exc
-    if done.returncode != 0:
-        raise SummaryError(f"claude exited with {done.returncode}: {(done.stderr or done.stdout).strip()[-400:]}")
+    if done.returncode == -signal.SIGTERM:
+        raise Stopped("claude was stopped with SIGTERM")
     try:
         result = json.loads(done.stdout)
     except ValueError as exc:
+        if done.returncode != 0:
+            raise SummaryError(
+                f"claude exited with {done.returncode}: {(done.stderr or done.stdout).strip()[-400:]}"
+            ) from exc
         raise SummaryError(f"claude printed no JSON: {done.stdout.strip()[-400:]}") from exc
-    line = result.get("result")
-    if result.get("is_error") or not isinstance(line, str) or not line.strip():
+    line = result.get("result") if isinstance(result, dict) else None
+    if isinstance(result, dict) and result.get("api_error_status") == 429:
+        words = str(line)
+        raise Limited(
+            f"{account.name}: {result.get('api_error') or 'rate limited'}: {words[-400:]}",
+            sessions.limit_resets(words, datetime.now(UTC)),
+        )
+    if done.returncode != 0:
+        raise SummaryError(f"claude exited with {done.returncode}: {(done.stderr or done.stdout).strip()[-400:]}")
+    if not isinstance(result, dict) or result.get("is_error") or not isinstance(line, str) or not line.strip():
         raise SummaryError(f"claude's answer has the wrong form: {str(line)[-400:]}")
     if kind == "story":
         return "\n".join(" ".join(part.split()) for part in line.splitlines() if part.strip())
@@ -860,9 +923,49 @@ def ask_claude(account: Account, kind: str, text: str) -> str:
     return " ".join(line.split()).strip("\"“”")
 
 
+@dataclass(frozen=True)
+class Pause:
+    """Summaries wait because Claude refused a run on `account` at its limit, until `until` (summarize_waiting)."""
+
+    account: str
+    until: datetime
+
+
+def summarize_waiting(
+    conn: sqlite3.Connection, pick: Callable[[], Account], ask_on: Callable[[Account, str, str], str],
+    pause: Pause | None, clock: Callable[[], datetime],
+) -> Pause | None:
+    """Write every waiting summary, newest first, on the account new work goes to now (`pick`), and return the pause
+    in force afterwards. A limit (Limited) pauses them all, with one warning, until the limit's end, or LIMIT_PAUSE
+    after the refusal (by `clock`) when Claude names none; they resume on their own once that time passes or new work
+    goes to another account."""
+    account = pick()
+    if pause is not None:
+        if (now := clock()) < pause.until and account.name == pause.account:
+            return pause
+        log.info(
+            "summaries resume on the %s account: %s", account.name,
+            "its limit has ended" if now >= pause.until else f"the {pause.account} account is at its limit",
+        )
+    try:
+        while summarize_next(conn, lambda kind, text: ask_on(account, kind, text)) is not None:
+            pass
+    except Stopped as exc:
+        log.warning("summaries stop for this pass, and the text is asked again on the next: %s", exc)
+        return None
+    except Limited as exc:
+        until = exc.resets or clock() + LIMIT_PAUSE
+        log.warning("summaries pause until %s UTC: %s", f"{until.astimezone(UTC):%Y-%m-%d %H:%M}", exc)
+        return Pause(account.name, until)
+    return None
+
+
 def summarize_next(conn: sqlite3.Connection, ask: Ask) -> str | None:
-    """Write the summary of the newest text that waits for one, or its error after ATTEMPTS failed tries; the
-    text's ref, or None when none waits."""
+    """Write the summary of the newest text that waits for one; the text's ref, or None when none waits. After
+    ATTEMPTS failed tries it keeps the error and the time and raises SummaryError, so the texts still waiting are
+    asked for at the next pass and an outage costs one text's tries a pass. On a limit (Limited) it raises at once
+    and the text keeps waiting, for the caller to pause every summary until the limit ends; on a stopped run
+    (Stopped) it raises at once and the text keeps waiting for the next pass."""
     record = conn.execute(
         "SELECT ref, text FROM summaries WHERE summary IS NULL AND failed IS NULL ORDER BY at DESC LIMIT 1"
     ).fetchone()
@@ -876,12 +979,17 @@ def summarize_next(conn: sqlite3.Connection, ask: Ask) -> str | None:
                 story_lines(line)
                 if story_summary(line) is None:
                     raise SummaryError(f"the story has no summary line first: {line[:200]}")
-            if kind == "goals" and len(line) > GOALS_CHARS:
-                raise SummaryError(f"the priorities' label is over {GOALS_CHARS} characters: {line[:200]}")
+            if kind == "goals":
+                line = goals_label(line)
+        except (Limited, Stopped):
+            raise
         except SummaryError as exc:
             log.error("summarizing %s failed (try %s of %s): %s", record["ref"], attempt, ATTEMPTS, exc)
             if attempt == ATTEMPTS:
-                conn.execute("UPDATE summaries SET failed = ? WHERE ref = ?", (str(exc), record["ref"]))
+                conn.execute(
+                    "UPDATE summaries SET failed = ?, asked_at = ? WHERE ref = ?", (str(exc), db.now_iso(), record["ref"])
+                )
+                raise
             continue
         conn.execute(
             "UPDATE summaries SET summary = ?, made_at = ? WHERE ref = ?", (line, db.now_iso(), record["ref"])

@@ -96,6 +96,20 @@ def test_a_check_that_holds_wakes_the_items_session_and_asks_again_only_after_a_
     assert len(wakes.check_once(conn, on(stages_by_ref), world.checkout.parent, NOW + wakes.WAKE_AGAIN)) == 1
 
 
+def test_a_wake_is_not_repeated_while_the_earlier_one_waits_for_a_place(world: World) -> None:
+    """At most `store.WORKING_LIMIT` sessions work at once (SPEC SESSION-23), and a wake-up waits for a place."""
+    put(world, "note:held", stage="staging", sessions=[SESSION], waiting_on=[release(LATER, PULL)])
+    conn = db.connect(world.db_path)
+    reached = on({"example-org/app#10": "prod"})
+    (first,) = wakes.check_once(conn, reached, world.checkout.parent, NOW)
+    conn.execute("UPDATE messages SET capacity_since = ? WHERE id = ?", (db.now_iso(), first))
+    again = NOW + wakes.WAKE_AGAIN
+    assert wakes.check_once(conn, reached, world.checkout.parent, again) == []
+    # Once it went, the next check wakes the item again: the held wake was not noted as made.
+    conn.execute("UPDATE messages SET state = 'sent' WHERE id = ?", (first,))
+    assert len(wakes.check_once(conn, reached, world.checkout.parent, again)) == 1
+
+
 def test_a_changed_wait_starts_over(world: World) -> None:
     put(world, "note:moved", stage="dev", sessions=[SESSION], waiting_on=[release(LATER, PULL, stage="staging")])
     conn = db.connect(world.db_path)

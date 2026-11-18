@@ -79,8 +79,8 @@ async function main() {
     const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const run = Date.now();
@@ -292,6 +292,33 @@ async function main() {
       await page.goBack();
       await waitFor(() => dialog.count(), (count) => count === 0);
       check(`${at}: Back closes the layer and stays on the main page`, (await dialog.count()) === 0 && page.url() === before, page.url());
+
+      // Over the whole window, the comment column names the step's task above it. Its link opens the task on the main
+      // page and closes the layer, rather than the whole of Cockpit loading inside the layer.
+      if (!beside) {
+        await openCard();
+        await link.click();
+        await dialog.waitFor();
+        const headed = await openLayer(page);
+        const taskLink = headed.locator(`.pages-step-item a[href="/#home/item/${item.id}"]`);
+        if (!(await headed.locator(".pc-column").count())) await headed.locator(".pages-overlay-head button", { hasText: "Comment" }).click();
+        // The card the layer opened from is marked; a press outside every row clears it, so only the task's opening
+        // can mark the task again.
+        await page.evaluate(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+        check(`${at}: before the task's link, nothing on the main page is marked`,
+          (await page.locator(".keyboard-current").count()) === 0, "a row is still marked");
+        await taskLink.click();
+        await waitFor(() => dialog.count(), (count) => count === 0);
+        const shown = await waitFor(() => page.evaluate(() => {
+          const node = document.querySelector(".keyboard-current");
+          return node && { item: node.closest("[data-item]")?.dataset.item || null, step: node.closest("[data-step]")?.dataset.step || null };
+        }), (got) => got && (got.item === String(item.id) || got.step === String(stepId)));
+        check(`${at}: the task's link above the page closes the layer and opens the task`, (await dialog.count()) === 0
+          && Boolean(shown) && (shown.item === String(item.id) || shown.step === String(stepId)), JSON.stringify(shown));
+        check(`${at}: and takes the layer's history entry back`, !(await waitFor(onOverlayEntry, (on) => !on))
+          && new URL(page.url()).pathname === home, page.url());
+        await shot("4-task-link");
+      }
 
       // A Ctrl click leaves the main page as it is.
       const opened = context.waitForEvent("page", { timeout: 5000 }).catch(() => null);

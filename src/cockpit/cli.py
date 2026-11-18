@@ -28,7 +28,7 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from cockpit import attach, config, moves, permissions, rank, removals, sessions, store
+from cockpit import attach, config, moves, parts, permissions, rank, removals, sessions, store
 from cockpit.auth import read_or_create_secret
 from cockpit.config import user_name
 
@@ -36,10 +36,12 @@ from cockpit.config import user_name
 LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 # How long `cockpit send` waits for the delivery outcome. A resume can take the
-# command timeout (60 s) plus the wait for its process (30 s); a new session the
-# command timeout plus the UUID lookup window (30 s) plus a last `claude agents`
-# listing (up to 30 s).
-SEND_WAIT_SECONDS = 150
+# command timeout (60 s) plus the wait for its process (180 s) plus a last
+# `claude agents` listing (up to 30 s); a new session the command timeout plus the
+# UUID lookup window (30 s) plus a last listing. A session moved off a retired effort
+# is resumed twice and can take longer on a loaded host; the CLI then says the
+# message is still sending, and the page shows how it ends.
+SEND_WAIT_SECONDS = 300
 SEND_POLL_SECONDS = 1.0
 # `cockpit get` lists live sessions idle this long for the sweeper to judge (SPEC SESSION-13). Claude Code closes a
 # background session after about an hour idle, but not one that watches an artifact it published or has a queued task,
@@ -85,8 +87,8 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               todo-<n> is an item $user added with Add. You may update it but not create one.
   title       required for a new item: what the item is about in 3 to 4 words, such as "Fix recurring reminders".
               Refused past 5 words or 40 characters.
-  summary     one line: where it stands. On an item $user added, ${user}'s text stays, and yours shows
-              beside it as the session's latest status (agent_summary).
+  summary     one line: where it stands. On an item $user added, ${user}'s text stays, and the summary you
+              put shows beside it as the session's latest status.
   doing       what you work on now, in a few words, such as "Add list sharing"; at most 60 characters.
               Put it when you start a new piece of work on the item. The page shows it when $user hovers
               the item in Busy.
@@ -101,7 +103,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               An agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a handover).
               Until that time the work rests and does not count as stalled, also while the session is stopped.
               With until goes "why": why the work rests until then, in a few words (at most 60 characters),
-              such as "check the reminder after lunch"; $user reads it on the row's hover in Waiting. Add
+              such as "check the reminder after the build"; $user reads it on the row's hover in Waiting. Add
               "by_user": true when $user chose the time, such as a reminder $user asked for: the item then
               sits under Snoozed by you rather than Agent resumes later.
               30 minutes after it the work counts as stalled, and the sweeper wakes its session unless the
@@ -119,6 +121,8 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   pinged_at, touched_at   ISO times with an offset, such as 2026-01-15T10:00:00Z, not in the future
   archived    true | false. Only ${user}'s press sets true; see note.
   todo        true for a plain to-do: ${user}'s own task, with no PR, ticket or thread behind it
+  recurring   true for work that repeats, such as a review every few days: the sidebar lists it under
+              Background. Every run of a scheduled prompt is recurring already.
   note        one line: why the work is finished, such as "merged". It goes with "stage": "done" or
               "archived": true. Only $user closes a task, so such a put needs an open finish step, which
               you put first: a step with need complete, where $user presses Task done or Close. The put
@@ -137,12 +141,17 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   ask         required for a new or withdrawn step. One line, at most 120 characters: the decision as a plain
               question under the item's title, such as "Include completed tasks in exports?"
   why         one line, at most 160 characters: why now
-  body        Markdown context, at most 1,800 characters. Link URLs do not count, but the source
+  body        Markdown, at most 80 words and 900 characters, aim for 40 to 60 words: what the user needs to act. Link URLs do not count, but the source
               with them stays under 20,000 characters.
               Commit hashes and session ids go in details, not in ask, why or body.
   details     [{"title": "...", "body": "<Markdown>"}], shown collapsed. At most 3, each body at most
               2,500 characters, counted like the body.
-  draft       Markdown text to post
+  draft       Markdown text $user posts under their own name. Only the draft opens with the agent
+              attribution line; Cockpit refuses card text that opens with it.
+  core_links  [{"label": "app#10", "url": "https://..."}, ...]: up to 3 links the step is about, such as the
+              PR to merge or the page to read, each label at most 40 characters and each URL once. The card
+              shows them as buttons above the answers, and the item's other links under Other beside them.
+              [] clears them.
   reply_hint  one line, at most 80 characters: the kind of answer you expect, shown greyed in the empty reply
               box, such as "Say which lists to export" or "Say which of the two fixes to try". Not a draft
               of the answer.
@@ -175,6 +184,17 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               session asks while it keeps working. It takes a place in ${user}'s queue only when no other
               step waits for one, and gives that place up when another step does. false makes it an
               ordinary step.
+  expires_at  the time after which the step is of no use to $user, such as when its sign-in link stops
+              working, as a time with its UTC offset ("2026-01-15T10:10:00Z"). Until then the step
+              leads ${user}'s queue and its card counts the time down. When the time passes with the
+              step still open, Cockpit tells the step's session once, so it renews the step (a put with
+              a new expires_at), frees it of the time (null) or withdraws it. Give it only to a step
+              that stops working at that time, not to work that is due by a date.
+  changed     one line, at most 100 characters, when you rewrite a step $user looked at before: what
+              changed, such as "The tests finished; the result is now at the top." The card shows it in
+              a band when ${user} read the card 30 s or more since their last message or
+              press on the item, until they read the new card 30 s or write or press again.
+              Cockpit refuses the rewrite without it when the band would show.
 Exits 3 when the (item, need) is closed: the put changed nothing. Use a new need.
 A new step takes a place in ${user}'s queue (at most 4) when one is free. Otherwise it
 waits as ready next, and the response's step.queued_at is null. The strongest ready-next
@@ -278,6 +298,14 @@ def _early_words(step: dict[str, Any]) -> str:
     return ", early look (takes a place only when no other step waits)" if step["early"] else ""
 
 
+def _expiry_words(step: dict[str, Any], now: datetime) -> str:
+    if not step["expires_at"]:
+        return ""
+    if rank.expiring(step, now):
+        return f", useful until {step['expires_at']} (leads the queue until then)"
+    return f", its time ran out at {step['expires_at']}"
+
+
 def summary(state: dict[str, Any]) -> str:
     now = datetime.now(UTC)
     counts = state["counts"]
@@ -290,6 +318,11 @@ def summary(state: dict[str, Any]) -> str:
         f" · {counts['sessions_waiting']} sessions at a dialog in their terminal"
         f" · {counts['agents_working']} sessions working · {counts['snoozed']} snoozed"
     )
+    if counts["waiting_for_place"]:
+        head += (
+            f" · {counts['waiting_for_place']} messages wait for a place"
+            f" (at most {counts['working_limit']} sessions work at once)"
+        )
     lines.append(head)
     sweep = state["last_sweep"]
     if sweep is None:
@@ -370,7 +403,7 @@ def summary(state: dict[str, Any]) -> str:
         on_it = f" {user_name().upper()} IS ON IT (changes to it wait until {user_name()} pauses)" if step["user_on_it"] else ""
         lines += [
             f"  {position}. {step['ask']}{on_it}",
-            f"     step {step['id']}, score {step['score']}, {_bar_words(step)}{_early_words(step)}",
+            f"     step {step['id']}, score {step['score']}, {_bar_words(step)}{_early_words(step)}{_expiry_words(step, now)}",
             f"     item {step['item_id']} {step['item']['key']}, need {step['need']}",
         ]
     if not state["queue"]:
@@ -380,7 +413,7 @@ def summary(state: dict[str, Any]) -> str:
         for step in state["ready_next"]:
             lines += [
                 f"  - {step['ask']}",
-                f"    step {step['id']}, score {step['score']}, {_bar_words(step)}{_early_words(step)}",
+                f"    step {step['id']}, score {step['score']}, {_bar_words(step)}{_early_words(step)}{_expiry_words(step, now)}",
                 f"    item {step['item_id']} {step['item']['key']}, need {step['need']}",
             ]
     if state["snoozed"]:
@@ -451,6 +484,30 @@ def summary(state: dict[str, Any]) -> str:
                 f"    sessions: {', '.join(f'{sid} ({states.get(sid, 'not listed')})' for sid in item['sessions']) or 'none'}",
                 f"    last agent message to it: {_ago(sent, now) if sent else 'never'}",
             ]
+    # Open work no one has the next move on that the untriaged list does not already hold, such as an agent's note left
+    # with no session, wait or step. With stalled work it fills Waiting's Stuck part (SPEC VIEW-33). An item whose step
+    # the user snoozed has its next move: the step comes back to the user when it wakes.
+    snoozed = {step["item_id"] for step in state["snoozed"]}
+    unmoved = sorted(
+        (
+            item for item in state["items"]
+            if item["ball"] == "nobody" and not item["archived"] and not item["untriaged"] and item["id"] not in snoozed
+        ),
+        key=lambda item: item["updated_at"],
+    )
+    if unmoved:
+        lines.append("")
+        lines.append(
+            f"Work no one has the next move on: nothing in its wait list and no step for {user_name()}. Give each a"
+            " next move this run: ask its session, or start one in the project's checkout with"
+            " `cockpit send --item ID --new-in CHECKOUT --as sweep`, when agent work can move it; put the step only"
+            f" {user_name()} can take; or put its finish step when the work is done:"
+        )
+        for item in unmoved:
+            lines += [
+                f"  item {item['id']} {item['key']} {item['title']} ({item['priority']}, stage {item['stage'] or 'none'})",
+                f"    sessions: {', '.join(item['sessions']) or 'none'}; unchanged {_ago(item['updated_at'], now)}",
+            ]
     lines.append("")
     review = sorted(
         (
@@ -512,12 +569,13 @@ def patterns_text(report: dict[str, Any]) -> str:
     lines += [f"  - {repeat}" for repeat in report["repeats"]]
     lines.append(
         f"Steps by kind of need. Columns: created / done by {user_name()} / closed by agents / dismissed by"
-        f" {user_name()} / withdrawn / reopened"
+        f" {user_name()} / withdrawn / reopened / snoozed / taken to the top / handed off"
     )
     for row in report["by_kind"]:
         lines.append(
             f"  {row['name']}: {row['created']} / {row['done']} / {row['closed by agents']} / {row['dismissed']}"
-            f" / {row['withdrawn']} / {row['reopened']}"
+            f" / {row['withdrawn']} / {row['reopened']} / {row['snoozed']} / {row['taken to the top']}"
+            f" / {row['handed off']}"
         )
     if report["median_minutes_to_done"] is not None:
         lines.append(f"Median time from step to {user_name()}'s done: {report['median_minutes_to_done']} min")
@@ -541,7 +599,31 @@ def patterns_text(report: dict[str, Any]) -> str:
     if report["feedback"]:
         lines.append("Recent feedback:")
         lines += [f"  {entry['created_at']}: {entry['text']}" for entry in report["feedback"]]
+    lines += permission_review_lines(report["permissions"])
     return "\n".join(lines)
+
+
+def permission_review_lines(review: dict[str, Any]) -> list[str]:
+    """The permission requests of the report's window: totals, then one line per request, with ×N on a call refused
+    N times."""
+    ends = ", ".join(f"{count} {state}" for state, count in review["by_state"].items())
+    lines = [f"Permission requests: {len(review['requests'])}" + (f" ({ends})" if ends else "")]
+    lines.append(
+        f"  {user_name()} answered {review['user_answers']} permission cards and pressed Run or Allow on"
+        f" {review['step_presses']} steps; Codex asked {review['codex_requests']} times"
+    )
+    if review["explanation_words"] is not None:
+        words = review["explanation_words"]
+        lines.append(f"  Explanations: median {words['median']} words, longest {words['longest']}")
+    lines += [f"  rule added {rule['at']} to {rule['list']}: {rule['rule']}" for rule in review["rules_added"]]
+    for request in review["requests"]:
+        end = request["state"] + (f" by {request['answered_by']}" if request["answered_by"] else "")
+        waited = "" if request["minutes_open"] is None else f" after {request['minutes_open']} min"
+        read = "" if request["explanation_words"] is None else f", {request['explanation_words']} words to read"
+        call = request["call"].replace("\n", " ")
+        times = f" ×{request['times']}" if request["times"] > 1 else ""
+        lines.append(f"  {request['id']} {request['tool']} [{request['stopped_as']}]{times} {end}{waited}{read}: {call}")
+    return lines
 
 
 def control_uses_text(report: dict[str, Any]) -> str:
@@ -576,6 +658,60 @@ def page_errors_text(listing: dict[str, Any]) -> str:
     if left:
         blocks.append(f"and {left} more seen earlier")
     return "\n\n".join(blocks)
+
+
+def server_logs_text(report: dict[str, Any]) -> str:
+    """Totals per level, then one line per kind of line, most frequent first, ids and numbers shown as N."""
+    totals = report["totals"]
+    lines = [
+        f"Server log since {report['since']} (tracked since {report['tracked_since']}): {totals['WARNING']} warnings,"
+        f" {totals['ERROR']} errors, {totals['CRITICAL']} critical, in {report['kinds']} kinds of line",
+    ]
+    if report["lines"]:
+        lines.append(f"{'count':>6} {'days':>4}  last                  level    logger: message")
+    for line in report["lines"]:
+        lines.append(
+            f"{line['count']:>6} {line['days']:>4}  {line['last_at']}  {line['level']:<8} {line['logger']}: {line['message']}"
+        )
+    left = report["kinds"] - len(report["lines"])
+    if left:
+        lines.append(f"and {left} rarer kinds")
+    return "\n".join(lines)
+
+
+def request_stats_text(report: dict[str, Any]) -> str:
+    """Totals, then one line per route, busiest first, with the failing and slow routes after them."""
+    lines = [
+        f"Requests since {report['since']} (tracked since {report['tracked_since']}): {report['requests']},"
+        f" {report['failed']} failed with a server error, {report['slow']} slow",
+    ]
+    if report["routes"]:
+        lines.append(f"{'count':>8} {'5xx':>5} {'4xx':>5} {'mean':>6} {'max':>7} {'slow':>5}  route  [callers]")
+    for route in report["routes"]:
+        callers = ", ".join(
+            f"{caller} {count}" for caller, count in sorted(route["by_caller"].items(), key=lambda pair: -pair[1])[:4]
+        )
+        lines.append(
+            f"{route['count']:>8} {route['failed']:>5} {route['refused']:>5} {route['mean_ms']:>4}ms {route['max_ms']:>5}ms"
+            f" {route['slow']:>5}  {route['method']} {route['route']}  [{callers}]"
+        )
+    return "\n".join(lines)
+
+
+def presses_text(report: dict[str, Any]) -> str:
+    """One line per press, oldest first: when, page, control, and the task and step it was on."""
+    if not report["total"]:
+        return f"No presses since {report['since']}."
+    lines = [f"{report['total']} presses since {report['since']}" + (
+        f"; the last {len(report['presses'])} shown" if report["total"] > len(report["presses"]) else ""
+    )]
+    for press in report["presses"]:
+        on = "".join(
+            [f" item {press['item_id']}" if press["item_id"] is not None else "",
+             f" step {press['step_id']}" if press["step_id"] is not None else ""]
+        )
+        lines.append(f"{press['at']}  {press['page']}  {press['control']}{on}")
+    return "\n".join(lines)
 
 
 def flashes_text(found: list[dict[str, Any]]) -> str:
@@ -652,15 +788,27 @@ def goals_text(goals: list[dict[str, Any]]) -> str:
             f"{places[goal['id']]}. Goal {goal['id']}" if goal["id"] in places
             else f"Goal {goal['id']} (paused by {user_name()}: leave it aside until they resume it)"
         )
-        + f", {rank.parse_time(goal['created_at']):%Y-%m-%d %H:%M} UTC:\n{goal['text']}"
+        + f", added {rank.parse_time(goal['created_at']):%Y-%m-%d %H:%M} UTC"
+        + (
+            f", last changed {rank.parse_time(goal['changed_at']):%Y-%m-%d %H:%M} UTC"
+            if goal["changed_at"] != goal["created_at"] else ""
+        )
+        + f":\n{goal['text']}"
         for goal in goals
     ]
     return "\n\n".join(blocks)
 
 
-def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any]:
+def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any] | str:
+    """The message once it is delivered; or, in words, that it waits for a place among the working sessions
+    (SPEC SESSION-23), which is no failure: Cockpit sends it when a session finishes."""
     deadline = time.monotonic() + SEND_WAIT_SECONDS
     while message["state"] in ("queued", "sending"):
+        if message["state"] == "queued" and message["capacity_since"] is not None:
+            return (
+                f"waits: at most {store.WORKING_LIMIT} sessions work at once, and every place is taken."
+                f" Cockpit sends message {message['id']} when a place is free."
+            )
         if time.monotonic() > deadline:
             raise CockpitError(
                 f"message {message['id']} is still {message['state']} after {SEND_WAIT_SECONDS} s."
@@ -714,17 +862,6 @@ def spec_command(args: argparse.Namespace) -> str:
     return _edit_outcome(call("PUT", "/api/spec", body, args.agent))
 
 
-# Permission hooks (SPEC PERM-1). Both read the hook's JSON on stdin.
-# `permission report` is the PermissionDenied hook: it records a call auto mode
-# blocked and returns at once. `permission ask` is the PermissionRequest hook:
-# it records the call while the session shows its permission dialog, then waits
-# for the user's answer on Cockpit. The dialog stays usable meanwhile and the first
-# answer wins: an answer on Cockpit is printed as the hook's decision, which
-# closes the dialog; an answer in the session appears in the transcript as the
-# call's result, which ends the wait. A failure exits 1, which Claude Code shows
-# as a hook error and otherwise ignores.
-
-
 def image_command(args: argparse.Namespace) -> str:
     if args.action == "get":
         content, content_type = fetch("GET", f"/api/item-images/{args.image_id}", None, None)
@@ -759,6 +896,9 @@ def page_command(args: argparse.Namespace) -> str:
     if args.action == "remove":
         page = call("DELETE", f"/api/item-pages/{args.page_id}", None, args.agent)
         return f"removed page {page['id']} from item {page['item_id']}"
+    if args.action == "unpublish":
+        page = call("DELETE", f"/api/item-pages/{args.page_id}/public", None, args.agent)
+        return f"page {page['id']} is shared with nobody now; its link stops working until it is shared again"
     try:
         body = {"title": args.title, "html": args.file.read_text()}
     except (OSError, UnicodeDecodeError) as exc:
@@ -853,11 +993,33 @@ def _hook_report(kind: str, payload: Any, tool_use_id: str) -> dict[str, Any] | 
     }
 
 
-def _hook_decision(behavior: str) -> str:
-    decision: dict[str, Any] = {"behavior": behavior}
-    if behavior == "deny":
-        decision["message"] = f"{user_name()} denied this call from Cockpit."
+# Permission hooks (SPEC PERM-1). Both read the hook's JSON on stdin.
+# `permission report` is the PermissionDenied hook: it records a call auto mode
+# blocked and returns at once. `permission ask` is the PermissionRequest hook:
+# it records the call while the session shows its permission dialog, then waits
+# for the user's answer on Cockpit. The dialog stays usable meanwhile and the first
+# answer wins: an answer on Cockpit is printed as the hook's decision, which
+# closes the dialog; an answer in the session appears in the transcript as the
+# call's result, which ends the wait. A failure exits 1, which Claude Code shows
+# as a hook error and otherwise ignores.
+def _hook_decision(decision: dict[str, str]) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}})
+
+
+def _hook_allow() -> str:
+    return _hook_decision({"behavior": "allow"})
+
+
+def _hook_deny(message: str) -> str:
+    """Deny the call; the session reads `message` as the reason."""
+    return _hook_decision({"behavior": "deny", "message": message})
+
+
+def _user_answer(state: str) -> str | None:
+    """The hook's decision for the user's answer on Cockpit; None for a request that ended any other way."""
+    if state == "allowed":
+        return _hook_allow()
+    return _hook_deny(f"{user_name()} denied this call from Cockpit.") if state == "denied" else None
 
 
 def permission_report(payload: Any, agent: str) -> None:
@@ -888,9 +1050,12 @@ def permission_ask(payload: Any, agent: str) -> str | None:
     if transcript.is_file():
         older = {tool_use_id for tool_use_id, done in matching_calls(transcript, *tool)[0].items() if done}
     reported = call("POST", "/api/permissions/requests", body, agent)
-    # Cockpit allows some dialogs as it records them, such as entering a worktree of the user's checkouts.
+    # Cockpit answers some dialogs as it records them (permissions.report): it allows entering a worktree of the
+    # user's checkouts, and denies a call the session should split, with advice for the session.
     if reported["state"] == "allowed":
-        return _hook_decision("allow")
+        return _hook_allow()
+    if reported["state"] == "denied":
+        return _hook_deny(reported["advice"])
     path = f"/api/permissions/requests/{reported['id']}"
     tool_use_id, offset = "", 0
     deadline = time.monotonic() + permissions.ASK_WAIT_SECONDS
@@ -917,16 +1082,12 @@ def permission_ask(payload: Any, agent: str) -> str | None:
             unreachable = True
             continue
         unreachable = False
-        if state == "allowed":
-            return _hook_decision("allow")
-        if state == "denied":
-            return _hook_decision("deny")
         if state != "open":
-            return None
+            return _user_answer(state)
     # The user's answer may land between the last look and the end of the wait; after it, the user's answer restarts
     # the session instead (SPEC PERM-8).
     settled = call("POST", f"{path}/settle", {"state": "expired"}, agent)["state"]
-    return _hook_decision({"allowed": "allow", "denied": "deny"}[settled]) if settled in ("allowed", "denied") else None
+    return _user_answer(settled)
 
 
 # A session's own say on the calls it made (SPEC PERM-6, PERM-7): it lists them, takes
@@ -1019,10 +1180,19 @@ def main(argv: list[str] | None = None) -> int:
     item_get.add_argument("key")
     item_reopen = item_commands.add_parser(
         "reopen", parents=[agent],
-        help=f"take a task {help_user} completed back to Busy, for work you must still post on it (SPEC CONTROL-29)",
+        help=f"take a task {help_user} completed back to Busy, for work you must still post on it (SPEC CONTROL-33)",
     )
     item_reopen.add_argument("item", metavar="ITEM", help="the item's key or id")
     item_reopen.add_argument("--note", required=True, help=f"why it reopens, up to {store.DOING_CHARS} characters; Busy shows it on hover")
+    item_merge = item_commands.add_parser(
+        "merge", parents=[agent],
+        help=f"make two items that are one task into one: SIDE's steps, messages and sessions move to MAIN, SIDE's open"
+        f" cards are withdrawn and SIDE is archived; {help_user}'s card on MAIN shows the merge. Waits while"
+        f" {help_user}'s timer runs on a step of either item.",
+    )
+    item_merge.add_argument("side", metavar="SIDE", help="the item that joins the other: its id or key")
+    item_merge.add_argument("--into", required=True, metavar="MAIN", help="the item it joins: its id or key")
+    item_merge.add_argument("--note", required=True, help=f"why the two are one task, shown to {help_user} with the merge")
 
     step = commands.add_parser("step", help="create, update or close a step")
     step_commands = step.add_subparsers(dest="action", required=True)
@@ -1087,8 +1257,8 @@ def main(argv: list[str] | None = None) -> int:
 
     page = commands.add_parser(
         "page",
-        help=f"add, replace, save or remove an item's HTML pages, which {help_user} opens from the item; their ids"
-        " are in the item's `pages`",
+        help=f"add, replace, save, remove or stop sharing an item's HTML pages, which {help_user} opens from the item;"
+        " their ids are in the item's `pages`",
     )
     page_commands = page.add_subparsers(dest="action", required=True)
     page_add = page_commands.add_parser(
@@ -1110,6 +1280,11 @@ def main(argv: list[str] | None = None) -> int:
         "remove", parents=[agent], help=f"remove a page you added ({help_user} can remove any)"
     )
     page_remove.add_argument("page_id", type=int, metavar="ID")
+    page_unpublish = page_commands.add_parser(
+        "unpublish", parents=[agent],
+        help=f"stop sharing a page, so its link stops working; only {help_user} can share it again, on the page",
+    )
+    page_unpublish.add_argument("page_id", type=int, metavar="ID")
     page_choices = page_commands.add_parser(
         "choices",
         help=f"print what {help_user} chose on a page (its named form controls or `cockpit.choose`) as JSON: each"
@@ -1231,6 +1406,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
 
+    logged = commands.add_parser(
+        "logs", help="what the server logged at warning and above, counted by kind of line (its errors are also in `errors`)"
+    )
+    logged.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
+    logged.add_argument("--json", action="store_true")
+
+    answered = commands.add_parser(
+        "requests", help="how each route answered: counts by caller, server errors, refusals, time taken"
+    )
+    answered.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
+    answered.add_argument("--json", action="store_true")
+
+    pressed = commands.add_parser("presses", help=f"each press on {help_user}'s page, in order, with its task and step")
+    pressed.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
+    pressed.add_argument("--item", type=int, help="only the presses on this item")
+    pressed.add_argument("--json", action="store_true")
+
     errors = commands.add_parser("errors", help="errors Cockpit's own pages met, for a session to fix")
     errors_commands = errors.add_subparsers(dest="action", required=True)
     errors_list = errors_commands.add_parser("list", help="the open errors, most recent first, with their stacks")
@@ -1260,7 +1452,7 @@ def main(argv: list[str] | None = None) -> int:
     project_commands.add_parser(
         "put", parents=[agent],
         help='create a project or change it, JSON on stdin: {"name": ..., "about": "one line on what it covers",'
-             ' "logo": "<svg ...>"}; a field left out stays',
+             ' "logo": "<svg ...>", "checkout": "/absolute/path/to/a/git/checkout"}; a field left out stays, a null checkout clears it',
     )
     project_merge = project_commands.add_parser(
         "merge", parents=[agent], help="move every item of one project into another, which keeps its name as an alias"
@@ -1272,6 +1464,69 @@ def main(argv: list[str] | None = None) -> int:
     project_assign.add_argument("--items", required=True, metavar="ID,ID")
     project_remove = project_commands.add_parser("remove", parents=[agent], help="remove a project no item is in")
     project_remove.add_argument("name")
+
+    signin = commands.add_parser(
+        "signin", help=f"connector sign-ins that {help_user} finishes on a card (SPEC SESSION-25)",
+    )
+    signin_commands = signin.add_subparsers(dest="action", required=True)
+    signin_start = signin_commands.add_parser(
+        "start", parents=[agent],
+        help=f"sign this session's Claude account in to an MCP connector such as slack or linear: prints the"
+             f" connector's tool count when its sign-in already works, else puts a card where {help_user} opens the"
+             f" link, approves and pastes back the address; Cockpit finishes the sign-in and messages this session",
+    )
+    signin_start.add_argument("--server", required=True, metavar="NAME", help="the MCP server's name, as in /mcp")
+    signin_start.add_argument("--item", required=True, metavar="KEY", help="the item the sign-in is for")
+    signin_start.add_argument("--why", required=True, help=f"one line telling {help_user} what the sign-in is for")
+
+    top = commands.add_parser(
+        "top", help=f"cards above {help_user}'s Inbox for what is not a step on a task, such as a meeting that starts soon"
+    )
+    top_commands = top.add_subparsers(dest="action", required=True)
+    top_commands.add_parser(
+        "put", parents=[agent],
+        help='create or change a card, JSON on stdin: {"need": "standup:2026-01-15", "title": ..., "body": ...,'
+             ' "answers": ["Joining now"], "ends_at": "<ISO time>", "session_id": "<who gets the answer>"}',
+    )
+    top_done = top_commands.add_parser("done", parents=[agent], help="take a card down")
+    top_done.add_argument("id", type=int)
+    top_list = top_commands.add_parser("list", help="the cards still up, and those closed in the last two days")
+    top_list.add_argument("--json", action="store_true")
+
+    schedule = commands.add_parser(
+        "schedule", help=f"prompts Cockpit starts as a new session daily or weekly, at a time in {help_user}'s time zone",
+    )
+    schedule_commands = schedule.add_subparsers(dest="action", required=True)
+    schedule_put_help = (
+        'create or change a schedule by its name, JSON on stdin: {"name": "weekly-review", "prompt": ...,'
+        ' "cwd": "<checkout>", "title": "<item title; each run adds its date>", "project": "<existing project>",'
+        ' "every": "weekly", "day": "monday", "at": "09:00"}; a daily one leaves out "day". A new or changed'
+        " time first runs at its next slot, never at once"
+    )
+    schedule_commands.add_parser("put", parents=[agent], help=schedule_put_help, description=schedule_put_help)
+    schedule_remove = schedule_commands.add_parser("remove", parents=[agent], help="delete a schedule")
+    schedule_remove.add_argument("name")
+    schedule_list = schedule_commands.add_parser("list", help="every schedule, its next run and its last run")
+    schedule_list.add_argument("--json", action="store_true")
+
+    time_parser = commands.add_parser(
+        "time", help=f"one day of {help_user}'s time on Cockpit as stretches, and when they last used the page",
+    )
+    time_parser.add_argument("--day", metavar="YYYY-MM-DD", help="the day in the setup's time zone; today by default")
+    time_parser.add_argument("--json", action="store_true")
+
+    activity_parser = commands.add_parser(
+        "activity", help=f"which apps and sites were in front on {help_user}'s Mac: one day, or now",
+    )
+    activity_parser.add_argument(
+        "when", nargs="?", choices=["now"], help="now: what is in front this minute and whether it drifted",
+    )
+    activity_parser.add_argument("--day", metavar="YYYY-MM-DD", help="the day in the setup's time zone; today by default")
+    activity_parser.add_argument("--json", action="store_true")
+
+    # The commands this install's parts add (cockpit.parts).
+    for command in parts.commands():
+        command.add_parser(commands, agent, help_user)
 
     commands.add_parser(
         "inbox-settings",
@@ -1393,6 +1648,55 @@ def _held(result: dict[str, Any]) -> Any:
     return result
 
 
+def _merged(result: dict[str, Any]) -> str:
+    """What an item merge did, and the next move it leaves: one card on the joined item that covers both."""
+    if result["held"]:
+        return f"waits: {result['held']} The merge applies then."
+    merged, main = result["merged"], result["item"]
+    lines = [f"merged: item {merged['from']} into item {main['id']} ({main['title']}); {len(merged['steps'])} steps moved."]
+    for step in result["open_steps"]:
+        state = "handed to an agent" if step["handoff_message_id"] is not None else "open"
+        lines.append(f"  step {step['id']} ({step['need']}, {state}): {step['ask']}")
+    lines.append(
+        f"Next: one card on item {main['id']} covers both tasks. Rewrite its open card, or put one if it has none,"
+        f" when {user_name()} is not on it."
+    )
+    return "\n".join(lines)
+
+
+def _session_account() -> str:
+    """The Claude account this session runs on: the one whose folder CLAUDE_CONFIG_DIR names, else the default."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR")
+    if not folder:
+        return next(account.name for account in config.ACCOUNTS if account.default)
+    found = next((each for each in config.ACCOUNTS if each.folder.resolve() == Path(folder).expanduser().resolve()), None)
+    if found is None:
+        raise CockpitError(f"CLAUDE_CONFIG_DIR {folder} is none of Cockpit's Claude account folders")
+    return found.name
+
+
+def signin_start(args: argparse.Namespace) -> str:
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session:
+        raise CockpitError("cockpit signin start runs from a Claude Code session: CLAUDE_CODE_SESSION_ID is not set")
+    account = _session_account()
+    result = call("POST", "/api/signins", {
+        "account": account, "server": args.server, "item_key": args.item, "why": args.why, "session_id": session,
+    }, args.agent)
+    if "working" in result:
+        state = result["working"]
+        return (
+            f"working: the {account} account's {args.server} sign-in lists {state['tools']} tools. If this session's"
+            f" {args.server} tools still say they need a sign-in, `/mcp` reconnects them."
+        )
+    step = result["step"]
+    again = " (the card was already up)" if result.get("reused") else ""
+    return (
+        f"asks: {user_name()} signs in on step {step['id']}{again}, through {step['signin']['host']}. Cockpit"
+        f" messages this session when {args.server} works; end your turn until then."
+    )
+
+
 def run(args: argparse.Namespace) -> Any:
     if args.command == "get":
         state = call("GET", "/api/state", None, None)
@@ -1403,6 +1707,8 @@ def run(args: argparse.Namespace) -> Any:
         if args.action == "reopen":
             item = call("POST", f"/api/items/{_item_id(args.item)}/agent-reopen", {"why": args.note}, args.agent)
             return f"reopened item {item['id']} ({item['title']}): Busy, stage {item['stage']}"
+        if args.action == "merge":
+            return _merged(call("POST", "/api/items/merge", {"side": args.side, "into": args.into, "note": args.note}, args.agent))
         return _held(call("PUT", "/api/items", _stdin_json(), args.agent))
     if args.command == "step":
         if args.action == "put":
@@ -1410,11 +1716,15 @@ def run(args: argparse.Namespace) -> Any:
             if result["skipped"]:
                 print(json.dumps(result, indent=2))
                 raise StepSkipped(result["skipped"])
+            if result["hint"]:
+                print(f"hint: {result['hint']}", file=sys.stderr)
             return _held(result)
         if args.action == "checked":
             return call("POST", f"/api/steps/{args.step_id}/checked", {"note": args.note}, args.agent)
         note = getattr(args, "note", None)
         return _held(call("POST", f"/api/steps/{args.step_id}/{args.action}", {"note": note} if note else {}, args.agent))
+    if args.command == "signin":
+        return signin_start(args)
     if args.command == "goals":
         return goals_text(call("GET", "/api/goals", None, None))
     if args.command == "image":
@@ -1478,6 +1788,16 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "ui-usage":
         report = call("GET", f"/api/control-uses?days={args.days}", None, None)
         return report if args.json else control_uses_text(report)
+    if args.command == "logs":
+        report = call("GET", f"/api/server-logs?days={args.days}", None, None)
+        return report if args.json else server_logs_text(report)
+    if args.command == "requests":
+        report = call("GET", f"/api/request-stats?days={args.days}", None, None)
+        return report if args.json else request_stats_text(report)
+    if args.command == "presses":
+        query = f"days={args.days}" + (f"&item={args.item}" if args.item is not None else "")
+        report = call("GET", f"/api/page-presses?{query}", None, None)
+        return report if args.json else presses_text(report)
     if args.command == "flashes":
         return flashes_text(call("GET", f"/api/flashes?days={args.days}", None, None)["flashes"])
     if args.command == "errors":
@@ -1497,6 +1817,17 @@ def run(args: argparse.Namespace) -> Any:
         return briefing_command(args)
     if args.command == "project":
         return project_command(args)
+    if args.command == "top":
+        return top_command(args)
+    if args.command == "time":
+        return time_command(args)
+    if args.command == "activity":
+        return activity_command(args)
+    for command in parts.commands():
+        if args.command == command.name:
+            return command.run(args, call)
+    if args.command == "schedule":
+        return schedule_command(args)
     if args.command == "inbox-settings":
         return call("GET", "/api/inbox-settings/text", None, None)["text"]
     if args.command == "progress":
@@ -1531,6 +1862,99 @@ def run(args: argparse.Namespace) -> Any:
     raise CockpitError(f"unknown command {args.command}")
 
 
+def top_command(args: argparse.Namespace) -> Any:
+    if args.action == "put":
+        return call("POST", "/api/top-cards", _stdin_json(), args.agent)
+    if args.action == "done":
+        return call("POST", f"/api/top-cards/{args.id}/done", {}, args.agent)
+    cards = call("GET", "/api/top-cards", None, None)
+    if args.json:
+        return cards
+    return "\n".join(
+        f"{card['id']} {card['need']}: {card['title']}"
+        + (f" (closed {card['done_at']} by {card['done_by']}" + (f", answered {card['answer']}" if card["answer"] else "") + ")"
+           if card["done_at"] else "")
+        for card in cards
+    ) or "no top cards"
+
+
+def schedule_command(args: argparse.Namespace) -> Any:
+    if args.action == "put":
+        return call("POST", "/api/schedules", _stdin_json(), args.agent)
+    if args.action == "remove":
+        return call("DELETE", f"/api/schedules/{urllib.parse.quote(args.name)}", None, args.agent)
+    found = call("GET", "/api/schedules", None, None)
+    if args.json:
+        return found
+    lines = []
+    for each in found:
+        when = f"daily {each['at']}" if each["every"] == "daily" else f"{each['day']} {each['at']}"
+        lines.append(
+            f"{each['id']} {each['name']}: {when} in {each['cwd']}, "
+            + ("paused" if each["paused"] else f"next {each['next_at']}")
+        )
+        run = each["last_run"]
+        if run:
+            lines.append(
+                f"  last run: item {run['item_id']}, message {run['message_id']} {run['state']}"
+                + (f" ({run['failure']})" if run["failure"] else "")
+            )
+        if each["error"]:
+            lines.append(f"  could not start: {each['error']}")
+    return "\n".join(lines) or "no schedules"
+
+
+def time_command(args: argparse.Namespace) -> Any:
+    query = urllib.parse.urlencode({"day": args.day} if args.day else {})
+    found = call("GET", f"/api/time/stretches?{query}", None, None)
+    if args.json:
+        return found
+    lines = [f"{found['day']}: {found['minutes']:g} minutes, last input {found['last_input'] or 'never'}"]
+    lines += [
+        f"  {row['start']} {row['minutes']:g} min {row['source']}" + (f": {row['item']}" if row["item"] else "")
+        for row in found["stretches"]
+    ]
+    return "\n".join(lines)
+
+
+def _mac_line(mac: dict[str, Any]) -> str:
+    if not mac["connected"]:
+        return f"no Mac connected; {user_name()} connects one under Your time on Cockpit"
+    return ("paused, " if mac["paused"] else "") + f"last heard from {mac['last_seen'] or 'never'}"
+
+
+def activity_command(args: argparse.Namespace) -> Any:
+    if args.when == "now":
+        if args.day:
+            raise CockpitError("--day is for a day's summary; `cockpit activity now` is this minute")
+        found = call("GET", "/api/activity/now", None, None)
+        if args.json:
+            return found
+        current = found["current"]
+        lines = [_mac_line(found["mac"])]
+        if current is None:
+            lines.append("nothing recorded in the last few minutes")
+        else:
+            label = "away" if current["away"] else current["site"] or current["app"]
+            lines.append(f"now ({current['minute']}): {label}, {current['category']}")
+        recent = ", ".join(f"{count} {kind}" for kind, count in found["last_minutes"].items())
+        lines.append(f"last minutes: {recent or 'none'}" + ("; drifting to distraction" if found["drifting"] else ""))
+        return "\n".join(lines)
+    query = urllib.parse.urlencode({"day": args.day} if args.day else {})
+    found = call("GET", f"/api/activity/day?{query}", None, None)
+    if args.json:
+        return found
+    categories = ", ".join(f"{minutes} {kind}" for kind, minutes in found["categories"].items() if minutes)
+    lines = [
+        f"{found['day']}: {found['minutes']} minutes at the Mac ({categories or 'none'}), {found['away']} away; "
+        + _mac_line(found["mac"]),
+    ]
+    if found["outside_tasks"] is not None:
+        lines.append(f"  {found['outside_tasks']} of those minutes outside any task's timer")
+    lines += [f"  {row['minutes']} min {row['label']} ({row['category']})" for row in found["labels"]]
+    return "\n".join(lines)
+
+
 def project_command(args: argparse.Namespace) -> Any:
     if args.action == "put":
         return call("PUT", "/api/projects", _stdin_json(), args.agent)
@@ -1549,6 +1973,7 @@ def project_command(args: argparse.Namespace) -> Any:
         + ("" if project["has_logo"] or project["name"] == store.COCKPIT_PROJECT else ", no logo yet")
         + (f" (also called {', '.join(project['aliases'])})" if project["aliases"] else "")
         + (f"\n  {project['about']}" if project["about"] else "")
+        + (f"\n  new sessions start in {project['checkout']}" if project["checkout"] else "")
         for project in found
     ) or "no projects yet"
 

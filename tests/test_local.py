@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import app, cli, config, local
+from cockpit import app, cli, config, local, parts
 from cockpit.app import create_app
 from tests.test_setup import write_setup
 
@@ -35,8 +35,14 @@ def sign_in(browser, origin):
 def client(world, peer="127.0.0.1", **changes):
     settings = dataclasses.replace(world.settings, **({"auth_mode": "local", "origin": ORIGIN, "google": None,
                                                       "local_login_token": LOGIN_TOKEN} | changes))
-    app = create_app(settings, world.deliverer, world.cache, world.spend_index, world.codex_index)
+    app = create_app(settings, world.deliverer, world.cache, world.spend_index, world.codex_index, [])
     return TestClient(app, base_url=settings.origin, client=(peer, 15432), follow_redirects=False)
+
+
+def test_local_mode_has_no_public_pages(tmp_path):
+    changes = {"auth_mode": "local", "origin": ORIGIN, "public_origin": "https://pages.example.com"}
+    with pytest.raises(config.SetupError, match="public_origin"):
+        config.read_setup(write_setup(tmp_path, changes), parts.setup_tables())
 
 
 def test_local_login_needs_its_own_secret_and_cookie(world):
@@ -56,6 +62,15 @@ def test_local_login_needs_its_own_secret_and_cookie(world):
     assert browser.get("/api/state", headers={"X-Cockpit-Local": response.json()["page_secret"]}).status_code == 200
     assert browser.post("/auth/sign-out", headers={"Origin": ORIGIN}).status_code == 200
     assert browser.get("/api/state").status_code == 401
+
+
+def test_local_mode_refuses_to_make_a_page_public(world):
+    browser = client(world)
+    secret = sign_in(browser, ORIGIN).json()["page_secret"]
+    response = browser.post("/api/item-pages/1/public", json={"revision": 1},
+                            headers={"Origin": ORIGIN, "X-Cockpit-Local": secret})
+    assert response.status_code == 409
+    assert "local mode" in response.text
 
 
 def test_local_mode_rejects_cross_origin_rebinding_and_proxy_requests(world):
@@ -78,7 +93,7 @@ def test_local_token_is_not_a_user_credential_in_google_mode(world):
 def test_local_codes_are_private_single_use_and_expire_after_two_minutes(world, monkeypatch):
     browser = client(world)
     clock = [100.0]
-    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time, perf_counter=time.perf_counter))
     for token in ("wrong", world.settings.token):
         assert browser.post("/auth/local/code", headers={"Origin": ORIGIN,
                             "Authorization": f"Bearer {token}", "X-Cockpit-As": "test"}).status_code == 403
@@ -126,14 +141,15 @@ def test_login_prints_a_one_time_address_when_no_browser_opens(monkeypatch, caps
                                     "https://localhost:8790", "http://localhost:8790@evil.test"])
 def test_local_setup_allows_only_exact_loopback_origin(tmp_path, origin):
     with pytest.raises(config.SetupError, match="local origin"):
-        config.read_setup(write_setup(tmp_path, {"auth_mode": "local", "origin": origin}))
+        config.read_setup(write_setup(tmp_path, {"auth_mode": "local", "origin": origin}), parts.setup_tables())
 
 
 def test_existing_setups_keep_google_and_claude_defaults(tmp_path):
-    setup = config.read_setup(write_setup(tmp_path, {}))
+    setup = config.read_setup(write_setup(tmp_path, {}), parts.setup_tables())
     assert (setup.auth_mode, setup.providers, setup.default_provider) == ("google", ("claude",), "claude")
     setup = config.read_setup(write_setup(tmp_path, {"auth_mode": "local", "origin": ORIGIN,
-                                                    "providers": ["codex"], "default_provider": "codex"}))
+                                                    "providers": ["codex"], "default_provider": "codex"}),
+                              parts.setup_tables())
     assert setup.providers == ("codex",)
 
 
@@ -491,6 +507,31 @@ def test_deploy_pushes_local_commits_origin_lacks(tmp_path, monkeypatch):
     assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
 
 
+def test_deploy_installs_the_commit_when_origin_moves_on_during_the_install(tmp_path, monkeypatch):
+    """Other sessions' spec edits reach origin while a slow install runs; the push then fails, yet origin holds the
+    commit, so it deploys."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    origin = with_origin(tmp_path, merged=False)
+    started = git_in(origin, "rev-parse", "release")
+    other, fake = tmp_path / "other", local.subprocess.run
+
+    def run(args, **kwargs):
+        if args[:3] == ["uv", "pip", "install"] and not other.exists():
+            subprocess.run(["git", "clone", "-q", "-b", "release", str(origin), str(other)], check=True, capture_output=True)
+            (other / "docs" / "SPEC.md").write_text("edited meanwhile\n")
+            git_in(other, *COMMIT, "spec edit", "-a")
+            git_in(other, "push", "-q", "origin", "release")
+        return fake(args, **kwargs)
+
+    monkeypatch.setattr(local.subprocess, "run", run)
+    try:
+        said = local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert said.startswith(f"Deployed release at {started[:12]}.") and "moved past" in said
+    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+
+
 def test_deploy_publishes_a_branch_origin_does_not_have(tmp_path, monkeypatch):
     calls = deploy_world(tmp_path, monkeypatch)
     origin = with_origin(tmp_path, merged=False, pushed=False)
@@ -553,7 +594,7 @@ def test_local_subresources_work_with_only_a_cookie_and_api_aliases_require_secr
                         headers=headers).json()
     assert browser.get(f"/pages/{page['id']}").status_code == 200
     assert browser.get(f"/pages/{page['id']}/figure").status_code == 200
-    for path in ("/", "/classic", "/spec", "/skills", "/writing", "/usage", "/briefing", "/pages", "/emergency"):
+    for path in ("/", "/classic", "/spec", "/skills", "/writing", "/usage", "/server", "/briefing", "/pages", "/emergency"):
         response = browser.get(path)
         assert response.status_code == 200
         assert "local-auth.js" in response.text.split("<script", 1)[1].split("</script>", 1)[0]

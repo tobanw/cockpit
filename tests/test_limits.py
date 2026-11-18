@@ -6,12 +6,17 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from cockpit import accounts, config, db, limits, store
-from cockpit.sessions import LimitStop
+from cockpit.sessions import LimitStop, Usage
 from tests.conftest import SESSION_A, SESSION_B, World, make_session
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 STOP_A = (NOW - timedelta(minutes=40)).strftime("%Y-%m-%dT%H:%M:%S.250Z")
 STOP_B = (NOW - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.500Z")
+
+
+@pytest.fixture(autouse=True)
+def models() -> dict[str, str]:
+    return {}
 
 
 @pytest.fixture(autouse=True)
@@ -23,17 +28,18 @@ def signed_in(claude_accounts: tuple[config.Account, config.Account]) -> None:
 
 @pytest.fixture(autouse=True)
 def stopped(monkeypatch: pytest.MonkeyPatch) -> dict[str, LimitStop]:
-    stops = {SESSION_A: LimitStop(at=STOP_A, resets=None), SESSION_B: LimitStop(at=STOP_B, resets=None)}
+    stops = {SESSION_A: LimitStop(cooldown_stops=0, at=STOP_A, resets=None), SESSION_B: LimitStop(cooldown_stops=0, at=STOP_B, resets=None)}
     monkeypatch.setattr(limits, "limit_stop", stops.get)
     return stops
 
 
 @pytest.fixture(autouse=True)
-def answers(monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[datetime, bool]]:
+def answers(monkeypatch: pytest.MonkeyPatch, models: dict[str, str]) -> dict[str, tuple[datetime, bool]]:
     """Claude's newest answer to each session, and whether it went through (sessions.last_answer)."""
     found: dict[str, tuple[datetime, bool]] = {}
     monkeypatch.setattr(
-        limits, "last_answer", lambda session_id, since: answer if (answer := found.get(session_id)) and answer[0] > since else None
+        limits, "transcript_usage", lambda session_id: Usage(
+            stop=None, answer=found.get(session_id), model=models.get(session_id, "claude-fable-5-2"))
     )
     return found
 
@@ -187,7 +193,7 @@ def test_an_answer_from_before_a_move_says_nothing_of_the_new_account(world: Wor
 def test_a_stop_more_than_a_week_old_is_left(world: World, stopped: dict) -> None:
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
     old = (NOW - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    stopped[SESSION_A] = LimitStop(at=old, resets=NOW - timedelta(days=7))
+    stopped[SESSION_A] = LimitStop(cooldown_stops=0, at=old, resets=NOW - timedelta(days=7))
     assert sync(world) == []
 
 
@@ -195,7 +201,7 @@ def test_a_fresh_record_with_room_is_no_sign_that_a_call_went_through(world: Wor
     """The status line writes the record again at the time it runs, with the numbers of the last answer before the
     limit:"""
     world.cache.sessions = [make_session(SESSION_A, pid=101), make_session(SESSION_B, pid=102)]
-    usage(world, NOW - timedelta(minutes=1), 97, NOW + timedelta(days=3))
+    usage(world, NOW - timedelta(minutes=1), 95, NOW + timedelta(days=3))
     assert sync(world) == []
     # An answer that ended on the limit again is no sign either.
     answers[SESSION_B] = (NOW - timedelta(minutes=1), False)
@@ -240,9 +246,9 @@ def test_a_session_wakes_at_the_reset_its_stop_names_without_a_new_record(world:
     # The last record said 99 %, taken before the stop: no record can come while every session waits.
     usage(world, NOW - timedelta(hours=2), 99, NOW + timedelta(days=3))
     world.cache.sessions = [make_session(SESSION_A, pid=None)]
-    stopped[SESSION_A] = LimitStop(at=STOP_A, resets=NOW + timedelta(minutes=5))
+    stopped[SESSION_A] = LimitStop(cooldown_stops=0, at=STOP_A, resets=NOW + timedelta(minutes=5))
     assert sync(world) == []
-    stopped[SESSION_A] = LimitStop(at=STOP_A, resets=NOW - timedelta(minutes=1))
+    stopped[SESSION_A] = LimitStop(cooldown_stops=0, at=STOP_A, resets=NOW - timedelta(minutes=1))
     assert len(sync(world)) == 1
     assert "the limit it stopped on ended at" in messages(world)[0]["text"]
 
@@ -265,14 +271,140 @@ def test_a_message_that_reaches_the_session_while_usage_is_read_takes_the_place_
     world.cache.sessions = [make_session(SESSION_A, pid=None)]
     usage(world, NOW - timedelta(minutes=5), 100, NOW - timedelta(minutes=10))
 
-    def meanwhile(session_id, since):
+    def meanwhile(session_id):
         conn = db.connect(world.db_path)
         try:
             with db.transaction(conn):
                 store.create_message(conn, "cockpit", "moved; continue", {"session_id": SESSION_A}, world.checkout.parent)
         finally:
             conn.close()
+        return Usage(stop=None, answer=None, model="claude-fable-5-2")
 
-    monkeypatch.setattr(limits, "last_answer", meanwhile)
+    monkeypatch.setattr(limits, "transcript_usage", meanwhile)
     assert sync(world) == []
     assert [message["text"] for message in messages(world)] == ["moved; continue"]
+
+
+def test_quota_recovery_queues_only_the_work_that_fits_capacity(world, stopped, answers):
+    ids = [f"{n:08x}-1111-4111-8111-111111111111" for n in range(12)]
+    for sid in ids:
+        stopped[sid] = LimitStop(cooldown_stops=0, at=STOP_A, resets=None)
+    world.cache.sessions = [make_session(sid, None, state="stopped") for sid in ids]
+    answers[ids[0]] = (NOW - timedelta(minutes=1), True)
+    queued = sync(world)
+    assert len(queued) == limits.RECOVERY_CAPACITY
+    # Pending resumes reserve their places before processes appear in the listing.
+    assert sync(world) == []
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE messages SET state = 'sent', sent_at = ?", (NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),))
+    finally:
+        conn.close()
+    assert sync(world) == []  # Delivery alone does not prove the cached listing saw the turn.
+    from dataclasses import replace
+    world.cache.sessions = [replace(session, updated_at=(NOW + timedelta(seconds=1)).isoformat())
+                            for session in world.cache.sessions]
+    assert len(sync(world)) == 2
+
+
+def test_working_codex_tasks_use_recovery_capacity_without_being_resumed_as_claude(world, answers):
+    from dataclasses import replace
+    world.cache.sessions = [make_session(SESSION_A, None, state="stopped")]
+    world.cache.sessions += [replace(make_session(f"codex-{n}", n + 100, state="working"),
+                                     provider="codex", tempo="active") for n in range(limits.RECOVERY_CAPACITY)]
+    answers[SESSION_A] = (NOW - timedelta(minutes=1), True)
+    assert sync(world) == []
+
+
+def test_opus_success_does_not_resume_fable_on_the_same_account(world, answers, models):
+    world.cache.sessions = [make_session(SESSION_A, None), make_session(SESSION_B, 102, state="working")]
+    models[SESSION_B] = "claude-opus-5-5"
+    answers[SESSION_B] = (NOW - timedelta(minutes=1), True)
+    assert sync(world) == []
+    models[SESSION_B] = "claude-fable-5-2"
+    assert len(sync(world)) == 1
+
+
+def test_a_newer_same_model_failure_outweighs_an_older_success(world, answers):
+    other = "33333333-3333-4333-8333-333333333333"
+    world.cache.sessions = [make_session(SESSION_A, None), make_session(SESSION_B, None),
+                            make_session(other, 102, state="working")]
+    answers[other] = (NOW - timedelta(minutes=35), True)
+    answers[SESSION_B] = (datetime.fromisoformat(STOP_B), False)
+    assert sync(world) == []
+    answers[other] = (NOW - timedelta(minutes=1), True)
+    assert len(sync(world)) == 2
+
+
+def test_unknown_model_cannot_establish_same_model_recovery(world, answers, models):
+    world.cache.sessions = [make_session(SESSION_A, None), make_session(SESSION_B, 102, state="working")]
+    models.update({SESSION_A: "", SESSION_B: ""})
+    answers[SESSION_B] = (NOW - timedelta(minutes=1), True)
+    assert sync(world) == []
+
+
+def test_success_on_another_account_cannot_resume_the_model(world, answers):
+    world.cache.sessions = [make_session(SESSION_A, None),
+                            make_session(SESSION_B, 102, state="working", account="work")]
+    answers[SESSION_B] = (NOW - timedelta(minutes=1), True)
+    assert sync(world) == []
+
+
+@pytest.mark.parametrize(("failures", "minutes"), [(1, 10), (2, 20), (3, 40), (4, 80)])
+def test_cooldown_retries_wait_for_growing_backoff_and_queue_once(world, stopped, failures, minutes):
+    world.cache.sessions = [make_session(SESSION_A, None)]
+    # An account reset is not evidence that the cooldown on the model has ended.
+    usage(world, NOW - timedelta(hours=1), 100, NOW - timedelta(minutes=1))
+    stop_at = NOW - timedelta(minutes=minutes) + timedelta(seconds=1)
+    stopped[SESSION_A] = LimitStop(at=stop_at.isoformat(), resets=None, cooldown_stops=failures)
+    assert sync(world) == []
+    stop_at -= timedelta(seconds=1)
+    stopped[SESSION_A] = LimitStop(at=stop_at.isoformat(), resets=None, cooldown_stops=failures)
+    assert len(sync(world)) == 1
+    assert messages(world)[0]["text"].startswith(f"Claude's model cooldown retry: {minutes} minutes")
+    assert sync(world) == []
+
+
+def test_same_model_success_can_free_cooldown_before_backoff(world, stopped, answers):
+    world.cache.sessions = [make_session(SESSION_A, None), make_session(SESSION_B, 102, state="working")]
+    stopped[SESSION_A] = LimitStop(at=(NOW - timedelta(minutes=2)).isoformat(), resets=None, cooldown_stops=4)
+    answers[SESSION_B] = (NOW - timedelta(minutes=1), True)
+    assert len(sync(world)) == 1
+    assert "a call went through" in messages(world)[0]["text"]
+
+
+def test_pending_and_recently_sent_cooldown_retries_reserve_capacity(world, stopped):
+    from dataclasses import replace
+    ids = [f"{n:08x}-1111-4111-8111-111111111111" for n in range(12)]
+    for sid in ids:
+        stopped[sid] = LimitStop(at=STOP_A, resets=None, cooldown_stops=1)
+    world.cache.sessions = [make_session(sid, None, state="stopped") for sid in ids]
+    assert len(sync(world)) == limits.RECOVERY_CAPACITY
+    assert sync(world) == []
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE messages SET state = 'sent', sent_at = ?", (NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),))
+    finally:
+        conn.close()
+    assert sync(world) == []
+    world.cache.sessions = [replace(session, updated_at=(NOW + timedelta(seconds=1)).isoformat())
+                            for session in world.cache.sessions]
+    assert len(sync(world)) == 2
+
+
+def test_recovery_model_and_answer_come_from_one_snapshot(world, monkeypatch):
+    world.cache.sessions = [make_session(SESSION_A, None), make_session(SESSION_B, 102, state="working")]
+    reads = []
+
+    def changing_transcript(session_id):
+        reads.append(session_id)
+        # A switches from Fable to Opus between reads. A second read would see an Opus success.
+        if session_id == SESSION_B and reads.count(SESSION_B) > 1:
+            return Usage(stop=None, answer=(NOW, True), model="claude-opus-5-5")
+        return Usage(stop=None, answer=None, model="claude-fable-5-2")
+
+    monkeypatch.setattr(limits, "transcript_usage", changing_transcript)
+    assert sync(world) == []
+    assert reads.count(SESSION_B) == 1
+    # On the next poll Opus's success still cannot free Fable.
+    assert sync(world) == []

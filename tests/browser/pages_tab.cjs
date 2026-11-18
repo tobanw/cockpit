@@ -1,5 +1,13 @@
 // The Pages tab lists every page sessions shared on an item, open or closed, and shows a chosen one across the whole
-// width (SPEC API-4
+// width (SPEC API-4). On a synthetic database with four new pages, at widths from 1100 to 1920 px and on a 390 px
+// phone, it checks the list and its order, the page view and its comment column, that a poll keeps the keyboard and
+// the frame, the search box, links in a page, the rail and logo menu on each page, and that there are no page errors
+// or blocked resources. Saves screenshots in the work folder.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives
+// a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/pages_tab.cjs
 
 "use strict";
 
@@ -20,8 +28,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
   const { work, info } = await startPreview("cockpit-pages-");
-  // The copy's own pages go (their comments and choices with them), so the rows are this run's pages only and no
-  // page the run did not write loads a resource the test cannot vouch for.
+  // The fixture database's own pages go (their comments and choices with them), so the rows are this run's pages
+  // only and no page the run did not write loads a resource the test cannot vouch for.
   execFileSync(PYTHON, ["-c",
     "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute('PRAGMA foreign_keys = ON'); c.execute('DELETE FROM item_pages'); c.commit()",
     path.join(work, "cockpit.db")]);
@@ -90,9 +98,10 @@ async function main() {
     check("a click draws that page", frameSrc.startsWith(`/pages/${firstId}/figure`), frameSrc);
     check("the address names it", new URL(wide.url()).search === `?id=${firstId}`, wide.url());
     check("the list makes way for the page", !(await wide.locator(".pages-index").isVisible()), "list visible");
+    // At 1280 px the header is a 280 px rail at the left (page-rail.css); the page has the rest.
     const box = await wide.locator(".pages-frame").boundingBox();
-    check("the page takes most of the screen", box.width >= 1280 * 0.95 && box.height >= 860 * 0.8,
-      `${Math.round(box.width)} × ${Math.round(box.height)} of 1280 × 860`);
+    check("the page takes most of the screen beside the rail", box.x >= 280 && box.width >= (1280 - 280) * 0.95 && box.height >= 860 * 0.8,
+      `${Math.round(box.width)} × ${Math.round(box.height)} at x ${Math.round(box.x)}, of 1000 × 860 beside the rail`);
     check("no comment column until Comment is pressed", (await wide.locator(".pc-column").count()) === 0
       && (await wide.locator("button[aria-pressed]", { hasText: "Comment" }).getAttribute("aria-pressed")) === "false", "a column shows");
     const frame = wide.frameLocator(".pages-frame");
@@ -140,8 +149,8 @@ async function main() {
     check("Back again draws the page shown before", (await wide.locator(".pages-frame").getAttribute("src")).startsWith(`/pages/${firstId}/figure`), "");
     await wide.locator(".pages-back").click();
 
-    // J picks a row and Enter shows it, staying on Pages.
-    await wide.mouse.click(5, 600);
+    // J picks a row and Enter shows it, staying on Pages. The click lands on the empty margin right of the rail.
+    await wide.mouse.click(300, 600);
     await wide.keyboard.press("j");
     const picked = await wide.locator(".pages-row.keyboard-current").getAttribute("data-page");
     await wide.keyboard.press("Enter");
@@ -215,13 +224,88 @@ async function main() {
     await phoneDark.waitForSelector(".pages-row");
     await phoneDark.screenshot({ path: path.join(work, "pages-390-dark.png") });
 
-    // Every page's header leads here: a tab on a wide screen, the brand menu on a phone.
+    // Every page's logo menu leads here, and a helper page has no row of page tabs. From 1280 px a helper page holds
+    // its header as a rail at the left (page-rail.css): the menu's list shows with its <details> closed, the current
+    // page marked, and the page's content beside the rail.
+    const rail = (tab) => tab.evaluate(() => {
+      const header = document.querySelector("header.top").getBoundingClientRect();
+      return { open: document.querySelector("details.brand-menu").open, x: header.x, width: header.width,
+        mainX: document.querySelector("main").getBoundingClientRect().x,
+        current: document.querySelector('.brand-menu a[aria-current="page"]')?.getAttribute("href") };
+    });
     for (const at of ["/", "/briefing", "/usage", "/spec", "/skills"]) {
       const tab = await open(1440, 900, "light");
       await tab.goto(`${info.origin}${at}`);
-      check(`${at} has the Pages tab`, (await tab.locator('.page-tabs a[href="/pages"]').count()) === 1, "");
-      check(`${at} has Pages in the brand menu`, (await tab.locator('.brand-menu a.phone-only[href="/pages"]').count()) === 1, "");
+      if (at === "/") {
+        await tab.locator(".brand-menu summary").click();
+        check("/ shows Pages in the logo menu", await tab.locator('.brand-menu[open] a[href="/pages"]').isVisible(), "");
+      } else {
+        check(`${at} shows Pages in its rail without a click`, await tab.locator('.brand-menu a[href="/pages"]').isVisible(), "");
+        const held = await rail(tab);
+        check(`${at} holds its header as a 280 px rail at the left, the menu closed`, !held.open && held.x === 0 && held.width === 280, JSON.stringify(held));
+        check(`${at} marks itself as the current page in its rail`, held.current === at, JSON.stringify(held));
+        check(`${at} keeps its content clear of the rail`, held.mainX >= 280, JSON.stringify(held));
+        check(`${at} has no row of page tabs`, (await tab.locator(".page-tabs").count()) === 0, "");
+      }
+      if (at === "/spec") {
+        // spec.js sets the mark from the server's state; the check sets it and reads the light in one step.
+        const lamp = await tab.evaluate(() => {
+          document.body.setAttribute("data-briefing-unread", "");
+          return getComputedStyle(document.querySelector(".top-inner .brand-mark"), "::before").content;
+        });
+        check("/spec lights the logo for an unread briefing at desktop width", lamp === '""', lamp);
+      }
     }
+    const pagesOwn = await open(1440, 900, "light");
+    await pagesOwn.goto(`${info.origin}/pages`);
+    await pagesOwn.waitForSelector(".pages-row");
+    check("/pages has no row of page tabs", (await pagesOwn.locator(".page-tabs").count()) === 0, "");
+    const ownRail = await rail(pagesOwn);
+    check("/pages holds its header as a 280 px rail at the left, the menu closed, itself marked",
+      !ownRail.open && ownRail.x === 0 && ownRail.width === 280 && ownRail.current === "/pages" && ownRail.mainX >= 280, JSON.stringify(ownRail));
+    const menuLinks = await pagesOwn.locator(".brand-menu .menu-list > a").evaluateAll((links) => links.filter((link) => link.checkVisibility()).map((link) => link.getAttribute("href")));
+    check("/pages lists every page in its rail at desktop width",
+      ["/", "/classic#sessions", "/briefing", "/pages", "/usage", "/spec", "/skills"].every((href) => menuLinks.includes(href)), menuLinks.join(" "));
+    // The rail's logo is no control: it takes no focus, so no key opens the menu, while its links take focus and the
+    // mark still shows.
+    const keys = await pagesOwn.evaluate(() => {
+      const summary = document.querySelector(".brand-menu > summary");
+      summary.focus();
+      const logo = document.activeElement === summary;
+      const link = document.querySelector('.brand-menu a[href="/usage"]');
+      link.focus();
+      return { logo, link: document.activeElement === link, mark: summary.querySelector(".brand-mark").checkVisibility({ visibilityProperty: true }) };
+    });
+    check("/pages' rail logo takes no focus, its links do, and its mark shows", !keys.logo && keys.link && keys.mark, JSON.stringify(keys));
+
+    // Below 1280 px the header is the bar along the top, and the logo opens the menu.
+    const narrow = await open(1100, 800, "light");
+    await narrow.goto(`${info.origin}/pages`);
+    await narrow.waitForSelector(".pages-row");
+    const bar = await narrow.evaluate(() => ({ position: getComputedStyle(document.querySelector("header.top")).position, padding: getComputedStyle(document.body).paddingLeft }));
+    check("at 1100 px the header is the bar along the top, the menu's list hidden",
+      bar.position === "sticky" && bar.padding === "0px" && !(await narrow.locator('.brand-menu a[href="/pages"]').isVisible()), JSON.stringify(bar));
+    await narrow.locator(".brand-menu summary").click();
+    check("at 1100 px the logo opens the menu with Pages", await narrow.locator('.brand-menu[open] a[href="/pages"]').isVisible(), "");
+
+    // A helper page opened from the main page's menu shows in its center layer, at 1280 px or wider and with no rail.
+    const home = await open(1920, 1080, "light");
+    // Moving the pointer clears the main page's idle veil before a click lands.
+    await home.addLocatorHandler(home.locator("#idle-veil:popover-open"), async () => {
+      await home.mouse.move(10, 10);
+      await home.mouse.move(20, 20);
+    }, { noWaitAfter: true });
+    await home.goto(`${info.origin}/`);
+    await home.locator(".brand-menu > summary").click();
+    await home.locator('.brand-menu[open] .menu-list a[href="/spec"]').click();
+    await home.frameLocator(".center-layer:not([hidden]) iframe.center-page").locator("html.center-frame body").waitFor({ timeout: 15e3 });
+    const layered = await home.locator(".center-layer iframe.center-page").evaluate((element) => {
+      const view = element.contentWindow;
+      return { width: view.innerWidth, position: view.getComputedStyle(view.document.querySelector(".top")).position,
+        padding: view.getComputedStyle(view.document.body).paddingLeft };
+    });
+    check("a page in the center layer keeps its header off the rail", layered.width >= 1280 && layered.position !== "fixed" && layered.padding === "0px",
+      JSON.stringify(layered));
 
     // The harness has no skills checkout, so the Skills page's own load fails there whatever this tab does.
     const ours = problems.filter((problem) => !problem.includes("/skills:"));

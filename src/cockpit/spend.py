@@ -18,12 +18,13 @@ A call is a cache miss when it writes to the prompt cache again (or reads uncach
 the call before it in the same transcript had cached (SESSION-16): the cache expired while the conversation paused, or
 the start of the prompt changed. Its missed tokens are the shorter of the two calls' inputs less what the call read
 from the cache, and its miss cost is what those tokens cost over reading them back. Every other call misses under a
-thousand tokens, the end of the prompt . A transcript's first call, and the first
+thousand tokens, the end of the prompt. A transcript's first call, and the first
 call after a compaction's summary, start a new prompt and miss nothing. A miss after a pause of PAUSE_MINUTES or more
 counts apart, as the cache's time running out.
 
 Each call names its model, and each turn keeps its use per model (SESSION-12): a model counts under the PRICES key
-that prices it, so Haiku's subagent calls show apart from Opus's.
+that prices it, so Haiku's subagent calls show apart from Opus's. Calls on a model that is not Claude's are not Claude use and
+are left out.
 
 Each turn has an origin, what started it (ORIGINS), read from its prompt. Each session has a kind (KINDS_OF_SESSION):
 the sweeper, the one session Cockpit sends sweeps, checks and pauses to, or else what started its first turn.
@@ -39,6 +40,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -67,15 +69,19 @@ WRONG_MODEL_HOURS = 24
 # Writing to the cache costs 1.25 times input for 5 minutes and 2 times input for an hour.
 PRICES = {
     "opus-5-5": (4.0, 20.0, 0.20),
-    "sonnet-5-5": (2.0, 10.0, 0.20),
+    "sonnet-5-5": (2.0, 10.0, 0.10),
     "haiku-5-5": (0.10, 0.50, 0.01),
+    "fable-5-2": (8.0, 40.0, 0.20),
     "fable-5-1": (10.0, 50.0, 0.25),
-    "fable-5": (10.0, 50.0, 0.25),
+    "fable-5": (10.0, 50.0, 1.0),
     "opus-5": (5.0, 25.0, 0.50),
     "sonnet-5": (2.0, 10.0, 0.20),
     "opus-4": (5.0, 25.0, 0.50),
     "haiku-4-5": (1.0, 5.0, 0.10),
 }
+# Models whose calls cost more when the prompt is long: the prompt's size in tokens above which they do, and their
+# prices then. A call's prompt is its input read fresh, written to the cache and read from it.
+LONG_PROMPT_PRICES = {"haiku-5-5": (100_000, (0.50, 2.50, 0.05))}
 # A background command's or subagent's notice that it finished.
 NOTICES = ("<task-notification", "<agent-message")
 # Prompts that continue the turn they arrive in rather than start one.
@@ -91,7 +97,7 @@ COMMAND = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 
 # What started a turn:
 #   typed        a prompt typed in a terminal
-#   user_cockpit the user's message on Cockpit (delivery.prefixed)
+#   user_cockpit the user's message on Cockpit (sessions.prefixed)
 #   sweep        a sweep, check or pause Cockpit gave the sweeper, also when the user pressed Update
 #   sweeper_asks a message from the sweeper, which sends as `sweep` in a sweep and as `check` in a check
 #   session_asks a message from another session, through Cockpit or Claude Code
@@ -222,6 +228,22 @@ class Transcript:
     # Its own calls (not a subagent's, not in a `claude -p` turn) by model, and its latest such call's time and model.
     own_models: dict[str, ModelCalls] = field(default_factory=dict)
     latest: tuple[str, str] = ("", "")
+    # The models someone picked with /model in this session: each is the one its next own call ran on.
+    picked: set[str] = field(default_factory=set)
+    picking: bool = False
+
+
+@dataclass
+class SessionModels:
+    """A session's own calls by model over all its transcripts, and what wrong_models shows of it."""
+
+    session_id: str
+    title: str
+    first_prompt: str
+    cwd: str
+    per_model: dict[str, ModelCalls]
+    picked: set[str]
+    latest: str  # the model of its latest own call
 
 
 class Group:
@@ -254,6 +276,15 @@ def priced_as(model: str) -> str | None:
 def add_models(into: dict[str, Use], models: dict[str, Use]) -> None:
     for name, use in models.items():
         into.setdefault(name, Use()).add(use, 1)
+
+
+def call_prices(model: str, usage: dict[str, Any]) -> tuple[float, float, float]:
+    """The prices of a call on the PRICES key `model`, by the size of its prompt."""
+    keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    prompt = sum(int(usage.get(key) or 0) for key in keys)
+    if model in LONG_PROMPT_PRICES and prompt > LONG_PROMPT_PRICES[model][0]:
+        return LONG_PROMPT_PRICES[model][1]
+    return PRICES[model]
 
 
 def call_use(usage: dict[str, Any], prices: tuple[float, float, float]) -> Use:
@@ -380,6 +411,13 @@ def _call(line: str) -> Call | None:
                 [skill for skill in skills if skill], message.get("stop_reason") != "tool_use")
 
 
+def names_model(name: str, model: str) -> bool:
+    """Whether the `model` value of a Claude settings file, a full model id or an alias such as "fable" or
+    "opus[1m]", names the model id `model`."""
+    name = name.removesuffix("[1m]")
+    return model == name or model.startswith(f"claude-{name}-")
+
+
 class SpendIndex:
     def __init__(self, projects_dir: Path) -> None:
         self.projects_dir = projects_dir
@@ -388,7 +426,14 @@ class SpendIndex:
         # Message id to the output tokens counted for it.
         self._seen: dict[str, int] = {}
         self.unpriced: set[str] = set()
+        # Claude settings files whose model could not be read, each logged once.
+        self.unreadable: set[Path] = set()
         self.ready_at: str | None = None
+        # Grows whenever a refresh changes what was read, so per_session and wrong_models work out their sums once
+        # per change and not on every page poll.
+        self._version = 0
+        self._uses: tuple[int, list[tuple[str, dict[str, Any], list[Transcript]]]] | None = None
+        self._model_calls: tuple[int, list[SessionModels]] | None = None
 
     def refresh(self, now: datetime) -> None:
         """Read what was appended to every transcript written within HORIZON_DAYS."""
@@ -414,24 +459,39 @@ class SpendIndex:
             parts = path.relative_to(self.projects_dir).parts
             subagent = "subagents" in parts
             known = Transcript(session_id=parts[1] if subagent else path.stem, subagent=subagent)
+            # The page reads only the transcripts in _files, so a new one is read without the lock.
+            with path.open("rb") as handle:
+                self._lines(path, known, handle)
+            with self._lock:
+                self._files[path] = known
+                self._version += 1
+            return
         if size < known.offset:
             log.error("%s shrank from %d to %d bytes; Claude use keeps what it read", path, known.offset, size)
             known.offset = size
+        # What a known transcript gained is read first and counted under one lock. Taken per line, the lock would go
+        # to the page's polls between every two lines and slow a refresh down.
         with path.open("rb") as handle:
             handle.seek(known.offset)
-            for raw in handle:
-                # A line still being written is read on the next refresh.
-                if not raw.endswith(b"\n"):
-                    break
-                with self._lock:
-                    try:
-                        self._line(known, raw.decode("utf-8", errors="replace"))
-                    except (ValueError, KeyError, TypeError) as exc:
-                        # Claude Code sometimes writes two entries into one line; that line's call is not counted.
-                        log.warning("%s at byte %d is not one transcript entry, skipped: %s", path, known.offset, exc)
-                    known.offset += len(raw)
+            added = handle.readlines()
         with self._lock:
-            self._files[path] = known
+            try:
+                self._lines(path, known, added)
+            finally:
+                # Lines counted before an unexpected error still change the sums.
+                self._version += 1
+
+    def _lines(self, path: Path, known: Transcript, lines: Iterable[bytes]) -> None:
+        for raw in lines:
+            # A line still being written is read on the next refresh.
+            if not raw.endswith(b"\n"):
+                break
+            try:
+                self._line(known, raw.decode("utf-8", errors="replace"))
+            except (ValueError, KeyError, TypeError) as exc:
+                # Claude Code sometimes writes two entries into one line; that line's call is not counted.
+                log.warning("%s at byte %d is not one transcript entry, skipped: %s", path, known.offset, exc)
+            known.offset += len(raw)
 
     def _line(self, known: Transcript, line: str) -> None:
         if '"type":"assistant"' in line:
@@ -455,6 +515,8 @@ class SpendIndex:
         if not known.cwd and entry.get("cwd"):
             known.cwd = str(entry["cwd"])
         starts, text, command = prompt(entry)
+        if command == "model":
+            known.picking = True
         stamp = str(entry.get("timestamp") or "")
         if not starts or not stamp:
             if known.waiting and text.startswith(NOTICES):
@@ -482,6 +544,9 @@ class SpendIndex:
             script = bool(known.turns) and known.turns[-1].origin == "script"
             if not call.model.startswith("<") and not script:
                 known.latest = max(known.latest, (call.stamp, call.model))
+                if known.picking:
+                    known.picked.add(call.model)
+                    known.picking = False
                 # Every model: for a session the user started on another model, config.MAIN_MODEL is the wrong one.
                 calls = known.own_models.setdefault(call.model, ModelCalls(first=call.stamp, last=call.stamp))
                 calls.last = max(calls.last, call.stamp)
@@ -496,17 +561,19 @@ class SpendIndex:
         self._seen[call.message_id] = output
         model = priced_as(call.model)
         if model is None:
-            if call.model not in self.unpriced:
+            # A model that is not Claude's has no Claude price; its calls are no Claude use, so they count nowhere here.
+            if "claude" in call.model and call.model not in self.unpriced:
                 log.error("no price for Claude model %r; its calls count as $0", call.model)
                 self.unpriced.add(call.model)
             return
+        prices = call_prices(model, call.usage)
         if counted is None:
-            use = call_use(call.usage, PRICES[model])
+            use = call_use(call.usage, prices)
             paused = bool(known.cached_at and call.stamp) and call.stamp >= _minutes_before(known.cached_at, -PAUSE_MINUTES)
-            known.cached = mark_miss(use, call.usage, PRICES[model][2], known.cached, paused)
+            known.cached = mark_miss(use, call.usage, prices[2], known.cached, paused)
             known.cached_at = call.stamp or known.cached_at
         else:
-            use = call_use({"output_tokens": output - counted}, PRICES[model])
+            use = call_use({"output_tokens": output - counted}, prices)
             use.calls = 0
         known.first = known.first or call.stamp
         known.last = max(known.last, call.stamp)
@@ -626,18 +693,51 @@ class SpendIndex:
                         per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
         return [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)]
 
-    def wrong_models(self, now: datetime, started: dict[str, str]) -> list[dict[str, Any]]:
-        """Each session whose own conversation answered on a model other than its intended one in the last
+    def wrong_models(self, now: datetime, started: dict[str, str]) -> list[dict[str, Any]] | None:
+        """None until the first refresh has read every transcript, as a part-read index misses sessions still on the
+        wrong model. Then each session whose own conversation answered on a model other than its intended one in the last
         WRONG_MODEL_HOURS, one row per model, the latest first (SPEC SESSION-20), with `intended` and `back`: whether the session's
-        latest own call was on its intended model again. For a session Cockpit started, the intended model is the one
+        latest own call was on an intended model again. For a session Cockpit started, the intended model is the one
         it was started on (`started`, by session id: the user's pick or config.MAIN_MODEL, SPEC SESSION-22); a
         session another session, a script or a terminal started was started on its model on purpose, so for it the
-        intended model is the one its first own call ran on. Subagents and the turns of `claude -p` runs name their own
+        intended model is the one its first own call ran on. A model someone chose for the session counts as intended
+        too: one picked with /model in it, or one named by the `model` setting of its folder's Claude settings, as
+        Claude Code moves a running session to that model. Subagents and the turns of `claude -p` runs name their own
         model, so their calls are left out. A session resumed in another folder repeats its replies there; each
         reply counts once."""
+        if self.ready_at is None:
+            return None
         since = (now - timedelta(hours=WRONG_MODEL_HOURS)).strftime("%Y-%m-%dT%H:%M:%S")
         rows = []
+        # The settings files are read outside the lock, once per folder.
+        settings_models: dict[str, list[str]] = {}
+        for session in self._session_models():
+            per_model = session.per_model
+            intended = started.get(session.session_id) or min(per_model, key=lambda model: per_model[model].first)
+            if session.cwd not in settings_models:
+                settings_models[session.cwd] = self._settings_models(session.cwd)
+            named = settings_models[session.cwd]
+            chosen = {intended, *session.picked,
+                      *(model for model in per_model if any(names_model(name, model) for name in named))}
+            recent = {model: wrong for model, wrong in per_model.items() if wrong.last >= since and model not in chosen}
+            if not recent:
+                continue
+            back = session.latest in chosen
+            rows.extend(
+                {"session_id": session.session_id, "title": session.title, "first_prompt": session.first_prompt,
+                 "model": model, "intended": intended, "first": wrong.first, "last": wrong.last,
+                 "calls": len(wrong.ids), "back": back}
+                for model, wrong in recent.items()
+            )
+        rows.sort(key=lambda row: row["last"], reverse=True)
+        return rows
+
+    def _session_models(self) -> list[SessionModels]:
+        """Each session's own calls by model over all its transcripts, worked out once per change to the index."""
         with self._lock:
+            if self._model_calls is not None and self._model_calls[0] == self._version:
+                return self._model_calls[1]
+            sessions = []
             for session_id, transcripts in self._sessions().items():
                 per_model: dict[str, ModelCalls] = {}
                 for transcript in transcripts:
@@ -647,39 +747,62 @@ class SpendIndex:
                         into.ids |= wrong.ids
                 if not per_model:
                     continue
-                intended = started.get(session_id) or min(per_model, key=lambda model: per_model[model].first)
-                recent = {
-                    model: wrong for model, wrong in per_model.items() if wrong.last >= since and model != intended
-                }
-                if not recent:
-                    continue
                 own = transcripts[0]
-                back = max(transcript.latest for transcript in transcripts)[1] == intended
-                rows.extend(
-                    {"session_id": session_id, "title": own.title, "first_prompt": own.first_prompt, "model": model,
-                     "intended": intended, "first": wrong.first, "last": wrong.last, "calls": len(wrong.ids), "back": back}
-                    for model, wrong in recent.items()
-                )
-        rows.sort(key=lambda row: row["last"], reverse=True)
-        return rows
+                sessions.append(SessionModels(
+                    session_id=session_id, title=own.title, first_prompt=own.first_prompt, cwd=own.cwd,
+                    per_model=per_model, picked={model for transcript in transcripts for model in transcript.picked},
+                    latest=max(transcript.latest for transcript in transcripts)[1],
+                ))
+            self._model_calls = (self._version, sessions)
+            return sessions
+
+    def _settings_models(self, cwd: str) -> list[str]:
+        """The `model` values in the Claude settings of the folder `cwd` (settings.json and settings.local.json)."""
+        names = []
+        for path in (Path(cwd) / ".claude" / "settings.json", Path(cwd) / ".claude" / "settings.local.json"):
+            if not cwd or not path.is_file():
+                continue
+            try:
+                settings = json.loads(path.read_text())
+            except (OSError, ValueError) as error:
+                if path not in self.unreadable:
+                    log.error("cannot read the model from Claude settings %s: %s", path, error)
+                    self.unreadable.add(path)
+                continue
+            if isinstance(settings, dict) and isinstance(settings.get("model"), str):
+                names.append(settings["model"])
+        return names
+
+    def latest_model(self, session_id: str) -> str | None:
+        """The model of the session's latest own call (not a subagent's, not in a `claude -p` turn), or None before
+        its first one."""
+        with self._lock:
+            latest = max((transcript.latest for transcript in self._sessions().get(session_id, [])), default=("", ""))
+        return latest[1] or None
 
     def per_session(self, now: datetime) -> dict[str, dict[str, Any]]:
         """Every session's use over all its transcripts hold, for the Sessions panel, with `recent_usd`: what its
         calls (its subagents' too) cost in the last RECENT_MINUTES."""
-        result = {}
         since = (now - timedelta(minutes=RECENT_MINUTES)).strftime("%Y-%m-%dT%H:%M:%S")
         with self._lock:
-            for session_id, transcripts in self._sessions().items():
-                use = Use()
-                recent = 0.0
-                for transcript in transcripts:
-                    use.add(transcript.use, 1)
-                    for turn in transcript.turns:
-                        use.add(turn.use, 1)
-                    recent += sum(usd for _, usd in _since(transcript.recent, since))
-                if use.calls:
-                    result[session_id] = use.as_dict() | {"recent_usd": round(recent, 2)}
-        return result
+            # The sums change only with the index; the recent share changes with `now`.
+            if self._uses is None or self._uses[0] != self._version:
+                uses = []
+                for session_id, transcripts in self._sessions().items():
+                    use = Use()
+                    for transcript in transcripts:
+                        use.add(transcript.use, 1)
+                        for turn in transcript.turns:
+                            use.add(turn.use, 1)
+                    if use.calls:
+                        uses.append((session_id, use.as_dict(), transcripts))
+                self._uses = (self._version, uses)
+            return {
+                session_id: use | {"recent_usd": round(
+                    sum(usd for transcript in transcripts for _, usd in _since(transcript.recent, since)), 2,
+                )}
+                for session_id, use, transcripts in self._uses[1]
+            }
 
 
 def _minutes_before(stamp: str, minutes: int) -> str:
