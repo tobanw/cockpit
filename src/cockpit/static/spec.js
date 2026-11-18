@@ -32,7 +32,7 @@ function pageDoc(path) {
       tab: "/skills", api: `/api/skills/${skill[1]}`, name: `the ${skill[1]} skill`, title: `${skill[1]} skill`, skill: skill[1],
       commentWords: "A session changes the skill to answer your comment",
       commentSent: "Comment sent: a sweep hands it to a session within minutes, which changes the skill",
-      saveWords: "Saves, commits and pushes to the skills branch, where every session loads skills from.",
+      saveWords: "Saves and pushes to the skills branch",
       saved: "Saved and pushed to the skills branch",
       published: "committed and pushed",
     };
@@ -43,9 +43,9 @@ function pageDoc(path) {
     tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
     commentWords: "An agent records your comment in the spec",
     commentSent: "Comment sent: a sweep records it in the spec within minutes",
-    saveWords: "Saves and commits.",
-    saved: "Saved and committed",
-    published: "committed",
+    saveWords: "Saves and pushes to the deploy branch",
+    saved: "Saved and pushed to the deploy branch",
+    published: "committed and pushed",
   };
 }
 
@@ -60,6 +60,10 @@ const ui = {
   // The block tapped last; on touch screens it shows that block's actions.
   selected: null,
   drafts: new Map(),
+  // Unsent writing brought back over Reload (UI-13), until the first spec it can be placed on.
+  held: window.PageReload?.take() ?? null,
+  // Writing brought back for a part that changed meanwhile. It shows in a banner and never opens over the newer text.
+  orphans: [],
   // The version the whole-spec editor opened on, and the newest version seen while something is open.
   allVersion: null,
   latestVersion: null,
@@ -67,6 +71,16 @@ const ui = {
   // The id of the section heading in view, marked in the table of contents.
   section: "",
   busy: false,
+  // Chip choices made while a save was on its way, oldest first (saveCell).
+  cellsNext: [],
+  // Settles the hold on leaving the page (`holdLeave`) once the waiting chip choices all went.
+  cellsSent: null,
+  // The latest chip choice per row and column ("key:column") while choices save, which the chips show over the
+  // spec as the last reload read it.
+  cellChoices: new Map(),
+  // The spec as the last load read it, also when an open editor kept the page from showing it: waiting chip
+  // choices go onto these rows.
+  latest: null,
   moved: false,
   toastTimer: null,
   // The writing examples page: the examples last loaded, the ones shown whole, and the one whose Remove was
@@ -110,6 +124,7 @@ function h(tag, props, ...children) {
 }
 
 function fill(id, ...nodes) {
+  Loading.settle(document.getElementById(id));
   document.getElementById(id).replaceChildren(...nodes.flat(Infinity).filter(Boolean));
 }
 
@@ -156,17 +171,7 @@ async function api(method, path, body) {
     credentials: "same-origin",
   };
   // A read waits through a restart of Cockpit; an action is sent again until Cockpit has it (CODE-5).
-  const { response, data } = method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS, null);
-  if (response.status === 401) {
-    location.href = "/auth/google";
-    throw Object.assign(new Error("Signed out"), { status: 401 });
-  }
-  if (!response.ok) {
-    const error = new Error(data.detail || `Cockpit answered ${response.status}`);
-    error.status = response.status;
-    throw error;
-  }
-  return data;
+  return replyData(method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS, null));
 }
 
 function anyOpen() {
@@ -180,6 +185,7 @@ async function load() {
     const spec = await api("GET", DOC.api);
     const fingerprint = JSON.stringify(spec);
     if (fingerprint === ui.fingerprint) return;
+    ui.latest = spec;
     if (anyOpen() && ui.spec) {
       // Leave what the user has open alone; say the file moved and catch up when they close it.
       ui.latestVersion = spec.version;
@@ -190,9 +196,12 @@ async function load() {
     ui.spec = spec;
     ui.fingerprint = fingerprint;
     ui.moved = false;
+    if (ui.held) placeHeld(spec);
     render();
   } catch (error) {
     logError(`loading ${DOC.name}`, error);
+    // The next good read draws the page again, banners and all, also when the file did not change.
+    ui.fingerprint = "";
     fill("banner", h("div", { class: "banner fail", text: `Could not load ${DOC.name}: ${error.message}` }));
     LOADING.remove();
   }
@@ -208,6 +217,7 @@ async function loadList() {
     renderList(listed);
   } catch (error) {
     logError("loading the skills", error);
+    ui.fingerprint = "";
     fill("banner", h("div", { class: "banner fail", text: `Could not load the skills: ${error.message}` }));
     LOADING.remove();
   }
@@ -217,13 +227,13 @@ function renderList(listed) {
   const words = listed.skills.reduce((sum, skill) => sum + skill.words, 0);
   fill("summary",
     h("span", { class: "count" }, h("span", { text: "Skills" }), h("b", { text: listed.skills.length })),
-    h("span", { class: "count", title: "All skills together" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
+    h("span", { class: "count" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
   fill("banner");
   // One line per skill, so all of them fit on a screen; the whole description is the row's tooltip.
   fill("doc",
     h("h1", { text: "Skills", title: `${listed.path}, on ${listed.branch}` }),
-    h("a", { class: "writing-link", href: "/writing", title: "Writing you marked as good or as hard to understand, and who wrote it" },
-      icon("star"), "Writing examples"),
+    h("a", { class: "writing-link", href: "/writing" },
+      icon("writing-good"), "Writing examples"),
     h("ul", { class: "skill-list" }, listed.skills.map((skill) => h("li", {},
       h("a", { class: "skill-row", href: `/skills/${skill.name}`, title: skill.description },
         h("span", { class: "skill-name", text: skill.name }),
@@ -247,6 +257,7 @@ async function loadWriting() {
     renderWriting();
   } catch (error) {
     logError("loading the writing examples", error);
+    ui.fingerprint = "";
     fill("banner", h("div", { class: "banner fail", text: `Could not load the writing examples: ${error.message}` }));
     LOADING.remove();
   }
@@ -259,17 +270,19 @@ const LONG_EXAMPLE = 700;
 function renderWriting() {
   const examples = ui.examples;
   fill("summary",
-    h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: "Skills" })),
+    h("a", { class: "count skill-back", href: "/skills" }, icon("back"), h("b", { text: "Skills" })),
     h("span", { class: "count" }, h("span", { text: "Examples" }), h("b", { text: examples.length })));
   fill("banner");
   const good = examples.filter((example) => example.verdict === "good");
   const bad = examples.filter((example) => example.verdict === "bad");
+  if (!examples.length) {
+    fill("doc",
+      h("h1", { text: "Writing examples" }),
+      h("p", { class: "skill-lead", text: "Nothing marked yet. Press Feedback (F), pick a step or a page, and press Good writing or Hard to understand." }));
+    return;
+  }
   fill("doc",
     h("h1", { text: "Writing examples" }),
-    h("p", { class: "skill-lead", text: "Writing you marked, kept with the session that wrote it, so an agent can read how it "
-      + "was made before it writes: good writing to reproduce, and writing that was hard to understand to avoid. To mark "
-      + "more, press Feedback (F) on any page, pick a step, a message or a link to a shared page, and press Good writing "
-      + "or Hard to understand. A step's More menu has both too." }),
     h("h2", { class: "writing-part", text: `Good writing (${good.length})` }),
     good.length
       ? h("ol", { class: "writing-list" }, good.map(writingCard))
@@ -295,6 +308,16 @@ function writer(example) {
   return example.written_by && h("span", { text: `by ${example.written_by}` });
 }
 
+// The skills the writing session had loaded when it wrote the example, each with its version: the skill folder's
+// commit then, or the MD5 of the text it loaded (the folder and load time on hover).
+function skillsLoaded(example) {
+  if (!example.skills.length) return null;
+  return h("p", { class: "writing-skills meta" }, h("span", { text: "Skills loaded:" }),
+    example.skills.map((skill) => h("span", {
+      class: "chip", title: `${skill.folder}, loaded ${day(skill.loaded_at)}`, text: `${skill.name} ${skill.version}`,
+    })));
+}
+
 function writingText(example, open) {
   if (example.format === "html") {
     return h("p", { class: "writing-page" }, example.page_id
@@ -318,6 +341,7 @@ function writingCard(example) {
       h("span", { "data-time": example.created_at, text: day(example.created_at) }),
       writer(example),
       example.item_title && h("span", { text: `on ${example.item_title}` })),
+    skillsLoaded(example),
     example.note && h("p", { class: "writing-note" }, h("b", { text: "Your note" }), example.note),
     writingText(example, open),
     long && h("button", {
@@ -332,7 +356,7 @@ function writingCard(example) {
 // The first press asks for a second within a few seconds; the second removes the example for good.
 function removeButton(example) {
   if (ui.removing !== example.id) {
-    return iconButton("x", "Remove this example", () => {
+    return iconButton("x", "Remove example", () => {
       ui.removing = example.id;
       renderWriting();
       setTimeout(() => { if (ui.removing === example.id) { ui.removing = null; renderWriting(); } }, 4000);
@@ -359,12 +383,12 @@ async function removeExample(example) {
 
 function cell(block, name) {
   const index = block.columns.indexOf(name);
-  return index < 0 ? "" : block.cells[index];
+  return index < 0 ? "" : block.cells[index] ?? "";
 }
 
 function cellHtml(block, name) {
   const index = block.columns.indexOf(name);
-  return index < 0 ? "" : block.cells_html[index];
+  return index < 0 ? "" : block.cells_html[index] ?? "";
 }
 
 function isRequirement(block) {
@@ -384,7 +408,13 @@ function holdEditors() {
   for (const box of document.querySelectorAll("#doc .spec-box, #doc .row-edit")) box.inert = true;
 }
 
-async function save(work, done) {
+function save(work, done) {
+  const saving = finishSave(work, done);
+  holdLeave(saving);
+  return saving;
+}
+
+async function finishSave(work, done) {
   if (ui.busy) return;
   ui.busy = true;
   holdEditors();
@@ -402,9 +432,31 @@ async function save(work, done) {
     logError("saving", error);
     toast(error.message, true);
   } finally {
-    ui.busy = false;
+    // Busy through the reload, so a choice made meanwhile goes onto the row as the reload shows it.
     ui.fingerprint = "";
-    await load();
+    try { await load(); } finally { ui.busy = false; }
+    // With no choice waiting, the chips show the spec as read, also after a refusal.
+    if (!ui.cellsNext.length) ui.cellChoices.clear();
+    render();
+    saveNextCell();
+  }
+}
+
+// The oldest waiting chip choice, onto its row as it now reads; one that changes nothing gives way to the next.
+function saveNextCell() {
+  while (!ui.busy && ui.cellsNext.length) {
+    const next = ui.cellsNext.shift();
+    const row = (ui.latest || ui.spec).blocks.find((block) => block.key === next.key);
+    if (row) sendCell(row, next.name, next.value);
+    else toast(`${next.name} not saved: its row is gone`, true);
+  }
+  if (!ui.cellsNext.length && ui.cellsSent) {
+    ui.cellsSent();
+    ui.cellsSent = null;
+  }
+  // Waiting choices whose rows are gone leave the chips to show the spec again.
+  if (!ui.busy && !ui.cellsNext.length && ui.cellChoices.size) {
+    ui.cellChoices.clear();
     render();
   }
 }
@@ -430,9 +482,21 @@ function savePart(block, newText) {
   });
 }
 
-// One cell of a row, chosen from a chip's menu: saved at once.
+// One cell of a row, chosen from a chip's menu: saved at once. One chosen while a save is on its way, or while
+// earlier choices wait (as during the reload after a save), waits behind them and then goes onto the row as the
+// reload shows it. A waiting choice is in no outbox yet, so leaving the page asks first until the last
+// of them went.
 function saveCell(block, name, value) {
-  if (ui.busy) { render(); return; }
+  ui.cellChoices.set(`${block.key}:${name}`, value);
+  if (!ui.busy && !ui.cellsNext.length) {
+    sendCell(block, name, value);
+    return;
+  }
+  if (!ui.cellsSent) holdLeave(new Promise((resolve) => { ui.cellsSent = resolve; }));
+  ui.cellsNext.push({ key: block.key, name, value });
+}
+
+function sendCell(block, name, value) {
   const values = [...block.cells];
   values[block.columns.indexOf(name)] = value;
   savePart(block, rowText(values));
@@ -444,32 +508,36 @@ function sendComment(block) {
   ui.busy = true;
   holdEditors();
   const seconds = Math.round((Date.now() - ui.commentSince) / 1000);
-  api("POST", "/api/feedback", { text, target: block.key, quote: block.text.slice(0, 4000), step_id: null, item_id: null, seconds })
+  api("POST", "/api/feedback", { text, target: block.key, quote: block.text.slice(0, 4000), detail: "", step_id: null, item_id: null, seconds })
     .then(() => {
       ui.drafts.delete(`comment:${block.key}`);
       ui.commenting = null;
       toast(DOC.commentSent, false);
-    }, (error) => toast(error.message, true))
+    }, (error) => {
+      logError("sending a comment", error);
+      toast(error.message, true);
+    })
     .finally(async () => {
-      ui.busy = false;
       ui.fingerprint = "";
-      await load();
+      try { await load(); } finally { ui.busy = false; }
+      if (!ui.cellsNext.length) ui.cellChoices.clear();
       render();
+      saveNextCell();
     });
 }
 
 // Pieces
 
-// A block's Comment and Edit buttons. `noun` names the block in the Edit tooltip ("row", "part").
-function actions(block, noun) {
+// A block's Comment and Edit buttons.
+function actions(block) {
   const count = block.comments.length;
-  const commentWords = count ? `${plural(count, "comment")}; add one` : "Comment";
+  const commentWords = count ? "Comments" : "Comment";
   return h("div", { class: count ? "block-actions shown" : "block-actions" },
     h("button", {
       class: count ? "button small ghost comment-button" : "button small ghost icon-only", type: "button",
       title: commentWords, "aria-label": commentWords, onclick: () => openComment(block),
     }, icon("chat"), count > 0 && h("span", { class: "comment-count", text: count })),
-    iconButton("pencil", `Edit this ${noun}`, () => openEditor(block), null));
+    iconButton("pencil", "Edit", () => openEditor(block), null));
 }
 
 function openComment(block) {
@@ -514,18 +582,26 @@ function choiceMenu(name, value, choose) {
   const label = (text) => [name === "Status" && statusMark(text), h("span", { text })];
   const summary = h("summary", { class: `chip choice choice-${slug(name)} value-${slug(value)}`, title: name, "aria-label": `${name}: ${value}` },
     label(value), icon("chevron"));
-  const menu = h("details", { class: "menu choice-menu" }, summary,
-    h("div", { class: "menu-list", role: "menu" }, options.map((option) => h("button", {
-      type: "button", role: "menuitemradio", "aria-checked": option === value ? "true" : "false",
-      onclick: () => {
-        menu.open = false;
-        if (option === value) return;
-        summary.className = `chip choice choice-${slug(name)} value-${slug(option)}`;
-        summary.setAttribute("aria-label", `${name}: ${option}`);
-        summary.replaceChildren(...label(option).filter(Boolean), icon("chevron"));
-        choose(option);
-      },
-    }, h("span", { class: "menu-label" }, label(option)), option === value && icon("check")))));
+  // The value shown, which a choice waiting to save (`saveCell`) changes before the reload does.
+  let shown = value;
+  const item = (option) => [h("span", { class: "menu-label" }, label(option)), option === shown && icon("check")];
+  const buttons = options.map((option) => h("button", {
+    type: "button", role: "menuitemradio", "aria-checked": option === shown ? "true" : "false",
+    onclick: () => {
+      menu.open = false;
+      if (option === shown) return;
+      shown = option;
+      summary.className = `chip choice choice-${slug(name)} value-${slug(option)}`;
+      summary.setAttribute("aria-label", `${name}: ${option}`);
+      summary.replaceChildren(...label(option).filter(Boolean), icon("chevron"));
+      options.forEach((each, at) => {
+        buttons[at].setAttribute("aria-checked", each === shown ? "true" : "false");
+        buttons[at].replaceChildren(...item(each).filter(Boolean));
+      });
+      choose(option);
+    },
+  }, ...item(option)));
+  const menu = h("details", { class: "menu choice-menu" }, summary, h("div", { class: "menu-list", role: "menu" }, buttons));
   return menu;
 }
 
@@ -536,8 +612,8 @@ function commentList(comments) {
     h("div", { class: "comment-meta" },
       h("span", { class: "meta", "data-time": comment.created_at, text: short(comment.created_at) }),
       comment.read_at
-        ? h("span", { class: "comment-state read", title: "Read by a sweep", "aria-label": "Read by a sweep" }, icon("check"))
-        : h("span", { class: "comment-state waiting", title: "Waiting: a sweep reads it within minutes", "aria-label": "Waiting for a sweep" })))));
+        ? h("span", { class: "comment-state read", title: "Read", "aria-label": "Read" }, icon("check"))
+        : h("span", { class: "comment-state waiting", title: "Unread", "aria-label": "Waiting for a sweep" })))));
 }
 
 function textBox(key, initial, rows, onSubmit) {
@@ -574,7 +650,7 @@ function proseEditor(block) {
       cancelButton(),
       h("button", {
         class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,
-        title: `Markdown; leave it empty to remove this part. ${DOC.saveWords}`, onclick: submit,
+        title: `${DOC.saveWords}; empty removes this part`, onclick: submit,
       }, "Save")));
 }
 
@@ -588,7 +664,7 @@ function rowEditor(block, requirement) {
   const columns = block.columns
     .map((name, index) => ({ name: name || `Column ${index + 1}`, index }))
     .filter(({ name }) => !(requirement && UNEDITED_COLUMNS.has(name)));
-  const texts = columns.filter(({ name }) => !CHOICES[name]);
+  const texts = columns.filter(({ name }) => !Object.hasOwn(CHOICES, name));
   let focusNext = true;
   const field = ({ name, index }, labelled) => {
     const value = values[index] ?? "";
@@ -605,7 +681,7 @@ function rowEditor(block, requirement) {
   const lead = requirement ? texts.find(({ name }) => name === "Requirement") : null;
   const folded = requirement ? texts.filter((column) => column !== lead && !SHOWN_COLUMNS.has(column.name)) : [];
   const shown = texts.filter((column) => column !== lead && !folded.includes(column));
-  const choices = columns.filter(({ name }) => CHOICES[name]);
+  const choices = columns.filter(({ name }) => Object.hasOwn(CHOICES, name));
   const saveWords = requirement
     ? "Saves and commits; the row's Last change notes your edit."
     : DOC.saveWords;
@@ -635,15 +711,16 @@ function requirementCard(block) {
     .filter(([name, index]) => !SHOWN_COLUMNS.has(name) && block.cells[index]);
   const editing = ui.editing === block.key;
   const saveTo = (name) => (value) => saveCell(block, name, value);
+  const shown = (name, value) => ui.cellChoices.get(`${block.key}:${name}`) ?? value;
   return h("div", { class: `req status-${slug(status)}${editing ? " editing" : ""}${selectedClass(block)}`, id, "data-block": block.key },
     h("div", { class: "req-head" },
       h("a", { class: "req-id", href: `#${id}`, text: id, title: origin && origin !== "Agent" ? `Origin: ${origin}` : null }),
       editing ? rowEditor(block, true) : h("div", { class: "req-text", html: cellHtml(block, "Requirement") }),
-      actions(block, "row")),
+      actions(block)),
     !editing && h("div", { class: "req-meta" },
-      choiceMenu("Strength", cell(block, "Strength"), saveTo("Strength")),
-      choiceMenu("Status", status, saveTo("Status")),
-      origin === "Agent" && choiceMenu("Origin", origin, saveTo("Origin"))),
+      choiceMenu("Strength", shown("Strength", cell(block, "Strength")), saveTo("Strength")),
+      choiceMenu("Status", shown("Status", status), saveTo("Status")),
+      origin === "Agent" && choiceMenu("Origin", shown("Origin", origin), saveTo("Origin"))),
     !editing && cell(block, "Comments") && h("p", { class: "req-note", html: cellHtml(block, "Comments") }),
     !editing && folded.length > 0 && h("details", { class: "req-more" },
       h("summary", { text: folded[0][0] }),
@@ -661,7 +738,7 @@ function plainRow(block) {
         ? rowEditor(block, false)
         : h("div", { class: "req-text" }, block.cells_html.map((html, index) =>
           h("span", { class: "plain-cell", title: block.columns[index] || "", html }))),
-      actions(block, "row")),
+      actions(block)),
     commentList(block.comments),
     commentBox(block));
 }
@@ -683,10 +760,10 @@ function proseBlock(block) {
   const content = block.kind === "heading"
     ? h(`h${Math.min(block.level, 3)}`, { id: slug(block.title), text: block.title })
     : isFrontmatter(block)
-      ? h("p", { class: "skill-lead", title: "The skill's description, from its frontmatter: Claude Code reads it to decide when to load the skill", text: frontmatterDescription(block.text) })
+      ? h("p", { class: "skill-lead", text: frontmatterDescription(block.text) })
       : h("div", { class: "prose", html: block.html });
   return h("div", { class: `block block-${block.kind}${editing ? " editing" : ""}${selectedClass(block)}`, "data-block": block.key },
-    h("div", { class: "block-line" }, editing ? null : content, actions(block, block.kind === "heading" ? "heading" : "part")),
+    h("div", { class: "block-line" }, editing ? null : content, actions(block)),
     editing && proseEditor(block),
     commentList(block.comments),
     commentBox(block));
@@ -708,7 +785,7 @@ function renderSummary() {
   if (DOC.skill) {
     const words = ui.spec.text.split(/\s+/).filter(Boolean).length;
     fill("summary",
-      h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: DOC.skill })),
+      h("a", { class: "count skill-back", href: "/skills" }, icon("back"), h("b", { text: DOC.skill })),
       h("span", { class: "count" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
     return;
   }
@@ -808,10 +885,12 @@ function showSection(follow) {
   }
 }
 
-// How much of the window's top the sticky header (and on narrow screens the chip row) covers.
+// How much of the window's top the sticky header (and on narrow screens the chip row) covers; the rail a wide
+// window holds the header in (page-rail.css) sits at the left and covers none of it.
 // The CSS reads it for the chip row's place and for where a jump to a section lands.
 function measureCover() {
-  const header = document.querySelector(".top").offsetHeight;
+  const top = document.querySelector(".top");
+  const header = getComputedStyle(top).position === "fixed" ? 0 : top.offsetHeight;
   const strip = narrow.matches ? toc.nav.offsetHeight : 0;
   document.documentElement.style.setProperty("--spec-top", `${header}px`);
   document.documentElement.style.setProperty("--spec-cover", `${header + strip}px`);
@@ -849,11 +928,97 @@ function tuckToc() {
   toc.lastY = y;
 }
 
+// What Reload carries over (UI-13). An editor opened and left untouched comes back open, with the newest text.
+function writingToKeep() {
+  if (ui.held) return ui.held;
+  if (!ui.spec) return null;
+  const blocks = new Map(ui.spec.blocks.map((block) => [block.key, block]));
+  const drafts = [];
+  const bases = {};
+  for (const [key, value] of ui.drafts) {
+    if (key === "edit:all") {
+      if (value !== ui.spec.text) drafts.push([key, value]);
+      continue;
+    }
+    const [kind, blockKey] = draftParts(key);
+    const block = blocks.get(blockKey);
+    if (kind === "comment") {
+      if (value.trim()) drafts.push([key, value]);
+      continue;
+    }
+    const changed = !block || (kind === "row" ? rowText(value) !== rowText(block.cells) : value !== block.text);
+    if (!changed) continue;
+    drafts.push([key, value]);
+    // While something is open ui.spec stays the version it opened on, so this is the text the writing started from.
+    if (block) bases[blockKey] = block.text;
+  }
+  if (!drafts.length && !ui.orphans.length && !ui.editing && !ui.commenting) return null;
+  return {
+    drafts,
+    bases,
+    editing: ui.editing,
+    commenting: ui.commenting,
+    commentSince: ui.commentSince,
+    allVersion: ui.allVersion,
+    orphans: ui.orphans,
+  };
+}
+
+function draftParts(key) {
+  const colon = key.indexOf(":");
+  return [key.slice(0, colon), key.slice(colon + 1)];
+}
+
+// Saving a part replaces the text it opened on, so writing started on older text must not reopen on newer text.
+function placeHeld(spec) {
+  const { drafts, bases, editing, commenting, commentSince, allVersion, orphans } = ui.held;
+  ui.held = null;
+  ui.orphans = [...orphans];
+  const blocks = new Map(spec.blocks.map((block) => [block.key, block]));
+  const lost = new Set();
+  for (const [key, value] of drafts) {
+    if (key === "edit:all") {
+      if (editing === "all" || spec.version === allVersion) ui.drafts.set(key, value);
+      else ui.orphans.push(value);
+      continue;
+    }
+    const [kind, blockKey] = draftParts(key);
+    const block = blocks.get(blockKey);
+    if (block && (kind === "comment" || block.text === bases[blockKey])) {
+      ui.drafts.set(key, value);
+    } else {
+      ui.orphans.push(kind === "row" ? rowText(value) : value);
+      lost.add(blockKey);
+    }
+  }
+  if (editing === "all") {
+    ui.editing = "all";
+    ui.allVersion = ui.drafts.has("edit:all") ? allVersion : spec.version;
+    if (ui.allVersion !== spec.version) {
+      ui.moved = true;
+      ui.latestVersion = spec.version;
+    }
+  } else if (editing && blocks.has(editing) && !lost.has(editing)) {
+    ui.editing = editing;
+  }
+  if (commenting && blocks.has(commenting)) {
+    ui.commenting = commenting;
+    ui.commentSince = commentSince;
+  }
+}
+
 function renderBanner() {
   const banners = [];
+  if (ui.orphans.length) {
+    banners.push(h("div", { class: "banner neutral" },
+      h("div", { class: "banner-head", text: "Your writing on parts that changed" }),
+      h("ul", { class: "unplaced-list" }, ui.orphans.map((text, index) => h("li", {},
+        h("span", { class: "unplaced-text kept-writing", text }),
+        iconButton("x", "Drop this text", () => { ui.orphans.splice(index, 1); renderBanner(); }, null))))));
+  }
   if (ui.moved) {
     banners.push(h("div", { class: "banner banner-line" },
-      h("span", { title: "A part you edit still saves if that part did not change.", text: `${DOC.name[0].toUpperCase()}${DOC.name.slice(1)} changed since you opened it.` }),
+      h("span", { title: "Your edit still saves if its part did not change", text: `${DOC.name[0].toUpperCase()}${DOC.name.slice(1)} changed since you opened it.` }),
       iconButton("retry", "Close what is open, drop its text and reload", () => { ui.drafts.clear(); closeAll(); }, null)));
   }
   if (ui.spec && ui.spec.unplaced_comments.length) {
@@ -902,7 +1067,7 @@ function renderDoc() {
       nodes.push(proseBlock(block));
     }
   }
-  if (ui.filter !== null && !visible.some(isRequirement)) nodes.push(h("p", { class: "note", text: `No requirement is ${ui.filter}.` }));
+  if (ui.filter !== null && !visible.some(isRequirement)) nodes.push(h("p", { class: "note", text: "Choose another status to see requirements" }));
   fill("doc", nodes);
 }
 
@@ -934,11 +1099,11 @@ function renderEditAll() {
     h("div", { class: "spec-box edit-all" },
       textBox(key, ui.spec.text, 30, () => submit(false)),
       h("div", { class: "edit-foot" },
-        ui.moved && h("button", { class: "button", type: "button", "data-save": true, title: "Saves your text over the changes made since you opened the editor", onclick: () => submit(true) }, "Save over newer changes"),
+        ui.moved && h("button", { class: "button", type: "button", "data-save": true, onclick: () => submit(true) }, "Save over newer changes"),
         cancelButton(),
         h("button", {
           class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,
-          title: `The whole of ${ui.spec.path}. ${DOC.saveWords}`, onclick: () => submit(false),
+          title: DOC.saveWords, onclick: () => submit(false),
         }, "Save"))));
 }
 
@@ -956,12 +1121,12 @@ function render() {
 }
 
 document.title = `Cockpit ${DOC.title}`;
-for (const link of document.querySelectorAll(".page-tabs a, .brand-menu a")) {
+for (const link of document.querySelectorAll(".brand-menu a")) {
   if (link.getAttribute("href") === DOC.tab) link.setAttribute("aria-current", "page");
   else link.removeAttribute("aria-current");
 }
-// The note stands in the page until its file arrives; a failed load takes it away, and the banner says why.
-const LOADING = h("p", { class: "note", text: `Loading ${DOC.name}…` });
+// Ghosts stand in the page until its file arrives; a failed load takes them away, and the banner says why (UI-48).
+const LOADING = Loading.ghost("tall w-50|gap|w-90|w-80|w-90|w-60|gap|gap|tall w-30|w-90|w-70|w-80|w-90|w-50", `Loading ${DOC.name}`, "ghost-doc");
 fill("doc", LOADING);
 document.getElementById("spec-more").hidden = Boolean(DOC.list || DOC.writing);
 document.querySelector("main").classList.toggle("skill-index", Boolean(DOC.list || DOC.writing));
@@ -1025,28 +1190,28 @@ narrow.addEventListener("change", () => {
   showSection(true);
 });
 
-// The brand key lights amber while a step waits for the user, as on the Cockpit page. This page reads the
-// state when it opens and when it comes back into view, not with every poll: a read of the state
-// counts as the user looking at the board, which keeps the automatic checks going (TECH section 7, Checks).
-async function loadWaiting() {
+// The Briefing light, as on the Cockpit page. This page reads the state when it opens and when it comes back
+// into view, not with every poll: a read of the state counts as the user looking at the board, which keeps the
+// automatic checks going (TECH section 7, Checks).
+async function loadBriefingLight() {
   try {
     const state = await api("GET", "/api/state");
-    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
     // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8). A phone
     // shows it on the brand key from the body's attribute (style.css).
     const unread = Boolean(state.briefing && state.briefing.unread);
     document.body.toggleAttribute("data-briefing-unread", unread);
     for (const link of document.querySelectorAll('a[href="/briefing"]')) link.classList.toggle("unread", unread);
   } catch (error) {
-    logError("reading whether a step waits for you", error);
+    logError("reading whether a briefing is unread", error);
   }
 }
 
 load();
-loadWaiting();
+loadBriefingLight();
+window.PageReload?.hold(writingToKeep);
 setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
 // A connection that comes back shows the latest spec at once, rather than at the next poll (CODE-5).
 addEventListener("online", () => load());
 // Actions a closed or reloaded page left behind went from this page (errors.js, CODE-5).
 addEventListener("cockpit:sent-left", () => load());
-document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWaiting(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadBriefingLight(); });

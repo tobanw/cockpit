@@ -4,11 +4,12 @@ then restarts the session with that answer (SPEC PERM-8)."""
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import delivery
+from cockpit import db, delivery
+from cockpit.permissions import ASK_WAIT_SECONDS
 from cockpit.sessions import Session
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client, at_dialog
@@ -42,7 +43,6 @@ def restarts_on_answer(world: World, session: Session) -> None:
 
 
 def test_a_dialog_keeps_its_card_after_the_hook_gave_up_while_the_session_waits_at_it(world: World, tmp_path: Path) -> None:
-    # Request 109 of 2026-10-09: the hook gave up after 25 minutes, the card went, and the session waited on.
     world.cache.sessions = [dialog_now(tmp_path)]
     asked = report(world, "asked", PUSH)
     hook_gives_up(world, asked)
@@ -62,6 +62,48 @@ def test_a_dialog_keeps_its_card_after_the_hook_gave_up_while_the_session_waits_
     assert [session["session_id"] for session in shown["waiting_sessions"]] == [SESSION_A]
 
 
+def test_a_dialog_keeps_its_explained_card_when_the_job_file_changed_as_the_hook_gave_up(world: World, tmp_path: Path) -> None:
+    # The job file changes when the hook gives up, long after its report. The explained card stays; the change does
+    # not bring a card headed with the raw command.
+    session = dialog_now(tmp_path)
+    world.cache.sessions = [session]
+    asked = report(world, "asked", PUSH)
+    hook_gives_up(world, asked)
+    now = datetime.now(UTC)
+    conn = db.connect(world.db_path)
+    with conn:
+        conn.execute(
+            "UPDATE permission_requests SET created_at = ? WHERE id = ?",
+            ((now - timedelta(seconds=ASK_WAIT_SECONDS + 12)).strftime("%Y-%m-%dT%H:%M:%SZ"), asked["id"]),
+        )
+    conn.close()
+    gave_up = now - timedelta(seconds=10)
+    later = replace(session, updated_at=gave_up.isoformat().replace("+00:00", "Z"))
+    world.cache.sessions = [later]
+    shown = state(world)
+    assert [card["id"] for card in shown["permission_requests"]] == [asked["id"]]
+    assert shown["waiting_sessions"] == []
+    # A dialog that came well after the give-up is another one.
+    world.cache.sessions = [replace(session, updated_at=(gave_up + timedelta(minutes=5)).isoformat().replace("+00:00", "Z"))]
+    assert state(world)["permission_requests"] == []
+    world.cache.sessions = [later]
+    # Answered in the terminal, with the session's next dialog just after: that one's report takes over the card.
+    newer = report(world, "asked", GIT_STATUS)
+    assert [card["id"] for card in state(world)["permission_requests"]] == [newer["id"]]
+    assert answer(world, asked["id"], "allow", {"rule": None, "list": None}).status_code == 409
+    conn = db.connect(world.db_path)
+    with conn:
+        conn.execute("DELETE FROM permission_requests WHERE id = ?", (newer["id"],))
+    conn.close()
+    # Its answer restarts the session, and no Restart card shows while the listing catches up.
+    restarts_on_answer(world, later)
+    response = answer(world, asked["id"], "allow", {"rule": None, "list": None})
+    assert response.status_code == 200, response.text
+    assert [args[:2] for args, _ in world.runner.calls][:1] == [["claude", "stop"]]
+    world.cache.sessions = [later]
+    assert state(world)["waiting_sessions"] == []
+
+
 def test_while_the_hook_waits_an_answer_goes_to_the_hook(world: World, tmp_path: Path) -> None:
     world.cache.sessions = [dialog_now(tmp_path)]
     asked = report(world, "asked", PUSH)
@@ -73,8 +115,6 @@ def test_while_the_hook_waits_an_answer_goes_to_the_hook(world: World, tmp_path:
 
 
 def test_a_dialog_user_just_answered_offers_no_restart_while_the_session_listing_still_shows_it(world: World, tmp_path: Path) -> None:
-    # Feedback 157 (session c669ba61, 2026-10-12): the user allowed request 127 at 03:39:19; the session listing still
-    # showed the dialog, so a Restart card came up, and Restart 13 s later was refused with 409.
     world.cache.sessions = [dialog_now(tmp_path)]
     asked = report(world, "asked", PUSH)
     assert answer(world, asked["id"], "allow", {"rule": None, "list": None}).status_code == 200
@@ -146,4 +186,17 @@ def test_a_restart_that_fails_leaves_the_answer_recorded_and_says_why(world: Wor
     response = answer(world, asked["id"], "allow", {"rule": None, "list": None})
     assert response.status_code == 200, response.text
     failed = world.client.get(f"/api/messages/{response.json()['message_id']}").json()
-    assert failed["state"] == "failed" and "still ran" in failed["detail"]
+    assert failed["state"] == "failed" and "was still running" in failed["detail"]
+
+
+def test_the_call_made_again_from_another_folder_still_asks(world: World, tmp_path: Path) -> None:
+    session = dialog_now(tmp_path)
+    world.cache.sessions = [session]
+    asked = report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/staging")
+    hook_gives_up(world, asked)
+    restarts_on_answer(world, session)
+    response = answer(world, asked["id"], "allow", {"rule": None, "list": None})
+    assert response.status_code == 200, response.text
+    # The same words in another folder are another call: the user's allow does not cover it.
+    assert report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/prod")["state"] == "open"
+    assert report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/staging")["state"] == "allowed"

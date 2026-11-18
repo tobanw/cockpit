@@ -10,9 +10,7 @@ endpoint, under the `cedar_ember` key:
 
 Cockpit asks the same endpoint with the access token the account's folder holds, as Claude Code does, and
 sends the headers Claude Code sends, with the installed release in the User-Agent (headers): without them the
-endpoint answers `"eligible": false, "ineligible_reason": "surface"`, which Cockpit logs as an error. Since
-2026-10-19 a User-Agent without the release gets that answer. Cockpit never
-renews that token; Claude Code does whenever a session runs on the account. While it is expired the
+endpoint answers `"eligible": false, "ineligible_reason": "surface"`, which Cockpit logs as an error. Cockpit leaves token renewal to Claude Code; Claude Code does whenever a session runs on the account. While it is expired the
 account keeps its last answer. Answers are kept by the address the folder is signed in with, so a folder
 signed in with another address starts with none. Only the token is read from the sign-in file, and it is
 neither logged nor shown.
@@ -20,12 +18,22 @@ neither logged nor shown.
 The same answer holds the account's windows (`"five_hour": {"utilization", "resets_at"}`, and `seven_day`).
 The status line saves them only while a session runs on the account, so without this reading an account no
 session runs on would keep its last session's numbers (usage.latest).
+
+Beside the week all models share, the answer lists a weekly limit that counts one model's use alone (in November
+2026, Fable's), in its `limits` list:
+
+    {"kind": "weekly_scoped", "percent": <0 to 100>, "resets_at": "<ISO time>",
+     "scope": {"model": {"display_name": "Fable"}}, ...}
+
+The status line reports none of these, so this reading is their only source (model_limits).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -48,6 +56,8 @@ _known: dict[str, dict[str, Any]] = {}
 # Signed-in address to its last windows, in the status line's shape (usage.py):
 # {"rate_limits": {"five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}}, "captured_at": <unix seconds>}.
 _readings: dict[str, dict[str, Any]] = {}
+# Signed-in address to its last one-model weekly limits, in the shape model_limits gives.
+_model_limits: dict[str, list[dict[str, Any]]] = {}
 
 
 def known(address: str) -> dict[str, Any] | None:
@@ -60,6 +70,13 @@ def reading(address: str) -> dict[str, Any] | None:
     """The windows last read for the account signed in with `address`, or None before the first reading."""
     with _lock:
         return _readings.get(address)
+
+
+def model_limits_of(address: str) -> list[dict[str, Any]]:
+    """The one-model weekly limits last read for the account signed in with `address`, in the shape model_limits
+    gives; none before the first reading."""
+    with _lock:
+        return _model_limits.get(address, [])
 
 
 def expiring(address: str, now: datetime) -> float | None:
@@ -110,31 +127,53 @@ def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:
             log.exception("listing the signed-in Claude accounts for their usage failed")
             listed = []
         for account, address in listed:
-            now = datetime.now(UTC)
             try:
-                body = fetch(account, now)
+                refresh(account, address, signed_in, datetime.now(UTC))
             except Exception:
                 log.exception("reading the %s Claude account's usage failed", account.name)
-                continue
-            if body is None:
-                continue
-            banked, windows_now = parse(body.get("cedar_ember"), now), windows(body, now)
-            with _lock:
-                if banked is not None:
-                    _known[address] = banked
-                if windows_now is not None:
-                    _readings[address] = windows_now
         time.sleep(EVERY_SECONDS)
+
+
+def refresh(account: Account, address: str, signed_in: Callable[[], list[tuple[Account, str]]], now: datetime) -> None:
+    """Read the account's resets and windows and keep them under `address`, the address it was listed with, if the
+    folder is still signed in with it once the answer is in: a sign-in with another address in between would file
+    that address's answer under this one (CODEX-267), as Codex's reading checks too (codex.AccountIndex.ask)."""
+    body = fetch(account, now)
+    if body is None:
+        return
+    if {each.name: again for each, again in signed_in()}.get(account.name) != address:
+        log.info("the %s Claude account was signed in again while its usage was read; the next reading counts",
+                 account.name)
+        return
+    banked, windows_now, by_model = parse(body.get("cedar_ember"), now), windows(body, now), model_limits(body)
+    with _lock:
+        if banked is not None:
+            _known[address] = banked
+        if windows_now is not None:
+            _readings[address] = windows_now
+        if by_model is not None:
+            _model_limits[address] = by_model
 
 
 def fetch(account: Account, now: datetime) -> dict[str, Any] | None:
     """The account's answer from the usage endpoint now, or None, logged, while its access token has expired or
     the endpoint fails."""
     try:
-        oauth = json.loads((account.folder / ".credentials.json").read_text())["claudeAiOauth"]
+        try:
+            credentials = (account.folder / ".credentials.json").read_text()
+        except FileNotFoundError:
+            # Claude Code keeps the default folder's login in the macOS Keychain under this name; another folder's
+            # login sits under a name of its own, so it stays unknown here.
+            if sys.platform != "darwin" or not account.default:
+                raise
+            credentials = subprocess.run(
+                ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=3,
+            ).stdout
+        oauth = json.loads(credentials)["claudeAiOauth"]
         token, expires = oauth["accessToken"], oauth["expiresAt"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        # The type only: a decode error's text quotes the file's bytes, which hold the tokens.
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        # Only the error type is logged because file and command errors can contain tokens.
         log.error("reading the %s Claude account's access token failed: %s", account.name, type(exc).__name__)
         return None
     if expires / 1000 <= now.timestamp():
@@ -197,4 +236,26 @@ def windows(body: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         return {"rate_limits": rate_limits, "captured_at": now.timestamp()}
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         log.error("Claude's usage windows have an unexpected shape: %r", exc)
+        return None
+
+
+def model_limits(body: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The answer's weekly limits that count one model's use alone: the `limits` entries of kind `weekly_scoped`
+    with a model in their scope, as [{"model": <its display name>, "reported": {used_percentage, resets_at}}].
+    `reported` is in the status line's shape, and None for a limit the answer gives no use or reset time for. An
+    answer without the list has none. None, logged, for a shape Cockpit cannot read."""
+    try:
+        found = []
+        for limit in body.get("limits") or []:
+            model = ((limit.get("scope") or {}).get("model") or {}).get("display_name")
+            if limit.get("kind") != "weekly_scoped" or not model:
+                continue
+            reported = None
+            if limit.get("percent") is not None and limit.get("resets_at") is not None:
+                resets_at = datetime.fromisoformat(limit["resets_at"]).timestamp()
+                reported = {"used_percentage": float(limit["percent"]), "resets_at": resets_at}
+            found.append({"model": str(model), "reported": reported})
+        return found
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        log.error("Claude's one-model weekly limits have an unexpected shape: %r", exc)
         return None

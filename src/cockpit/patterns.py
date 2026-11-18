@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
-from cockpit import db, page_errors, rank
+from cockpit import db, flashes, page_errors, rank, request_stats, server_logs
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 
@@ -26,9 +26,14 @@ REPEAT_AT = 3
 
 # Step event kinds as the summary labels them, in display order.
 STEP_OUTCOMES = (
-    "created", "done", "closed by agents", "dismissed", "withdrawn", "reopened", "snoozed", "handed off",
+    "created", "done", "closed by agents", "dismissed", "withdrawn", "reopened", "snoozed", "taken to the top",
+    "handed off",
 )
+# The step actions the summary counts, by the outcome each counts as. The rest, such as an edit, a check, pressing
+# Run or Allow, or an agent giving a step back, have no column and are not counted.
 _ACTION_OUTCOME = {
+    "created": "created",
+    "done": "done",
     "dismiss": "dismissed",
     "withdraw": "withdrawn",
     "reopen": "reopened",
@@ -85,16 +90,13 @@ def need_kind(need: str) -> str:
 
 
 def _outcome(event: dict[str, Any]) -> str | None:
+    """The outcome a step event counts as, or None for an action the summary does not count."""
     action = event["kind"].removeprefix("step.")
-    if action in ("updated", "checked", "yield"):
-        return None
     # "done" and "dismissed" are the user's own closes; an agent's or Cockpit's close of either kind is one
     # count, so a sweeper reading "dismissed by the user" never sees an agent's clean-up as the user's verdict.
     if action in ("done", "dismiss") and event["actor"] != "user":
         return "closed by agents"
-    if action == "done":
-        return "done"
-    return _ACTION_OUTCOME.get(action, action)
+    return _ACTION_OUTCOME.get(action)
 
 
 def _sweeps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -124,7 +126,6 @@ def _sweeps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "minutes_to_first_step": round((puts[0] - start_at).total_seconds() / 60) if puts else None,  # ty: ignore[unsupported-operator]
                 "minutes_to_third_step": round((third - start_at).total_seconds() / 60) if third else None,  # ty: ignore[unsupported-operator]
                 "error": end["data"]["error"] if end else "not finished",
-                # Sweeps finished before 2026-10-04 recorded no summary.
                 "summary": end["data"].get("summary", "") if end else "",
             }
         )
@@ -141,8 +142,12 @@ FULL_SWEEP_HOURS = 3
 
 
 def sweep_kind(summary: str) -> str:
-    """A finished sweep's kind, from its summary's first word: "full", "fill" or "light"."""
-    return "full" if summary.startswith("Full") else "fill" if summary.startswith("Fill") else "light"
+    """A finished sweep's kind, from its summary's first word: "full", "fill", "reorder" or "light"."""
+    if summary.startswith("Full"):
+        return "full"
+    if summary.startswith("Fill"):
+        return "fill"
+    return "reorder" if summary.startswith("Reorder") else "light"
 
 
 def full_sweep_due(conn: sqlite3.Connection, now: datetime) -> bool:
@@ -157,10 +162,10 @@ def full_sweep_due(conn: sqlite3.Connection, now: datetime) -> bool:
 
 def sweep_times(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, dict[str, int] | None]:
     """How long sweeps took over the last `days` by kind, from `cockpit sweep start` to its finish, so slow ones show
-    (SPEC SWEEP-16). The kind is the summary's first word ("Full:", "Fill:", else light). A sweep that failed or has
+    (SPEC SWEEP-16). The kind is the summary's first word ("Full", "Fill", "Reorder", else light). A sweep that failed or has
     not finished is left out."""
     started: dict[str, datetime] = {}
-    seconds: dict[str, list[int]] = {"full": [], "light": [], "fill": []}
+    seconds: dict[str, list[int]] = {"full": [], "light": [], "fill": [], "reorder": []}
     since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for event in conn.execute(
         # By time, so the events_at index serves it rather than a scan of the whole log.
@@ -225,6 +230,35 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
     open_errors = page_errors.open_count(conn)
     if open_errors:
         repeats.append(f"{open_errors} errors on Cockpit's pages that no session has taken: `cockpit errors list`")
+    # Cards that went before the user could read them (PERM-24): each one is worth a look.
+    flashed = flashes.listing(conn, days, now)
+    if flashed:
+        repeats.append(
+            f"{len(flashed)} cards left {user_name()}'s page within a minute of showing: `cockpit flashes --days {days}`"
+        )
+    # The server's errors are page errors above; its warnings are conditions, worth a look when they pile up.
+    logged = server_logs.report(conn, days, now)
+    if logged["totals"]["WARNING"] >= REPEAT_AT:
+        repeats.append(
+            f"{logged['totals']['WARNING']} warnings of {logged['kinds']} kinds in the server's log: "
+            f"`cockpit logs --days {days}`"
+        )
+    answered = request_stats.report(conn, days, now)
+    if answered["failed"]:
+        repeats.append(f"{answered['failed']} requests failed with a server error: `cockpit requests --days {days}`")
+    if answered["slow"] >= REPEAT_AT:
+        repeats.append(
+            f"{answered['slow']} requests took over {request_stats.SLOW_MS // 1000} s: `cockpit requests --days {days}`"
+        )
+    # The same refusal again and again: the skill or the page leads callers to a write Cockpit then refuses.
+    refusals = Counter(
+        (event["actor"] == "user", event["data"]["method"], event["data"]["route"], event["data"]["detail"][:120])
+        for event in events if event["kind"] == "request.refused"
+    )
+    for (by_user, method, route, detail), count in refusals.most_common():
+        if count >= REPEAT_AT:
+            who = user_name() if by_user else "agents"
+            repeats.append(f"{count} writes by {who} to {method} {route} refused: {detail}")
     if len(feedback) >= REPEAT_AT:
         repeats.append(f"{len(feedback)} pieces of feedback from {user_name()}: read them together for a common thread")
 

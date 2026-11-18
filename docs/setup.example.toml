@@ -1,66 +1,68 @@
-# Cockpit's setup for one install (SPEC SCOPE-5). Copy it to ~/.config/cockpit/setup.toml,
-# fill in every key, and keep it private (chmod 600). Cockpit stops at start with an error
-# that names a key that is missing or wrong. Paths are absolute or start with ~/.
+# Example local setup. Prefer `cockpit setup --local --provider codex` to generate
+# paths for your checkout. If using this file, copy it to
+# ~/.config/cockpit/setup.toml, adjust paths and keep it private (chmod 600).
+# Paths must be absolute or begin with ~/.
 
-# What the page and the messages to sessions call you.
-name = "Ana"
+name = "Sam"
+# Local mode requires an address-shaped identifier; it sends no email.
+# For Google mode, use the Google account allowed to sign in.
+email = "sam@localhost"
+origin = "http://127.0.0.1:8790"
+auth_mode = "local"
+providers = ["codex"] # ["claude"] or ["claude", "codex"] also work
+default_provider = "codex"
+codex_command = "codex" # executable name or absolute path; uses existing login; models come from SESSION_OPTIONS
 
-# The one Google account that may sign in on the page. A Google Workspace address signs in
-# under its domain; a gmail.com address signs in as a personal account.
-email = "ana@example.com"
-
-# The page's address as your browser reaches it: https://, no trailing slash. The Google
-# OAuth client allows <origin>/auth/google/callback as its redirect URI.
-origin = "https://cockpit.example.com"
-
-# Defaults preserve existing Google/Claude installs. For local hosting, use
-# `cockpit setup --local --provider codex` instead of filling this file by hand.
-auth_mode = "google" # "local" requires http://127.0.0.1:8790 or http://localhost:8790
-providers = ["claude"] # ["codex"] or ["claude", "codex"] also work
-default_provider = "claude"
-codex_command = "codex" # executable name or absolute path; uses the CLI's existing login/model
-# Optional override for Claude's socket directory (for a custom runtime directory).
-# Linux defaults to $XDG_RUNTIME_DIR/cc-socks or /run/user/<uid>/cc-socks;
-# macOS defaults to /tmp/cc-socks-<uid>.
+# Optional Claude socket directory override. Empty uses the platform default.
 claude_sockets_dir = ""
 
-# The folder that holds your checkouts. New sessions start in it or in a checkout under it,
-# and the sweep session runs in it.
+# Folder of checkouts offered to new sessions; the sweeper runs here.
 checkouts = "~/dev"
-
-# The checkout whose docs/SPEC.md the spec page shows and commits to.
+# Checkout whose docs/SPEC.md the spec page reads and edits.
 spec_repo = "~/dev/cockpit"
+# Bundled skills: one directory per skill, each containing SKILL.md.
+# The Skills page commits and pushes edits to skills_branch in skills_repo.
+skills_repo = "~/dev/cockpit"
+skills_folder = "src/cockpit/skills"
+skills_branch = "main"
 
-# The checkout every session on this machine loads your skills from; the skills page edits
-# them there. skills_folder holds a folder per skill with its SKILL.md; an edit pulls
-# skills_branch first and pushes its commit to it.
-skills_repo = "~/dev/agent-skills"
-skills_folder = "skills/ana"
-skills_branch = "ana/skills"
+# Optional branch that `cockpit deploy` installs before it restarts the service: the macOS
+# LaunchAgent, or on Linux the systemd user service in ~/.config/systemd/user/cockpit.service.
+# Omit or leave empty to disable that command. This branch must match the checkout.
+# deploy_branch = "main"
 
-# Optional, for a local install: the branch of spec_repo that `cockpit deploy` installs into the
-# service and pushes, e.g. your long-lived personal branch. Leave it out to turn deploy off.
-# deploy_branch = "ana-main"
+# Optional: Claude accounts taken out of use for good, by name. New work stops going to them, the page stops
+# mentioning them, and their stopped sessions resume on the default account.
+# retired_accounts = ["spare"]
 
-# The gcloud whose sign-in the page checks and renews.
-# An empty string disables this integration on machines that do not use gcloud.
-gcloud = "/usr/bin/gcloud"
-
-# The command a terminal on your computer runs to open a session; {session} stands for the
-# session's id. `cockpit attach` shows the session in your tmux: in the window it opened for
-# that session before, or in a new window that starts in the checkouts folder. On the same
-# computer:
+# Command for opening a Claude session in your terminal. {session} is its ID.
 attach = "cockpit attach {session}"
-# On a remote machine over SSH, through a login shell: a command over SSH runs without your
-# login's PATH, so it would find neither `cockpit` nor the `claude` that `cockpit attach` runs.
-# attach = "ssh -t devbox \"bash -lc 'cockpit attach {session}'\""
-# Over gcloud and IAP, signing in to gcloud first when its token needs it, as the sshdev helper
-# does (docs/DEVBOX.md): the token check reads no terminal, so a sign-in that needs reauthentication
-# fails it and `gcloud auth login` opens the browser, in place of a password prompt. A login zsh
-# finds gcloud on a Mac.
-# attach = "/bin/zsh -lc \"gcloud auth print-access-token </dev/null >/dev/null 2>&1 || gcloud auth login || { echo 'gcloud sign-in failed; press Return to close.'; read -r; exit 1; }; exec gcloud compute ssh your-devbox --project your-devbox-project --zone us-east1-b --tunnel-through-iap --command \\\"bash -lc 'cockpit attach {session}'\\\" -- -t\""
+# Remote example, if you configured an SSH host named workstation:
+# attach = "ssh -t workstation \"bash -lc 'cockpit attach {session}'\""
 
-# Your timezone, as a tz database name such as Europe/Berlin or America/New_York: the
-# morning briefing on your team is ready at 07:00 there. Cockpit asks who your team is
-# the first time you open it.
-timezone = "Europe/Berlin"
+# Timezone for displayed times and optional collaborator briefings.
+timezone = "UTC"
+
+# Optional usage horizon per account. Empty uses each account's normal reset.
+last_use = {}
+
+# For HTTPS hosting, replace these three values above:
+# auth_mode = "google"
+# email = "sam@example.com"
+# origin = "https://cockpit.example.com"
+# Create a Google OAuth web application client with redirect URI
+# <origin>/auth/google/callback. Store its JSON privately at
+# ~/.config/cockpit/google-oauth-client.json (chmod 600).
+#
+# To let the user make pages public, give those pages an address of their own,
+# a different host from origin. Leaving this out keeps every page private.
+# docs/TECH.md says what its reverse proxy site should hold.
+# public_origin = "https://pages.example.com"
+
+# A second machine that runs the slow commands sessions hand to `cockpit-offload`, such as full test suites, so this
+# machine's cores stay with the sessions. It needs the same user and home folder, and this machine's tools at the
+# same paths: scripts/offload-host.sh HOST copies them. host is a host name from ~/.ssh/config; repos are the main
+# checkouts whose commands may go there, each with all its worktrees. Leave this table out to run everything here.
+# [offload]
+# host = "build-box"
+# repos = ["~/dev/cockpit"]

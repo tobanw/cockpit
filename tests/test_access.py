@@ -14,7 +14,7 @@ from tests.conftest import COOKIE_KEY, EMAIL, ORIGIN, TOKEN, World
 GOOD_CLAIMS = {
     "iss": "https://accounts.google.com",
     "aud": "client-id",
-    "exp": time.time() + 600,
+    "exp": 4102444800,  # 2100-01-01, so the token outlives any test run
     "email_verified": True,
     "hd": "example.com",
     "email": "sam@example.com",
@@ -38,6 +38,22 @@ def test_editor_styles_have_a_fresh_nonce_without_allowing_inline_scripts(world:
     assert nonces[0] != nonces[1]
 
 
+def test_the_main_page_names_its_files_with_the_build_so_a_reload_asks_for_none_it_has(world: World) -> None:
+    # UI-39: a reload revalidated every stylesheet and script; now each carries the build version and a tag of
+    # this server process, and is kept.
+    page = world.client.get("/").text
+    version = world.client.get("/api/state").json()["version"]
+    files = re.findall(r'(?:href|src)="(/static/[^"]+)"', page)
+    tag = files[0].split("?v=")[1]
+    assert tag.startswith(f"{version}-") and all(file.endswith(f"?v={tag}") for file in files)
+    assert files.index(f"/static/boot.js?v={tag}") < files.index(f"/static/style.css?v={tag}")
+    kept = world.client.get(f"/static/app.js?v={tag}")
+    assert kept.status_code == 200 and kept.headers["cache-control"] == "public, max-age=31536000, immutable"
+    # Any other name, this build's from an earlier process among them, is asked again each time.
+    assert world.client.get(f"/static/app.js?v={version}").headers["cache-control"] == "no-cache"
+    assert world.client.get("/static/app.js").headers["cache-control"] == "no-cache"
+
+
 def id_token(claims: dict) -> str:
     payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
     return f"header.{payload}.signature"
@@ -48,7 +64,7 @@ def test_admitted_only_for_the_setup_account() -> None:
     assert auth.admitted(GOOD_CLAIMS, "client-id", now, EMAIL)
     assert auth.admitted(GOOD_CLAIMS | {"email": "Sam@Example.com"}, "client-id", now, EMAIL)
     for change in (
-        {"email": "ben@example.com"},
+        {"email": "alex@example.com"},
         {"email_verified": False},
         {"aud": "someone-else"},
         {"exp": now - 1},
@@ -96,7 +112,8 @@ def test_unauthenticated_page_redirects_and_api_401(anonymous: TestClient) -> No
 
 def test_every_page_has_the_look_and_its_marks() -> None:
     # A page without these shows the bare base rules, or blank marks (UI-29, UI-34).
-    pages = sorted(STATIC_DIR.glob("*.html"))
+    # The emergency page keeps a look of its own, so it still works when these shared files break (SESSION-21).
+    pages = sorted(page for page in STATIC_DIR.glob("*.html") if page.name != "emergency.html")
     assert pages
     for page in pages:
         text = page.read_text()
@@ -142,7 +159,7 @@ def test_callback_rejects_other_account(anonymous: TestClient, world: World) -> 
 def test_browser_writes_need_cockpit_origin(world: World) -> None:
     body = {"key": "note:a", "title": "A"}
     assert world.client.put("/api/items", json=body).status_code == 403
-    assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.sslip.io"}).status_code == 403
+    assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.example.test"}).status_code == 403
     assert world.client.put("/api/items", json=body, headers=world.user()).status_code == 200
     assert world.client.post("/auth/sign-out").status_code == 403
 

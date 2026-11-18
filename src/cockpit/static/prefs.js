@@ -19,7 +19,7 @@
   vim.className = "vim-setting";
   vim.setAttribute("role", "switch");
   vim.setAttribute("aria-label", "Vim editing");
-  vim.title = "Vim editing for session prompts and replies. Saved in this browser.";
+  vim.title = "Vim keys in reply boxes, in this browser";
   const state = span("when", "");
   vim.append(span("menu-label", "Vim editing"), state);
   const show = () => {

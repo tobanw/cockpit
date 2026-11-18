@@ -1,11 +1,12 @@
 // Every control the user presses on the main page changes the page at once, before the server answers.
 //
-// Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/
+// Starts serve_slow.py (this checkout's Cockpit on a synthetic database, every non-GET /api/
 // request held 2 s), seeds fresh items, steps and permission requests through the agent API, signs
 // in with the harness's cookie, and presses each control. A control passes when the change it should
 // make (the step leaves, Next up changes, a toast says what happened, Update shows busy, ...) is on
 // the page within LIMIT_MS of the click. With the server held for 2 s, a change that waits for the
-// server shows up after about 2000 ms and fails.
+// server shows up after about 2000 ms and fails. A change after SLOW_MS passes and is marked slow: the page's
+// redraw on the synthetic data takes about 300 ms on a loaded host.
 //
 // Usage, from the checkout: node tests/browser/instant_update.cjs
 // See tests/browser/README.md for what it needs.
@@ -14,16 +15,17 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = require("path").join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = require("path").join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
-const LIMIT_MS = 300;
+const LIMIT_MS = 1000;
+const SLOW_MS = 300;
 // How long to watch for a late change, so a failure says how late it came.
 const WATCH_MS = 3500;
 // The fake sessions serve_slow.py lists (tests/conftest.py): SESSION_B is working.
@@ -47,7 +49,7 @@ function pageHelpers() {
       if (!group) return "queue";
       const name = group.querySelector(":scope > summary .group-name");
       const words = name && name.firstChild ? name.firstChild.textContent : "";
-      if (words === "Ready next") return "ready";
+      if (words === "Waiting next") return "ready";
       if (words === "Snoozed") return "snoozed";
     }
     return null;
@@ -101,7 +103,7 @@ function pageHelpers() {
 }
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-instant-"));
+  const work = workFolder("cockpit-instant-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_slow.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   try {
@@ -146,36 +148,36 @@ async function seed(info, work) {
   const user = (method, url, body) => call(info.origin,
     { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" }, method, url, body);
   const run = Date.now();
-  const names = ["reorder", "timer", "start", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow",
+  const names = ["reorder", "timer", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow",
     "complete", "redo", "closing", "close"];
-  // The copied database's open steps are snoozed, so this run's steps take the user's places.
-  const copied = await user("GET", "/api/state");
-  await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
-  await Promise.all(names.map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
+  // The fixture database's open steps are snoozed, so this run's steps take the user's places.
+  const initial = await user("GET", "/api/state");
+  await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  // The rival's item gets its step only in the Resorted press.
+  await Promise.all([...names, "rival"].map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
   const extra = {
-    timer: { body: "Instant test body: the overlay over it is the timer's play." },
-    start: { body: "Instant test body: the content Start this step shows." },
-    run: { command: { run: "true", cwd: work } },
+    timer: { body: "Instant test body: its card's clock has the timer's play." },
+    run: { command: { run: "true", cwd: work, explain: "Does nothing." } },
     allow: { permission: { list: "allow", rule: `Bash(echo instant-${run}:*)` } },
     closing: { answers: [{ text: "I've sent it myself; close", closes: true }, "Change it"] },
   };
   const steps = {};
   const put = async (name) => {
     const answer = await agent("POST", "/api/steps", {
-      item_key: `note:instant-${run}-${name}`, need: `instant-${name}-${run}`, ask: `Instant test: ${name}`, score: 100,
+      item_key: `note:instant-${run}-${name}`, need: `instant-${name}-${run}`, ask: `Instant test: ${name}`, score: name === "reorder" ? 99 : 50,
       answers: ["Works", "Change it"], session_id: SESSION_B, ...(extra[name] || {}),
     });
     steps[name] = answer.step.id;
   };
-  // "reorder" first, so it is the oldest of equal ranks and Next up, with its timer running as on a
-  // step the user is on (NEXT-16).
+  // "reorder" ranks first and is Next up, with its timer running as on a step the user is on (NEXT-16).
   await put("reorder");
   await user("POST", `/api/steps/${steps.reorder}/timer/start`);
   await Promise.all(names.slice(1).map(put));
   // A second open step on these items, so their key is Done or Archive, not the last step's finish panel (CONTROL-15).
+  // It is a permission ask: an item shows one card at a time (SPEC NEXT-55), and a permission ask is not a card.
   await Promise.all(["archive", "undo"].map((name) => agent("POST", "/api/steps", {
     item_key: `note:instant-${run}-${name}`, need: `instant-${name}-other-${run}`, ask: `Instant test: ${name}, other step`, score: 1,
-    session_id: SESSION_B,
+    session_id: SESSION_B, permission: { list: "allow", rule: `Bash(echo instant-${name}-other-${run}:*)` },
   })));
   const requests = {};
   await Promise.all(["allow", "deny"].map(async (name) => {
@@ -212,7 +214,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   page.on("request", (request) => note("ask", request));
   page.on("response", (response) => note("answer", response.request()));
   const trafficTail = () => traffic.slice(-8).map(({ at, line }) => `${at - Date.now()} ms ${line}`).join(" | ");
-  await page.goto(`${info.origin}/`);
+  await page.goto(`${info.origin}/classic`);
   await page.waitForSelector("#next .card, #next .empty, #queue .row", { timeout: 15e3 });
 
   const results = [];
@@ -232,6 +234,23 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   // Records whether the server, too, has the step in the user's queue or ready next within 8 s. An undo's
   // request goes only once the request it undoes was answered, so it can still be on its way.
+  async function serverClosed(name, id) {
+    const start = Date.now();
+    let where = null;
+    while (Date.now() - start < 8e3) {
+      where = await page.evaluate(async (stepId) => {
+        const state = await (await fetch("/api/state")).json();
+        return ["queue", "ready_next", "snoozed", "with_agents"].find((list) => state[list].some((step) => step.id === stepId)) || "closed";
+      }, id);
+      if (where === "closed") {
+        record({ name, verdict: "pass", note: `${Date.now() - start} ms after the writes had settled` });
+        return;
+      }
+      await sleep(250);
+    }
+    record({ name, verdict: "fail", note: `the step is still in ${where}` });
+  }
+
   async function serverHasBack(name, id) {
     const start = Date.now();
     let where = null;
@@ -268,7 +287,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
     if (probe.clickAt === null) { record({ name, verdict: "error", note: "the click did not reach the page" }); return; }
     const ms = probe.effectAt === null ? null : Math.round(probe.effectAt - probe.clickAt);
     const firstChange = probe.mutationAt === null ? null : Math.round(probe.mutationAt - probe.clickAt);
-    record({ name, verdict: ms !== null && ms <= LIMIT_MS ? "pass" : "fail", ms, firstChange, note: probe.error || "" });
+    const slow = ms !== null && ms > SLOW_MS && ms <= LIMIT_MS ? `slow: over ${SLOW_MS} ms` : "";
+    record({ name, verdict: ms !== null && ms <= LIMIT_MS ? "pass" : "fail", ms, firstChange, note: probe.error || slow });
   }
 
   // Runs one control's preparation and press; a control that cannot be reached is an error, not a stop.
@@ -281,8 +301,15 @@ async function pressAll(browser, info, { run, steps, requests }) {
   }
 
   async function openGroup(words) {
-    // With agents and Closed are below the queue (VIEW-18); the rest are the queue's.
-    const summary = page.locator(`${["With agents", "Closed"].includes(words) ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
+    // Busy and Finished this week are below the queue (VIEW-18, VIEW-27); the rest are the queue's.
+    const summary = page.locator(`${["Busy", "Finished this week"].includes(words) ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
+    if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click();
+  }
+
+  // The steps closed in the last day, folded at the end of Finished this week (VIEW-20).
+  async function openClosedSteps() {
+    await openGroup("Finished this week");
+    const summary = page.locator("#work details.closed-steps > summary").first();
     if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click();
   }
 
@@ -296,7 +323,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
         throw new Error(`step ${id} is not on the page (${await whereIs(id)}; traffic: ${trafficTail()})`);
       }
       if (where === "agents") throw new Error(`step ${id} is under You handed these`);
-      if (where === "ready") await openGroup("Ready next");
+      if (where === "ready") await openGroup("Waiting next");
       if (where === "snoozed") await openGroup("Snoozed");
       const row = page.locator(`#queue .row[data-step="${id}"]`).first();
       if (!(await row.evaluate((el) => el.classList.contains("open")))) {
@@ -337,10 +364,10 @@ async function pressAll(browser, info, { run, steps, requests }) {
     }, id);
   }
 
-  async function menuEntry(cardEl, menu, words) {
-    await cardEl.locator(`.actions details.menu.${menu} > summary`).click();
-    const entries = cardEl.locator(`.actions details.menu.${menu} .menu-list button`);
-    return words ? entries.filter({ hasText: words }).first() : entries.first();
+  // An entry of the card's ⋯ menu (VIEW-29), which the press opens first.
+  async function menuEntry(cardEl, words) {
+    await cardEl.locator("details.step-menu > summary").first().click();
+    return cardEl.locator("details.step-menu .menu-list button").filter({ hasText: words }).first();
   }
 
   async function openRequest(id) {
@@ -359,50 +386,42 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   const gone = (id) => `window.__place(${id}) === null`;
 
-  // Reorder (NEXT-16): the step the user is on keeps its place when its rank drops, and shows Reorder;
-  // a press puts it in its ranked place and Next up shows the highest-ranked step.
-  await control("Reorder", async () => {
-    await call(info.origin, AGENT, "PUT", "/api/items", { key: `note:instant-${run}-reorder`, priority: "low" });
-    const button = `#next [data-step="${steps.reorder}"] .reorder`;
+  // Resorted (NEXT-16): the step the user is on keeps its place when another step ranks above it, and shows
+  // Resorted; a press puts it in its ranked place and Next up shows the highest-ranked step. The queue goes by the
+  // sweeper's score (RANK-18): a new step scores above it, and enough above the others to take a place. The new step
+  // is on an item of its own, as an item shows one card at a time (SPEC NEXT-55).
+  await control("Resorted", async () => {
+    await call(info.origin, AGENT, "POST", "/api/steps", {
+      item_key: `note:instant-${run}-rival`, need: `instant-rival-${run}`, ask: "Instant test: rival", score: 100, session_id: SESSION_B,
+    });
+    // The Resorted key sits on the card's top edge, before the card in #next.
+    const button = "#next .resorted-pin .reorder";
     await page.waitForSelector(button, { timeout: 15e3 });
-    await press("Reorder", page.locator(button),
+    await press("Resorted", page.locator(button),
       `window.__order()[0] !== ${steps.reorder} && window.__place(${steps.reorder}) === "queue"`, {});
   });
   await settle();
 
-  // Timer: play on the card's overlay and pause on the card, then pause from the header chip, which then
-  // turns into the paused chip (TRACK-6).
-  await control("Timer: play (step overlay)", async () => {
+  // Timer: Start the timer in the card's ⋯ menu. The timer has no Pause (VIEW-29); the page stops it itself afterwards.
+  await control("Timer: play (step card)", async () => {
     const el = await card(steps.timer);
-    await press("Timer: play (step overlay)", el.locator(".veiled .veil-play"),
-      `window.__live('[data-step="${steps.timer}"] .step-timer.running').length > 0`, {});
+    await el.locator(".step-menu > summary").first().click();
+    await press("Timer: play (step card)", el.locator('.step-menu [data-timer="start"]').first(),
+      `window.__live('[data-step="${steps.timer}"].on-clock').length > 0`, {});
   });
   await settle();
-  await control("Timer: pause (step card)", async () => {
-    const el = await card(steps.timer);
-    await press("Timer: pause (step card)", el.locator(".step-timer.running .timer-button"),
-      `window.__live('[data-step="${steps.timer}"] .step-timer.running').length === 0 && window.__live('[data-step="${steps.timer}"] .veiled').length > 0`, {});
-  });
-  await settle();
-  await control("Timer: pause (header chip)", async () => {
-    const el = await card(steps.timer);
-    await el.locator(".veiled .veil-play").click();
-    await settle();
-    await press("Timer: pause (header chip)", page.locator("#timer .timer-button"), "!document.querySelector('#timer .timer-chip:not(.paused)')", {});
-  });
+  await page.evaluate((id) => setTimer(id, false), steps.timer);
   await settle();
 
-  await control("Start this step", async () => {
-    const el = await card(steps.start);
-    await press("Start this step", el.locator(".veiled .veil-play"),
-      `window.__live('[data-step="${steps.start}"] .prose.body').length > 0 && window.__live('[data-step="${steps.start}"] .veiled').length === 0`, {});
-  });
-  await settle();
-
-  await control("Priority tag (raise)", async () => {
+  // The priority sits in the step's ⋯ menu.
+  await control("Priority (menu)", async () => {
     const el = await card(steps.timer);
-    await press("Priority tag (raise)", el.locator("button.prio").first(),
-      `window.__live('[data-step="${steps.timer}"] button.prio.prio-low').length > 0`, {});
+    await el.locator(".step-menu > summary").first().click();
+    const opener = el.locator(".step-menu .menu-opens[data-priority]").first();
+    const before = await opener.getAttribute("data-priority");
+    await opener.click();
+    await press("Priority (menu)", el.locator(".step-menu [role=menuitemradio][aria-checked=false]").first(),
+      `window.__live('[data-step="${steps.timer}"] .step-menu [data-priority]:not([data-priority="${before}"])').length > 0`, {});
   });
   await settle();
 
@@ -413,16 +432,16 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
   // The answer goes to the working fake session, so it waits for the turn to end (MSG-3); the next poll
-  // shows it waiting with Send now.
-  await control("Send now (You handed these)", async () => {
-    await openGroup("With agents");
-    const waiting = `#work .with-agents li[data-step="${steps.answer}"] button[aria-label^="Send now"]`;
+  // shows it waiting with Interrupt and send.
+  await control("Interrupt and send (You handed these)", async () => {
+    await openGroup("Busy");
+    const waiting = `#work .with-agents li[data-step="${steps.answer}"] button.interrupt`;
     await page.locator(waiting).first().waitFor({ timeout: 12e3 });
-    await press("Send now (You handed these)", page.locator(waiting).first(), `window.__live('${waiting}').length === 0`, {});
+    await press("Interrupt and send (You handed these)", page.locator(waiting).first(), `window.__live('${waiting}').length === 0`, {});
   });
   await settle();
   await control("Take back (You handed these)", async () => {
-    await openGroup("With agents");
+    await openGroup("Busy");
     const button = page.locator(`#work .with-agents li[data-step="${steps.answer}"] button[aria-label^="Take back"]`).first();
     await press("Take back (You handed these)", button,
       `window.__place(${steps.answer}) !== "agents" && window.__place(${steps.answer}) !== null`, {});
@@ -432,7 +451,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await control("Send (step composer)", async () => {
     const el = await card(steps.send);
     await el.locator(`textarea[data-key="msg:step:${steps.send}"]`).fill(`Instant test reply ${run}`);
-    await press("Send (step composer)", el.locator(".composer:not(.feedback-box) button.send").first(),
+    await press("Send (step composer)", el.locator(".composer button.send").first(),
       `window.__place(${steps.send}) === "agents" && window.__toast()`, {});
     // The user presses the toast's Take back while the hand-off is still on its way.
     await press("Take back (toast, right after Send)", page.locator("#toast button", { hasText: "Take back" }),
@@ -448,7 +467,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
   await control("Reopen (Closed)", async () => {
-    await openGroup("Closed");
+    await openClosedSteps();
     const row = page.locator("#work .closed-list li").filter({ hasText: "Instant test: archive" }).first();
     await press("Reopen (Closed)", row.locator('button[aria-label^="Reopen"]'),
       `!window.__live("#work .closed-list li").some((li) => li.textContent.includes("Instant test: archive")) || window.__place(${steps.archive}) !== null`, {});
@@ -464,14 +483,14 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
   await serverHasBack("Undo reaches the server", steps.undo);
 
-  await control("Dismiss (More menu)", async () => {
+  await control("Dismiss (step menu)", async () => {
     const el = await card(steps.dismiss);
-    const entry = await menuEntry(el, "more", "Dismiss");
-    await press("Dismiss (More menu)", entry, `${gone(steps.dismiss)} && window.__toast()`, {});
+    const entry = await menuEntry(el, "Dismiss");
+    await press("Dismiss (step menu)", entry, `${gone(steps.dismiss)} && window.__toast()`, {});
   });
   await settle();
 
-  // Task done on the item's last step completes the item in one press (CONTROL-15, feedback 265).
+  // Task done on the item's last step completes the item in one press (CONTROL-15).
   await control("Task done", async () => {
     const el = await card(steps.complete);
     await press("Task done", el.locator(".actions button.task-done").first(), `${gone(steps.complete)} && window.__toast()`, {});
@@ -485,14 +504,17 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
   await serverHasBack("Undo of Task done reaches the server", steps.redo);
-  await control("Not done yet (finish panel)", async () => {
+  // Task done takes what the reply box holds as the user's last message: its key says so, one press completes the
+  // task, and the server takes the close.
+  await control("Task done + send (last message)", async () => {
     const el = await card(steps.redo);
-    await el.locator(".actions button.finish-more").first().click();
-    const panel = page.locator(`[data-step="${steps.redo}"] .finish-panel`).first();
-    await press("Not done yet (finish panel)", panel.locator("button.finish-later"),
-      `window.__live('[data-step="${steps.redo}"] .finish-panel').length === 0 && document.activeElement.matches('[data-key="msg:step:${steps.redo}"]')`, {});
+    await el.locator(`textarea[data-key="msg:step:${steps.redo}"]`).first().fill("Instant test: one last message");
+    const words = await el.locator(".actions button.task-done .label").first().textContent();
+    if (words !== "Task done + send") throw new Error(`the key reads ${JSON.stringify(words)}`);
+    await press("Task done + send (last message)", el.locator(".actions button.task-done").first(), `${gone(steps.redo)} && window.__toast()`, {});
   });
   await settle();
+  await serverClosed("Task done + send reaches the server", steps.redo);
 
   await control("Closing answer", async () => {
     const el = await card(steps.closing);
@@ -500,9 +522,9 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  await control("Close item (More menu)", async () => {
+  await control("Close task (step menu)", async () => {
     const el = await card(steps.close);
-    const entry = await menuEntry(el, "more", "Close item");
+    const entry = await menuEntry(el, "Close task");
     await press("Close item: open box", entry, `window.__live('[data-step="${steps.close}"] .close-box').length > 0`, {});
     const box = page.locator(`[data-step="${steps.close}"] .close-box`).first();
     await box.locator("textarea").fill("Instant test: not needed any more");
@@ -512,7 +534,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   await control("Snooze (menu time)", async () => {
     const el = await card(steps.snooze);
-    const entry = await menuEntry(el, "snooze", null);
+    await (await menuEntry(el, "Snooze")).click();
+    const entry = el.locator("details.step-menu .menu-choices button").first();
     await press("Snooze (menu time)", entry, `${gone(steps.snooze)} && window.__toast()`, {});
   });
   await settle();
@@ -530,19 +553,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await control("Unsnooze", async () => {
     const el = await card(steps.snooze);
-    await press("Unsnooze", el.locator(".actions button", { hasText: "Unsnooze" }).first(),
+    await press("Unsnooze", await menuEntry(el, "Unsnooze"),
       `window.__place(${steps.snooze}) !== "snoozed"`, {});
-  });
-  await settle();
-
-  await control("Feedback on a step: Send", async () => {
-    const el = await card(steps.feedback);
-    const entry = await menuEntry(el, "more", "Feedback on steps like this");
-    await press("Feedback on a step: open box", entry, `window.__live('[data-step="${steps.feedback}"] .feedback-box').length > 0`, {});
-    const box = page.locator(`[data-step="${steps.feedback}"] .feedback-box`).first();
-    await box.locator(`textarea[data-key="fb:step:${steps.feedback}"]`).fill(`Instant test feedback ${run}`);
-    await press("Feedback on a step: Send", box.locator("button.send"),
-      `window.__live('[data-step="${steps.feedback}"] .feedback-box').length === 0 && window.__toast()`, {});
   });
   await settle();
 
@@ -559,9 +571,9 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  await control("Allow (permission card)", async () => {
+  await control("Run (permission card)", async () => {
     const el = await openRequest(requests.allow);
-    await press("Allow (permission card)", el.locator(".actions button.primary", { hasText: "Allow" }).first(),
+    await press("Run (permission card)", el.locator(".actions button.primary", { hasText: "Run" }).first(),
       `!window.__live('#blocked [data-request="${requests.allow}"]').length`, {});
   });
   await settle();
@@ -580,40 +592,35 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
 
   await control("Feedback mode: Send", async () => {
-    await press("Feedback mode: button", page.locator("#feedback-mode"),
-      "document.body.classList.contains('picking') && !document.getElementById('pick-bar').hidden", {});
-    await press("Feedback mode: pick a part", page.locator("#feedback h2").first(), "!document.getElementById('pick-box').hidden", {});
+    await page.evaluate(() => startPicking("feedback"));
+    await page.waitForFunction(() => document.body.classList.contains("picking") && !document.getElementById("pick-bar").hidden);
+    await press("Feedback mode: pick a part", page.locator("#goals .goals-label").first(), "!document.getElementById('pick-box').hidden", {});
     await page.locator('#pick-box textarea[data-key="fb:pick"]').fill(`Instant test pick feedback ${run}`);
     await press("Feedback mode: Send", page.locator("#pick-box .actions button", { hasText: "Send" }),
       "document.getElementById('pick-box').hidden && window.__toast()", {});
   });
   await settle();
 
-  await control("Feedback on Cockpit: Send", async () => {
-    const box = page.locator("#feedback .quick-box");
-    await box.locator("textarea").fill(`Instant test general feedback ${run}`);
-    await press("Feedback on Cockpit: Send", box.locator("button.send"), 'window.__toast()', {});
-  });
-  await settle();
-
-  // A new goal goes on top of the list.
+  // Priorities are one line; Save in Priorities and inbox, which opens in the card's place, writes the list.
   const goal = `Instant test goal ${run}`;
-  const goalRows = "window.__live('#goals li[data-goal]')";
-  await control("Priorities: Add", async () => {
-    const box = page.locator("#goals .quick-box");
-    await box.locator("textarea").fill(goal);
-    await press("Priorities: Add", box.locator("button.send"), `${goalRows}[0]?.querySelector('textarea').value === arg.goal`, { goal });
+  await control("Priorities: Save", async () => {
+    await page.locator("#settings-view .settings-card").waitFor({ state: "detached" });
+    await page.locator("#goals .goals-box").click();
+    await page.locator("#settings-view .goal-entry-text").first().waitFor();
+    await page.locator("#settings-view .goal-entry").evaluateAll((items) => items.slice(1).forEach((item) => item.querySelector(".inbox-remove").click()));
+    await page.locator("#settings-view .goal-entry-text").first().fill(goal);
+    await press("Priorities: Save", page.locator("#settings-view button[type=submit]"),
+      "window.__live('#goals .goals-text')[0]?.innerText.trim() === arg.goal", { goal });
   });
   await settle();
-  await control("Priorities: Pause", async () => {
-    const row = page.locator("#goals li[data-goal]").first();
-    await press("Priorities: Pause", row.locator('button[aria-label^="Pause"]'), `${goalRows}[0]?.classList.contains('paused')`, {});
-  });
-  await settle();
-  await control("Priorities: Drop", async () => {
-    const row = page.locator("#goals li[data-goal]").first();
-    await press("Priorities: Drop", row.locator('button[aria-label^="Drop"]'),
-      `!${goalRows}.some((li) => li.querySelector('textarea').value === arg.goal)`, { goal });
+  await control("Priorities: Save empty", async () => {
+    await page.locator("#settings-view .settings-card").waitFor({ state: "detached" });
+    await page.locator("#goals .goals-box").click();
+    await page.locator("#settings-view .goal-entry-text").first().waitFor();
+    await page.locator("#settings-view .goal-entry").evaluateAll((items) => items.slice(1).forEach((item) => item.querySelector(".inbox-remove").click()));
+    await page.locator("#settings-view .goal-entry-text").first().fill("");
+    await press("Priorities: Save empty", page.locator("#settings-view button[type=submit]"),
+      "window.__live('#goals .goals-text')[0]?.innerText.trim() === '[empty]'", {});
   });
   await settle();
 
@@ -643,7 +650,7 @@ function report(results, work) {
     console.log(`${pad(result.name, 38)}${pad(result.verdict, 8)}${pad(ms, 15)}${pad(first, 18)}${result.note || ""}`);
   }
   const failed = results.filter((result) => result.verdict !== "pass").length;
-  console.log(`\n${results.length - failed} of ${results.length} passed (limit ${LIMIT_MS} ms; the server holds every write 2 s). Work dir: ${work}`);
+  console.log(`\n${results.length - failed} of ${results.length} passed (limit ${LIMIT_MS} ms, slow over ${SLOW_MS} ms: ${results.filter((result) => result.note?.startsWith("slow")).length}; the server holds every write 2 s). Work dir: ${work}`);
 }
 
 main().catch((error) => {

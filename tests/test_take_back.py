@@ -1,8 +1,4 @@
-"""A hand-off the user sent waits for Take back before it goes (SPEC MSG-8).
-
-On 2026-10-09 the user pressed Take back 4 s after handing a step off, and the session got the message anyway:
-delivery had already claimed it. Now nothing of a hand-off goes while the page's notice with Take back shows.
-"""
+"""A hand-off the user sent waits for Take back before it goes (SPEC MSG-8)."""
 
 from __future__ import annotations
 
@@ -68,6 +64,20 @@ def test_take_back_while_the_notice_shows_stops_the_hand_off_for_certain(
     assert world.runner.calls == []
 
 
+def test_take_back_says_where_the_unsent_words_were_going(world: World) -> None:
+    # The page writes the box to that place again, also after a reload or in another tab.
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    target = {"new_cwd": str(world.checkout), "provider": "claude", "model": "claude-sonnet-5-5", "effort": "low"}
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Merge it"} | target, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).json()
+    assert returned["unsent_to"] == {
+        "session_id": None, "new_cwd": str(world.checkout), "provider": "claude",
+        "options": {"model": "claude-sonnet-5-5", "effort": "low", "account": None},
+    }
+
+
 def test_the_message_goes_once_the_notice_is_gone(world: World, tmp_path: Path, monkeypatch) -> None:
     stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
     _, handed = hand_off(world)
@@ -80,6 +90,33 @@ def test_the_message_goes_once_the_notice_is_gone(world: World, tmp_path: Path, 
     release(world, handed["id"])
     assert len(world.runner.calls) == 2
     assert world.client.post("/api/messages/999/release", headers=world.user()).status_code == 404
+
+
+def test_a_hold_that_comes_while_the_wake_loop_releases_keeps_the_hand_off_waiting(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    """the user writes more (MSG-10) between the wake loop's read of the due hand-offs and its release."""
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    _, handed = hand_off(world)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE messages SET take_back_until = '2026-01-04T09:00:00Z' WHERE id = ?", (handed["id"],))
+    finally:
+        conn.close()
+
+    class HeldMeanwhile(datetime):
+        @classmethod
+        def fromisoformat(cls, text: str) -> datetime:
+            conn = db.connect(world.db_path)
+            try:
+                assert store.hold_message(conn, handed["id"])
+            finally:
+                conn.close()
+            return datetime.fromisoformat(text)
+
+    monkeypatch.setattr(delivery, "datetime", HeldMeanwhile)
+    assert take_back_due(world, datetime.now(UTC)) == []
+    assert message(world, handed["id"])["take_back_until"] is not None
 
 
 def test_the_wake_loop_sends_a_hand_off_whose_page_closed_while_the_notice_showed(
@@ -206,7 +243,7 @@ def test_a_follow_up_to_a_new_session_that_never_started_says_so(world: World) -
     # The first message was to start a new session and failed, so no session is there to follow.
     _, handed = hand_off(world)
     run_sql(world, "UPDATE messages SET state = 'failed', session_id = NULL, new_cwd = ?, detail = 'claude exited 1'"
-            " WHERE id = ?", ("/home/sam/dev/keeper/algo", handed["id"]))
+            " WHERE id = ?", ("/home/sam/dev/app", handed["id"]))
     added = follow_up(world, handed["id"], "and delete the branch")
     assert added.status_code == 409 and "has not reached a session: claude exited 1" in added.json()["detail"]
 
@@ -230,7 +267,8 @@ def test_a_follow_up_joined_to_a_message_that_waited_goes_with_the_batch(
     world: World, tmp_path: Path, monkeypatch
 ) -> None:
     # Two of the user's messages wait for the session's turn (SPEC MSG-7); a follow-up joins the second after
-    # delivery listed it and before it claimed it. The batch reads it once claimed.
+    # delivery claimed the first and just before it claims the others. The batch reads it once claimed. (Listing
+    # and claiming the others is one transaction, so a follow-up lands before it or waits for it.)
     busy = live("working", "busy", str(tmp_path))
     stops_and_resumes(world, busy, monkeypatch)
     first = send(world, {"session_id": SESSION_A}, "First")
@@ -239,14 +277,16 @@ def test_a_follow_up_joined_to_a_message_that_waited_goes_with_the_batch(
     claim = delivery._claim_waiting
 
     class JoinsBeforeTheClaim:
-        """The delivery's connection: the follow-up joins the second message after delivery listed it, just
-        before its claim."""
+        """The delivery's connection: the follow-up joins the second message just before the claim's transaction."""
 
         def __init__(self, conn):
             self.conn = conn
 
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
         def execute(self, sql, params=()):
-            if sql.startswith("UPDATE messages SET state = 'sending'") and params == (second["id"],):
+            if sql == "BEGIN IMMEDIATE":
                 follower = db.connect(world.db_path)
                 try:
                     store.add_follow_up(follower, second["id"], "and the second's follow-up", world.checkout.parent)
@@ -261,10 +301,10 @@ def test_a_follow_up_joined_to_a_message_that_waited_goes_with_the_batch(
 
 
 def test_a_follow_up_waits_for_the_new_session_its_first_message_is_starting(world: World, monkeypatch) -> None:
-    # Delivery claimed the first message to start a new session; the follow-up goes to that session once it
-    # is known, not refused (review of 16 Oct).
+    # Delivery claimed the first message to start a new session; the follow-up goes to that session once it is known,
+    # not refused
     _, handed = hand_off(world)
-    cwd = "/home/sam/dev/keeper/algo"
+    cwd = "/home/sam/dev/app"
     run_sql(world, "UPDATE messages SET state = 'sending', session_id = NULL, new_cwd = ?, take_back_until = NULL"
             " WHERE id = ?", (cwd, handed["id"]))
     waited = []
@@ -285,7 +325,7 @@ def test_a_follow_up_goes_to_the_new_session_that_started_while_it_was_refused(w
     # The new session started between the follow-up's refusal and the route's second look: it goes there.
     _, handed = hand_off(world)
     run_sql(world, "UPDATE messages SET state = 'sending', session_id = NULL, new_cwd = ?, take_back_until = NULL"
-            " WHERE id = ?", ("/home/sam/dev/keeper/algo", handed["id"]))
+            " WHERE id = ?", ("/home/sam/dev/app", handed["id"]))
     add = store.add_follow_up
     calls = []
 
@@ -308,7 +348,7 @@ def test_a_follow_up_goes_to_the_new_session_that_started_while_it_was_refused(w
 
 
 def test_take_back_after_the_message_went_gives_no_words_back(world: World, tmp_path: Path, monkeypatch) -> None:
-    """Feedback 244: only words that never reached the session come back to the reply box."""
+    """: only words that never reached the session come back to the reply box."""
     stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
     step, handed = hand_off(world)
     release(world, handed["id"])

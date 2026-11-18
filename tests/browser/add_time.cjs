@@ -1,13 +1,12 @@
-// The user adds time to a running timer by hand (TRACK-7, feedback 240: "it should be allowed to increase
-// timer manually too"), from the clock's "Correct the time"; the chip has no + of its own (feedback 246: "there
-// is a + here that is unnecessary"). Checks, at laptop and phone width:
-// - the header chip of a running timer shows only Pause, and the header fits the page;
-// - in "Correct the time", "+20m" offers "Add 20m", and pressing it adds 20 minutes on Cockpit while the
-//   timer runs on, with no question about time counted while away;
+// The user adds time to a running timer by hand (TRACK-7), from the step's clock's "Correct the time"; the page has no
+// timer chip (TRACK-8). Checks, at laptop and phone width:
+// - the page has no timer chip and no sideways scroll;
+// - in "Correct the time", "+20m" offers "Add 20m", and pressing it adds 20 minutes on Cockpit while the timer runs on,
+//   with no question about time counted while away;
 // - "Correct the time" takes a higher total ("Adds …", "Set to …") as well as a lower one.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
 // Usage, from the checkout: node tests/browser/add_time.cjs [screenshot folder]
@@ -16,12 +15,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -36,7 +35,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function main() {
   const shots = process.argv[2] || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-add-time-"));
+  const work = workFolder("cockpit-add-time-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -56,10 +55,10 @@ async function main() {
       return spent.seconds + (spent.started_at ? (Date.now() - Date.parse(spent.started_at)) / 1000 : 0);
     };
 
-    // The copied database's open steps are snoozed and its timer paused, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed and its timer paused, so this run's step is Next up.
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
@@ -78,23 +77,23 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(`${info.origin}/`);
-      const clockButton = page.locator("#timer .timer-edit");
-      await clockButton.waitFor();
-      const buttons = await page.locator("#timer .timer-chip > button.icon-only").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")).join(","));
-      check(`${width}: the running chip has Pause and no +`, buttons === "Pause the timer", buttons);
+      await page.goto(`${info.origin}/classic`);
+      const clockButton = page.locator('#next .step-menu [data-timer="running"]');
+      await clockButton.waitFor({ state: "attached" });
+      // The clock is in the card's ⋯ menu (VIEW-29), which opens first.
+      const openClock = async () => { await page.locator("#next .step-menu > summary").click(); await clockButton.click(); };
+      const chips = await page.locator("#timer, .timer-chip").count();
+      check(`${width}: the page has no timer chip`, chips === 0, `${chips} found`);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${width}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
-      const box = await page.locator("#timer .timer-chip").boundingBox();
-      check(`${width}: the chip fits the page`, box && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
-      if (shots) await page.locator("header").first().screenshot({ path: path.join(shots, `chip-${width}.png`) });
+      if (shots) await page.locator("header").first().screenshot({ path: path.join(shots, `header-${width}.png`) });
 
       const dialog = page.locator("#time-dialog");
       const field = dialog.locator("input.time-field");
       const submit = dialog.locator('button[type="submit"]');
       const hint = dialog.locator(".time-hint");
 
-      await clockButton.click();
+      await openClock();
       check(`${width}: the clock opens "Correct the time"`, (await dialog.locator("h2").textContent()) === "Correct the time", await dialog.locator("h2").textContent());
       await field.fill("+25h");
       check(`${width}: "+25h" reads "Adds at most 24 hours at once" and Set is off`,
@@ -109,11 +108,12 @@ async function main() {
       const after = await itemSeconds(key);
       check(`${width}: Cockpit counts 20 more minutes`, Math.abs(after - before - 1200) < 5, `${Math.round(after - before)} s more`);
       const state = await user("GET", "/api/state");
-      check(`${width}: the timer runs on and asks nothing`, state.timer && state.timer.step_id === answer.step.id && !state.timer.away_since, JSON.stringify(state.timer));
-      const clock = await page.locator("#timer .timer-clock").textContent();
-      check(`${width}: the header clock shows the added time`, /^0?:?20:/.test(clock) || clock.startsWith("20:"), clock);
+      check(`${width}: the timer runs on and asks nothing`, state.timer && state.timer.step_id === answer.step.id && !state.away && !(await page.locator("dialog#idle[open]").count()),
+        JSON.stringify({ timer: state.timer, away: state.away }));
+      const clock = await page.locator('#next .step-menu [data-timer="running"] .timer-clock').textContent();
+      check(`${width}: the step's clock shows the added time`, clock.startsWith("20:"), clock);
 
-      await clockButton.click();
+      await openClock();
       await field.fill("1h");
       check(`${width}: a higher total reads "Adds 39m" or "Adds 40m" (the clock ran on)`, /^Adds (39|40)m$/.test(await hint.textContent()) && (await submit.textContent()) === "Set to 1h 0m", `${await hint.textContent()} / ${await submit.textContent()}`);
       await field.fill("5m");
@@ -127,6 +127,8 @@ async function main() {
       check(`${width}: no page errors`, errors.length === 0, errors.join(" | "));
       await user("POST", `/api/steps/${answer.step.id}/timer/pause`);
       await context.close();
+      // A paused step keeps its place as Next up; snoozed, it leaves Next up to the next width's step.
+      await user("POST", `/api/steps/${answer.step.id}/snooze`, { until: "2099-01-01T08:00:00Z" });
     }
   } finally {
     if (browser) await browser.close();

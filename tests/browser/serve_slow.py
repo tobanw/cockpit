@@ -1,49 +1,60 @@
-"""Serve this checkout's Cockpit with a slow server, for instant_update.cjs.
+"""Serve synthetic Cockpit records with delayed writes for browser checks.
 
-Every non-GET request to /api/ waits SLOW_SECONDS before the app handles it, so a page change that
-waits for the server shows up late. The app runs on a free port on 127.0.0.1, on a copy of the live
-database (read with SQLite's backup, the live file is opened read-only) and copies of the user's Claude
-settings and rate limits. Session transcripts come from <work>/projects, which a check fills itself.
-Each address in the copied rate limits gets an account folder under <work>/accounts, signed in with it
-until 30 days on (preview_accounts), so the usage shows a line per account; a check may rewrite a
-folder's .credentials.json, and <work>/banked-resets.json ({address: resets.py's answer}) sets the
-accounts' banked resets.
-Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
-terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
-Nothing reaches a real session (FakeRunner); a side chat's copy is a fake that answers after FAKE_COPY_SECONDS
-(fake_copy). The harness writes <work>/cookie.json with the signed-in
-cookie and the origin once it listens.
+Every non-GET /api/ request waits SLOW_SECONDS. All databases, settings, account records and
+transcripts live under the temporary work folder. FakeRunner handles delivery; fake_copy answers Ask.
+Checks can supply dialog.json, sessions.json, account-problems.json, providers.json, codex-homes.json and
+extra-setup.toml (added to the setup as it is) before startup, then edit the generated rate-limits.json,
+banked-resets.json or model-limits.json (each address's weekly limits for one model alone, in the shape
+resets.model_limits gives). The spec is copied from this checkout into an isolated git repository. cookie.json holds the test cookie and loopback origin.
+The server stops with its parent and removes its database on exit.
 
-Usage: <checkout>/.venv/bin/python tests/browser/serve_slow.py <work-dir>
+Usage: .venv/bin/python tests/browser/serve_slow.py <temporary-work-folder>
 """
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import shutil
 import socket
-import sqlite3
+import subprocess
 import sys
 import threading
 import time
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import uvicorn
 
 ROOT = Path(__file__).resolve().parents[2]
-# The server exits on its own this long after it starts. A session starts it as a background command, and stopping
-# the session leaves the command running: on 2026-10-20 two previews of sessions long stopped still held
-# 150 MB each after 6 and 7 days.
-LIFETIME_HOURS = 6
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from cockpit import auth, codex, config, db, delivery, resets, sessions, sidechat, spend
+from parent_watch import stop_with_parent, stopped
+
+from cockpit import (
+    auth,
+    briefing,
+    codex,
+    config,
+    db,
+    delivery,
+    emergency,
+    projects,
+    resets,
+    sessions,
+    sidechat,
+    snooze_words,
+    spend,
+    store,
+)
+from cockpit.accounts import Problem
 from cockpit.app import Settings, create_app
 from tests.conftest import (
+    CLAUDE_SETTINGS_TEXT,
     COOKIE_KEY,
     EMAIL,
     SESSION_A,
@@ -54,9 +65,10 @@ from tests.conftest import (
     make_session,
 )
 
-LIVE_DB = Path.home() / ".local" / "share" / "cockpit" / "cockpit.db"
 SLOW_SECONDS = 2.0
 FAKE_COPY_SECONDS = 2.0
+# Long enough that a check sees the page while Cockpit is still reading, past a 5 s poll.
+FAKE_READ_SECONDS = 6.0
 
 
 class SlowWrites:
@@ -72,54 +84,217 @@ class SlowWrites:
 
 
 def fake_copy(session: sessions.Session, text: str) -> tuple[str, dict]:
-    """Stands in for a side chat's copy of a session (sidechat.ask_copy): it answers with the question it got."""
+    """Stands in for Ask's copy of a session (sidechat.ask_copy): it answers with the question it got."""
     time.sleep(FAKE_COPY_SECONDS)
     question = text.rsplit("question:\n", 1)[-1]
-    return f"A fake copy of **{session.name}** got: {question}", {"output_tokens": 12}
+    return f"A fake copy of **{session.name}** got: {question}", {"output_tokens": 10}
+
+
+def fake_snooze_read(text: str, zone, now: datetime, events: list) -> datetime:
+    """Stands in for Claude reading a typed snooze time (snooze_words.read): "in N minutes" is read after
+    FAKE_READ_SECONDS; other words name no time."""
+    time.sleep(FAKE_READ_SECONDS)
+    words = text.split()
+    if len(words) == 3 and words[0] == "in" and words[1].isdigit() and words[2] == "minutes":
+        return now + timedelta(minutes=int(words[1]))
+    raise snooze_words.Unread("no such event in the calendar")
 
 
 def preview_accounts(work: Path) -> tuple[config.Account, ...]:
-    """An account folder per address in <work>/rate-limits.json: personal (the default) first, then work, lab."""
+    """An account folder per address in <work>/rate-limits.json: personal (the default) first, then work, spare."""
     addresses = list(json.loads((work / "rate-limits.json").read_text())["accounts"])
     accounts = []
-    for name, address in zip(("personal", "work", "lab"), addresses, strict=False):
+    for name, address in zip(("personal", "work", "spare"), addresses, strict=False):
         folder = work / "accounts" / name
         folder.mkdir(parents=True)
         oauth = {"emailAddress": address, "refreshTokenExpiresAt": (time.time() + 30 * 86400) * 1000}
         (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
         (work / "accounts" / f"{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
-        accounts.append(config.Account(name=name, folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
+        accounts.append(config.Account(name=name, letter={"personal": "P", "work": "W", "spare": "S"}[name], folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
     return tuple(accounts)
 
 
+# `git bisect run` and git hooks export these, and they outrank `git -C`: leaving them set lets the tests' setup write
+# its identity into the outer checkout's .git/config and change that checkout's commit author. tests/conftest.py drops
+# them for pytest the same way.
+OUTER_GIT = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+
+
+def own_git_env() -> dict[str, str]:
+    """This process's environment without the variables that point git at another repo."""
+    return {name: value for name, value in os.environ.items() if name not in OUTER_GIT}
+
+
+def spec_repo(work: Path) -> Path:
+    """A git repo of its own in the work folder holding this checkout's spec, so a spec edit through the harness
+    commits there and never into the checkout."""
+    repo = work / "spec-repo"
+    (repo / "docs").mkdir(parents=True)
+    shutil.copy(ROOT / "docs" / "SPEC.md", repo / "docs" / "SPEC.md")
+    for command in (
+        ["init", "-q", "-b", "main"],
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.test"],
+        ["add", "docs/SPEC.md"],
+        ["commit", "-q", "-m", "spec"],
+    ):
+        subprocess.run(["git", "-C", str(repo), *command], check=True, capture_output=True, env=own_git_env())
+    return repo
+
+
+def remove_copy(work: Path) -> None:
+    """Remove the fixture database and its journal files on exit."""
+    for name in ("cockpit.db", "cockpit.db-wal", "cockpit.db-shm"):
+        (work / name).unlink(missing_ok=True)
+
+
+def seed_board(path: Path) -> None:
+    """Invent Tasks work for the queue, Busy, Waiting, messages and finished-work views."""
+    with db.connect(path) as conn:
+        db.migrate(conn)
+        projects.put(conn, "agent:fixture", "tasks", "Tasks", None, False, None, Path("/"))
+        for at, title in enumerate(("Review reminder settings", "Approve the CSV export", "Check list sharing",
+                                    "Choose the weekly reminder", "Check completed task exports")):
+            item = store.upsert_item(conn, {
+                "key": f"note:fixture-{at}", "title": title, "project": "tasks", "stage": "building",
+                "summary": "Synthetic application work for browser checks.", "sessions": [SESSION_B],
+            }, "agent:fixture")
+            store.upsert_step(conn, {
+                "item_id": item["id"], "need": "review", "ask": title, "score": 80 - at,
+                "session_id": SESSION_B, "body": "Check the change and reply to the session.",
+            }, "agent:fixture")
+        store.upsert_item(conn, {"key": "note:fixture-done", "title": "Fix list ordering", "stage": "done"}, "user")
+        busy = []
+        for at, title in enumerate(("Build reminder selector", "Add shared list export")):
+            busy.append(store.upsert_item(conn, {
+                "key": f"note:fixture-busy-{at}", "title": title, "project": "tasks", "stage": "building",
+                "summary": "Preparing a sample list for the next browser preview.", "sessions": [SESSION_B],
+            }, "agent:fixture"))
+        until = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        store.upsert_item(conn, {
+            "key": "note:fixture-review", "title": "Review shared grocery list", "stage": "review",
+            "waiting_on": [{"kind": "person", "who": "Alex", "what": "review", "until": until}],
+        }, "agent:fixture")
+        for by_user in (False, True):
+            store.upsert_item(conn, {
+                "key": f"note:fixture-reminder-{by_user}", "title": "Check weekly reminder" if by_user else "Check export preview",
+                "stage": "building", "sessions": [SESSION_A],
+                "waiting_on": [{"kind": "agent", "who": SESSION_A, "until": until, "by_user": by_user,
+                                "why": "Check the sample list tomorrow"}],
+            }, "agent:fixture")
+        for at, text in enumerate(("Include the grocery list", "Keep reminder dates", "Use CSV format",
+                                    "Include completed tasks", "The export preview looks ready")):
+            stamp = (datetime.now(UTC) - timedelta(minutes=10 - at)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            conn.execute(
+                "INSERT INTO messages (author, item_id, session_id, text, state, created_at, sent_at)"
+                " VALUES ('user', ?, ?, ?, 'sent', ?, ?)",
+                (busy[0]["id"], SESSION_B, text, stamp, stamp),
+            )
+
+
+def ask_for_briefing(path: Path, day: str) -> None:
+    """Record that Cockpit asked a session for the briefing for `day` (YYYY-MM-DD), as briefing.launch_once does
+    each morning, with the message already sent, so an agent may post that day's briefing."""
+    with db.connect(path) as conn, db.transaction(conn):
+        created = db.now_iso()
+        cursor = conn.execute(
+            "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at, as_prompt)"
+            " VALUES ('cockpit', ?, 'Briefing', ?, 'sent', ?, 0)",
+            (str(path.parent / "checkouts"), "Write the morning briefing.", created),
+        )
+        db.kv_set(conn, "briefing_launch", {
+            "day": day, "since": f"{day}T00:00:00Z", "until": f"{day}T07:00:00Z", "message_id": cursor.lastrowid,
+        })
+
+
 def main(work: Path) -> None:
-    lifetime = threading.Timer(LIFETIME_HOURS * 3600, os._exit, args=(0,))
-    lifetime.daemon = True
-    lifetime.start()
+    # The server's own git, such as a spec edit's commit, stays in the harness's repos too.
+    for name in OUTER_GIT:
+        os.environ.pop(name, None)
+    parent = stop_with_parent(work)
+    try:
+        serve(work)
+    finally:
+        stopped(work, parent)
+        remove_copy(work)
+
+
+def parts_fixture(work: Path):
+    """Read installation fixtures before the scratch folder is emptied; build them after the database is seeded."""
+    return list
+
+
+def serve(work: Path) -> None:
+    codex_usage = json.loads((work / "codex-usage.json").read_text()) if (work / "codex-usage.json").exists() else []
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
-    shutil.rmtree(work, ignore_errors=True)
-    (work / "checkouts").mkdir(parents=True)
-    live = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)
-    copy = sqlite3.connect(work / "cockpit.db")
-    live.backup(copy)
-    live.close()
-    # A sweep running on the live page at copy time would keep the copy's Update busy, so Full sweep
-    # now and Update could not be pressed; in the copy it has finished.
-    copy.row_factory = sqlite3.Row
-    sweep = db.kv_get(copy, "last_sweep")
-    if sweep is not None and not sweep.get("finished_at"):
-        db.kv_set(copy, "last_sweep", sweep | {"finished_at": db.now_iso()})
-        copy.commit()
-    copy.close()
-    shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
-    shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
+    problems_file = work / "account-problems.json"
+    problems = json.loads(problems_file.read_text()) if problems_file.exists() else []
+    listed = json.loads((work / "sessions.json").read_text()) if (work / "sessions.json").exists() else []
+    providers = tuple(json.loads((work / "providers.json").read_text())) if (work / "providers.json").exists() else ("claude",)
+    extra_setup = (work / "extra-setup.toml").read_text() if (work / "extra-setup.toml").exists() else ""
+    # A check that posts a briefing names its day: Cockpit then has asked for that day's briefing (briefing.put).
+    # It may also give earlier days' briefings, by day, which the database then holds.
+    briefings = json.loads((work / "briefing.json").read_text()) if (work / "briefing.json").exists() else None
+    # Sign-in checks supply scratch account folders and use a stand-in executable.
+    scratch_codex = json.loads((work / "codex-homes.json").read_text()) if (work / "codex-homes.json").exists() else None
+    build_parts = parts_fixture(work)
+    # Emptied, not removed and made again: a folder its test removed meanwhile stays gone (parent_watch.py).
+    for entry in work.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    (work / "checkouts").mkdir()
+    # Configuration and every data reader use only this run's temporary files.
+    setup_copy = work / "setup.toml"
+    setup_copy.write_text(
+        (ROOT / "tests" / "setup.toml").read_text()
+        + f"providers = {json.dumps(list(providers))}\n"
+        + extra_setup
+    )
+    config.SETUP_PATH = setup_copy
+    config.setup.cache_clear()
+    config.DB_PATH = work / "cockpit.db"
+    config.CLAUDE_SETTINGS = work / "claude-settings.json"
+    config.CLAUDE_RATE_LIMITS = work / "rate-limits.json"
+    config.CLAUDE_SETTINGS.write_text(CLAUDE_SETTINGS_TEXT)
+    now = datetime.now(UTC)
+    rates = {address: {
+        "account": {"emailAddress": address, "displayName": "Test account", "organizationType": "claude_max"},
+        "captured_at": now.timestamp(), "session_id": SESSION_A, "config_dir": str(work / "accounts"),
+        "rate_limits": {
+            "five_hour": {"used_percentage": 20, "resets_at": (now + timedelta(hours=3)).timestamp()},
+            "seven_day": {"used_percentage": 40, "resets_at": (now + timedelta(days=4)).timestamp()},
+        },
+    } for address in ("sam@example.test", "alex@example.test")}
+    config.CLAUDE_RATE_LIMITS.write_text(json.dumps({"accounts": rates}))
+    seed_board(config.DB_PATH)
+    if briefings:
+        for day, body in sorted(briefings.get("earlier", {}).items()):
+            ask_for_briefing(config.DB_PATH, day)
+            with db.connect(config.DB_PATH) as conn:
+                briefing.put(conn, "agent:briefing", day, body)
+        ask_for_briefing(config.DB_PATH, briefings["day"])
     accounts = preview_accounts(work)
+    config.ACCOUNTS = accounts
     banked = work / "banked-resets.json"
     resets.known = lambda address: json.loads(banked.read_text()).get(address) if banked.exists() else None
-    # The Usage page counts the real transcripts, read only, so it shows what the live page would.
-    spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
-    codex_index = codex.CodexIndex(config.CODEX_HOMES)
+    by_model = work / "model-limits.json"
+    resets.model_limits_of = lambda address: json.loads(by_model.read_text()).get(address, []) if by_model.exists() else []
     sessions.PROJECTS_DIR = work / "projects"
+    spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
+    config.CODEX_HOMES = tuple(Path(home) for home in scratch_codex) if scratch_codex else (work / "codex", work / "codex-2")
+    for home, entries in zip(config.CODEX_HOMES, codex_usage, strict=False):
+        folder = home / "sessions"
+        folder.mkdir(parents=True)
+        session_id = entries[0]["payload"]["id"]
+        (folder / f"rollout-{session_id}.jsonl").write_text(
+            "".join(json.dumps(entry, separators=(",", ":")) + "\n" for entry in entries)
+        )
+    codex_index = codex.CodexIndex(config.CODEX_HOMES)
+    # The emergency page's session and turns stay in the work folder; a check puts its own `claude` on PATH.
+    emergency.STATE_PATH = work / "emergency.json"
+    emergency.OUTPUT_DIR = work / "emergency"
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -133,24 +308,36 @@ def main(work: Path) -> None:
         google=auth.GoogleClient(client_id="client-id", client_secret="s" * 24),
         email=EMAIL,
         origin=origin,
+        public_origin=f"http://localhost:{sock.getsockname()[1]}",
         checkouts_dir=work / "checkouts",
         sweep_cwd=work,
         sweep_prompt="run a sweep",
-        spec_repo=ROOT,
+        spec_repo=spec_repo(work),
+        # Commit only: the repo has no remote.
+        spec_branch="",
         skills_repo=work / "skills-repo",
-        skills_folder="user-skills/user",
-        skills_branch="user/skills-sync",
+        skills_folder="skills",
+        skills_branch="skills",
         claude_settings=work / "claude-settings.json",
         claude_rate_limits=work / "rate-limits.json",
         claude_accounts=accounts,
-        gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
+
+        codex=str(ROOT / "tests" / "fake_codex.py") if scratch_codex else "/bin/false",
+        claude=[sys.executable, str(ROOT / "tests" / "fake_claude.py"), str(work / "accounts" / "personal")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
+        secrets_dir=work / "secrets",
+        signins_dir=work / "signins",
+        providers=providers,
     )
     working = replace(make_session(SESSION_B, pid=102, state="working", cwd=str(work)), name="instant test, working")
     if dialog is not None:
         working = replace(working, job_state="working", tempo="blocked", **dialog)
-    cache = FakeCache([replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"), working])
+    # The state leaves out a session's first prompt (`intent`), so a listed session has none.
+    names = [field.name for field in dataclasses.fields(sessions.Session)]
+    more = [sessions.Session(**{name: entry.get(name, "") for name in names}) for entry in listed]
+    cache = FakeCache([replace(make_session(SESSION_A, pid=None, state="done"), name="instant test, finished"), working, *more])
+    cache.account_problems = [Problem(**problem) for problem in problems]
     deliverer = delivery.Deliverer(
         db_path=settings.db_path,
         sockets_dir=work / "socks",
@@ -159,13 +346,20 @@ def main(work: Path) -> None:
         lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
         short_id_to_uuid=lambda account, short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
         pick=lambda: (config.ACCOUNTS[0], "the only account in use"),
+        listed=cache.get,
     )
     sidechat.ask_copy = fake_copy
+    snooze_words.read = fake_snooze_read
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), daemon=True).start()
-    app = SlowWrites(create_app(settings, deliverer, cache, spend_index, codex_index))
+    app = SlowWrites(create_app(settings, deliverer, cache, spend_index, codex_index, build_parts()))
     cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 86400)
     # Written whole and then renamed, so a test that polls for the file never reads it half written.
-    (work / "cookie.json.part").write_text(json.dumps({"name": auth.SESSION_COOKIE, "value": cookie, "origin": origin}))
+    # And a visitor cookie for someone a page isn't shared with, as Google sign-in on the public address would set it.
+    stranger = auth.visitor_cookie_value(auth.visitor_key(COOKIE_KEY), "stranger@example.net", int(time.time()) + 86400)
+    (work / "cookie.json.part").write_text(json.dumps({
+        "name": auth.SESSION_COOKIE, "value": cookie, "origin": origin, "public_origin": settings.public_origin,
+        "visitor": {"name": auth.VISITOR_COOKIE, "value": stranger, "email": "stranger@example.net"},
+    }))
     (work / "cookie.json.part").replace(work / "cookie.json")
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     server.run(sockets=[sock])

@@ -15,11 +15,11 @@
   --codex: color-mix(in oklab, var(--staging) 82%, var(--text));
 }
 
-/* Compact (SESSION-10, 20 Oct): thin bars and little padding, so Claude and Codex fit side by side. */
+
 .spend-layout {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 20px 24px 40px;
+  padding: 16px var(--page-gutter) 40px;
 }
 .spend-layout .section-head { margin-bottom: 8px; }
 
@@ -38,6 +38,9 @@
   display: flex; flex-direction: column; gap: 3px; padding: 8px 12px;
   background: var(--shield-well); box-shadow: var(--shield-well-in); cursor: help;
 }
+/* A tile with a breakdown is a button: a press opens its figures under its line. */
+button.spend-readout { border: 0; margin: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.spend-readout > .breakdown { display: block; margin-bottom: 0; }
 .spend-figure { font: 400 32px/1 var(--sans); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--shield-lit); }
 :is(.spend-label, .meter-line) { font-size: var(--fs-meta); line-height: 16px; color: var(--lamp-grey); }
 .meter-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-meta); line-height: 16px; color: var(--shield-text); }
@@ -72,7 +75,23 @@
 .spend-card { display: flex; flex-direction: column; min-width: 0; padding: 8px 12px; background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
 .card-more { align-self: flex-start; margin-top: 6px; font-size: var(--fs-meta); }
 .spend-rank { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
-.spend-rank li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; cursor: help; }
+.rank-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; width: 100%;
+  margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.rank-row:hover .rank-name, .rank-row[aria-expanded="true"] .rank-name { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+/* A row's, a day's or a turn's figures, opened by a press on it. */
+.breakdown {
+  margin: 4px 0 6px; padding: 6px 10px; border-left: 2px solid var(--line-strong); color: var(--text-2);
+  font-size: var(--fs-meta); line-height: 18px; white-space: pre-line; overflow-wrap: anywhere;
+}
+.breakdown-row > td { padding-top: 0; text-align: left; white-space: normal; }
+.breakdown-row > td > .breakdown { max-width: 80ch; margin-top: 0; }
+.row-open {
+  display: block; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.row-open:hover > .row-name, .row-open[aria-expanded="true"] > .row-name { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-meta); line-height: 16px; }
 .rank-figure { color: var(--text); font-size: var(--fs-meta); line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .rank-bar { grid-column: 1 / -1; height: 3px; background: var(--line); border-radius: 2px; }
@@ -90,7 +109,6 @@
 .spend-more > summary::-webkit-details-marker { display: none; }
 .spend-more > summary::before { content: "▸"; color: var(--text-3); transition: transform .15s; }
 .spend-more[open] > summary::before { transform: rotate(90deg); }
-.spend-more-hint { color: var(--text-3); font-weight: 400; }
 .spend-more > section { margin-top: 20px; }
 .spend-more > section:first-of-type { margin-top: 8px; }
 /* Opened by a card's "All in the table" button: open at once, so the page can scroll to the table. */
@@ -148,8 +166,11 @@ details.spend-more.at-once::details-content { transition: none; }
 .use { --daily-fill: var(--working); }
 .daily-chart.codex { --daily-fill: var(--codex); }
 .steps { --daily-fill: var(--accent); }
-.daily-day { display: flex; align-items: flex-end; justify-content: center; cursor: help; }
-.daily-day.lit { background: color-mix(in oklch, var(--text) 7%, transparent); }
+.daily-day {
+  display: flex; align-items: flex-end; justify-content: center; min-width: 0; margin: 0; padding: 0; border: 0;
+  background: none; cursor: pointer;
+}
+.daily-day:is(.lit, [aria-pressed="true"]) { background: color-mix(in oklch, var(--text) 7%, transparent); }
 /* At most 24 px wide, with at least 2 px of air between neighbours; rounded at the top only. */
 .daily-bar { width: min(24px, calc(100% - 2px)); background: var(--daily-fill); border-radius: var(--radius-xs) var(--radius-xs) 0 0; }
 .daily-day.today .daily-bar { background: color-mix(in oklab, var(--daily-fill) 45%, var(--surface)); }
@@ -170,17 +191,18 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 .row-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .row-name.none { color: var(--text-3); font-style: italic; }
 .row-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11px; }
-.spend-table tbody .name-col { cursor: help; }
 /* The most expensive turns name what started each and the skills it loaded in words, which may wrap. */
 .top-table .text-col { min-width: 12ch; max-width: 24ch; text-align: left; white-space: normal; }
 .top-table .text-col.none { color: var(--text-3); font-style: italic; }
 
-.spend-method { margin: 24px 0 0; max-width: 72ch; color: var(--text-3); font-size: var(--fs-meta); }
+/* How the figures are counted, folded under them. */
+.spend-method-fold { margin-top: 0; }
+.spend-method { margin: 4px 0 8px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
 
 .codex-kinds { margin-bottom: 8px; }
 
 /* The readouts are cards of the page, the figures in Inter, the bars plain lines as in the header. Under
-   :root, so they win over the base rules above. */
+:root, so they win over the base rules above. */
 :root :is(.meter, .spend-readout) { background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
 :root .spend-figure { font: 600 30px/1 var(--sans); letter-spacing: -.02em; }
 :root .meter-name { color: var(--text-2); }
@@ -200,6 +222,19 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 #spend-session-kinds .section-head h2::before { --glyph: var(--mark-people); }
 #spend-top .section-head h2::before { --glyph: var(--mark-radar); }
 #spend-limits .section-head h2::before { --glyph: var(--mark-clock); }
+/* Which account new sessions start on, and the user's choice of one for a while. */
+.prefer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; font-size: var(--fs-meta); line-height: 16px; }
+.prefer-status { flex-basis: 100%; color: var(--shield-text); }
+.prefer-account { display: inline-flex; align-items: center; gap: 8px; }
+.prefer-label { color: var(--lamp-grey); }
+/* The length chosen: filled in the text colour, as in the header's usage card, with a cross that undoes it. */
+.prefer .seg button.prefer-chosen { display: inline-flex; align-items: center; gap: 6px; padding-right: 8px; background: var(--text); color: var(--surface); font-weight: 600; }
+.prefer-undo { font-size: 14px; line-height: 1; opacity: .7; }
+.prefer-chosen:hover .prefer-undo { opacity: 1; }
+/* How much of the chosen length has passed: a thin bar inside the button's bottom edge that fills from the left. */
+.prefer .seg button.prefer-chosen { position: relative; }
+.prefer-passed { position: absolute; inset: auto 6px 3px 6px; height: 2px; overflow: hidden; border-radius: 1px; background: color-mix(in oklab, var(--surface) 28%, transparent); }
+.prefer-passed::before { content: ""; display: block; width: var(--passed); height: 100%; background: var(--surface); }
 #spend-codex .section-head h2::before { --glyph: var(--mark-bot); }
 
 @media (max-width: 900px) {
@@ -223,3 +258,9 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   :is(.codex, .steps) .daily-days { height: 44px; }
   .sort-key { min-height: 32px; }
 }
+
+/* While another period loads, the figures shown fade back; the period and measure buttons stay as they are (UI-48),
+   and so do a part's sections (class usage-part), which no period changes. */
+.spend-layout > :not(.spend-head, .usage-part) { transition: opacity 160ms ease-out; }
+.spend-layout.switching > :not(.spend-head, .usage-part) { opacity: .45; transition-delay: 120ms; }
+@media (prefers-reduced-motion: reduce) { .spend-layout > :not(.spend-head, .usage-part) { transition: none; } }

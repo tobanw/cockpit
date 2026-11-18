@@ -1,658 +1,654 @@
 # Cockpit — technical spec
 
-This doc describes Cockpit as built today: its parts, names, rules and numbers. The requirements are in [SPEC.md](SPEC.md) and the reasoning behind the design in [REASONING.md](REASONING.md); git holds the history.
-
-For macOS hosting, localhost authentication and Codex provider behavior, see [LOCAL.md](LOCAL.md).
-The deployment and Claude-specific sections below describe the original Google/HTTPS Linux setup.
+Cockpit is a single-user Python web application for directing Claude Code and
+Codex sessions. [SPEC.md](SPEC.md) holds requirements;
+[REASONING.md](REASONING.md) explains design choices. See [LOCAL.md](LOCAL.md)
+for local authentication and provider details.
 
 ## 1. Shape
 
-- One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts eight daemon threads (see 4).
-- One SQLite file, `~/.local/share/cockpit/cockpit.db` (see 3).
-- The page is static files in `static/`, without build step or framework. `/` serves `index.html`; `/spec`, `/skills`, `/skills/<name>` and `/writing` serve `spec.html`; `/briefing` and `/usage` have their own pages (see 11).
-- The CLI `cockpit` (`cli.main`) calls the API with the agent token (see 10). Two more console scripts: `cockpit-attribution-hook` and `cockpit-standing-rules` (see 6).
-- The server is the only writer of `docs/SPEC.md` in `spec_repo` and of `<skills_repo>/<skills_folder>/<name>/SKILL.md`; `spec.py` commits each edit and pushes a skill's (see 11); spec commits reach GitHub through the post-commit hook (see 13).
-- The `cockpit` skill (user's skills repo) teaches agents the CLI and the sweep.
+One Python 3.12+ process runs FastAPI and uvicorn on `127.0.0.1:8790`. A SQLite
+file stores the board and delivery state. Browser assets ship with the package.
+The optional prompt editor is a checked-in bundle, so installation needs no
+frontend build.
+
+The `cockpit` CLI calls the HTTP API. Agents use it to maintain items, prepare
+steps and send messages. A sweeper session checks and ranks work; owning sessions
+do their items' work and write their steps.
 
 ### Files and setup
 
-`~/.config/cockpit/` (0700) holds `setup.toml`, `token`, `cookie-key` and `google-oauth-client.json`, each 0600. Other paths and `SWEEP_PROMPT` are constants in `config.py`.
+`~/.config/cockpit/setup.toml` describes the installation. Required values identify
+the user, origin, checkout paths, skill location, attach command and timezone.
+Optional values select authentication, providers, executable paths and a deployment
+branch. [setup.example.toml](setup.example.toml) documents them.
 
-`setup.toml` holds what differs between installs (SPEC SCOPE-5): `name`, `email`, `origin`, `checkouts`, `spec_repo`, `skills_repo`, `skills_folder`, `skills_branch`, `gcloud`, `attach` and `timezone`; `docs/setup.example.toml` explains each. `config.setup()` reads it once. All keys are required, no others allowed; paths must be absolute (or start `~/`), `email` contain `@`, `origin` start `https://` without a trailing `/`, `attach` contain `{session}`, `timezone` be a zone name. A failure raises `SetupError` naming the key, and the server does not start. Text naming the user uses `config.user_name()`; the actor `user` and names like `waiting_on_user` stay.
+Setup validation rejects missing or unknown keys, malformed paths and invalid
+provider or origin choices. `cockpit setup --local` generates a local configuration.
+The manual configuration default is Google authentication; generated local setup
+explicitly selects local authentication.
+
+The configuration directory is private (0700). Authentication files use 0600:
+`token` for agents, `cookie-key` for browser session signatures, `local-login-token`
+for local browser sign-in, and `google-oauth-client.json` for Google mode.
+The database is `~/.local/share/cockpit/cockpit.db`.
 
 ### Modules (`src/cockpit/`)
 
-- `app.py`: routes, API, sign-in, access guard, headers
-- `attach.py`: `cockpit attach`, a session in the user's tmux
-- `attribution.py`: hook refusing posts whose first line lacks `[Claude Code]`
-- `auth.py`: Google sign-in, cookie, token, secret files
-- `briefing.py`: the morning briefing
-- `cli.py`: the CLI
-- `commands.py`: one-press step commands
-- `db.py`: schema, migrations, backup
-- `delivery.py`: message delivery
-- `explain.py`: Claude explains each open call
-- `failures.py`: why a message failed
-- `gcloud.py`: check and renew the gcloud sign-in
-- `github.py`: who opened each item's PR
-- `history.py`: an item's history: step versions, session turns, summaries
-- `limits.py`: continue sessions the usage limit stopped
-- `patterns.py`: events log and its summary
-- `permissions.py`: allow rules and reported tool calls
-- `questions.py`: a blocked session's question as a step
-- `rank.py`: queue order
-- `render.py`: safe Markdown
-- `server.py`, `config.py`: entry point and loops; paths and setup
-- `sessions.py`: live Claude Code sessions
-- `sidechat.py`: side chats, questions to a read-only copy of a session
-- `spec.py`: block edits of the spec and skills
-- `spend.py`: Claude spend per session and skill
-- `standing_rules.py`: standing allow rules
-- `store.py`: rules over the tables, and the page state
-- `sweeper.py`: sweeps and sweeper wake-ups
-- `timesheet.py`: the user's time
-- `usage.py`: rate-limit windows
+| Area | Modules |
+| --- | --- |
+| HTTP, authentication and configuration | `app.py`, `auth.py`, `server.py`, `config.py` |
+| Database and board rules | `db.py`, `store.py`, `rank.py` |
+| Command line and local installation | `cli.py`, `local.py`, `attach.py` |
+| Claude sessions and delivery | `sessions.py`, `delivery.py`, `accounts.py`, `limits.py` |
+| Codex threads and protocol | `codex.py`, `codex_agent.py` |
+| Permissions and explanations | `permissions.py`, `explain.py` |
+| Sweeps and briefings | `sweeper.py`, `briefing.py` |
+| History and usage | `history.py`, `patterns.py`, `spend.py`, `timesheet.py`, `usage.py`, `resources.py` |
+| Spec, skills and rendering | `spec.py`, `render.py` |
+| Emergency and side conversations | `emergency.py`, `sidechat.py` |
+| Browser interface | `static/` |
 
 ## 2. Access
 
-The `guard` middleware in `app.py` names each request's caller: `agent` when `Authorization: Bearer <token>` matches (constant-time), else `user` when the session cookie is valid, else none.
-
-- Public: `/healthz`, `/auth/google`, `/auth/google/callback`, `/auth/sign-out`, `/static/*`. Elsewhere no caller gets a 302 to `/auth/google`, or 401 JSON on `/api/*`.
-- A non-GET/HEAD/OPTIONS request from a non-agent, sign-out included, needs `Origin` equal to `origin`, else 403. `SameSite` cannot guard writes: every `*.sslip.io` host is one site.
-- An agent write needs `X-Cockpit-As` matching `[a-z0-9-]{1,32}`, else 400; the actor is `agent:<name>`. The user's actor is `user`, the server's own `cockpit`. Rows store it in `updated_by`.
-
 ### Browser sign-in (`auth.py`)
 
-OpenID Connect code flow with PKCE (S256), scope `openid email`, admitting only the setup's `email`.
+Local mode accepts only `http://127.0.0.1:8790` or `http://localhost:8790`.
+It validates the socket peer and exact Host. Browser writes also require the exact
+configured Origin. `cockpit login` exchanges a private local token for a one-use
+code, opens a URL fragment, and the page exchanges the code for a signed HttpOnly
+session cookie. The fragment is removed from browser history before the exchange.
+See [LOCAL.md](LOCAL.md) for cookie and code details.
 
-- `GET /auth/google` redirects to Google with `state`, `code_challenge`, `login_hint` and `hd` (the email's domain; left out for gmail.com and googlemail.com), and sets `__Host-cockpit_sign_in` = `<state>.<verifier>` for 10 minutes.
-- `GET /auth/google/callback`: an `error`, a missing or wrong state, or no code gives 400. Else it exchanges the code with secret and verifier at Google's token endpoint (15 s; failure 502) and decodes the ID token without a signature check (it came over TLS). `auth.admitted` requires `iss` Google, `aud` the client id, unexpired `exp`, `email_verified`, `hd` equal to the email's Workspace domain (absent for a personal account), and `email` equal ignoring case; else a 403 page naming the account.
-- Success sets `__Host-cockpit_session` = `<expires>.<HMAC-SHA256 of email and expiry>`, 30 days, `Path=/; Secure; HttpOnly; SameSite=Lax`. It is stateless: a new setup email or a replaced `cookie-key` signs all browsers out; `POST /auth/sign-out` clears it in one browser.
-- `read_or_create_secret` creates `token` and `cookie-key` on first start, refusing a file open to group or others or under 32 characters; a separate key keeps token holders from forging cookies. The OAuth client ("Web application") has redirect URI `<origin>/auth/google/callback`.
+Google mode uses OpenID Connect's authorization code flow with PKCE and scopes
+`openid email`. The OAuth web client redirects to `<origin>/auth/google/callback`.
+The callback checks the sign-in state and admits only the configured email and,
+for a Workspace account, its domain. A signed cookie identifies the browser.
+Sign-out clears that browser's cookie. Replacing the cookie key invalidates all
+browser sessions.
 
 ### Who may do what
 
-Both callers read everything, write items and steps, run sweeps, edit the spec, put briefings, add images and dismiss messages. Beyond that:
+Agents authenticate with a bearer token. Agent writes require `X-Cockpit-As`, a
+short lowercase name recorded as `agent:<name>`. Browser actions use the actor
+`user`; automatic server actions use `cockpit`.
 
-- `user_only` routes (403 for agents): Add, a step's hand-off, Run, Allow and timers, goals, permission rules and answers, a message's send-now, release and restore, session restart, gcloud sign-in, feedback, Full sweep now, Update, presence, skill edits (9 marks each).
-- `session_only` routes (403 for the browser): withdraw, withdraw-all, propose on a permission request; it must be the sending `session_id`'s (agents share one token, so this catches mistakes only).
-- `store.py`: `reopen`, `snooze` and `take` are the user's (`USER_ACTIONS`); agents `done`, `dismiss`, `withdraw`, `yield`, `return` (`AGENT_ACTIONS`; limits in 7). An agent retries only its own messages and removes only its own images. Item fields the user set (`priority`, `goal_id`, `blocks`, `archived`, and the summary of an item the user added) are listed in `user_fields`; agent upserts leave them and return them in `kept`, except an agent's summary on an item whose summary is the user's, which goes to `agent_summary` (VIEW-16).
-- An agent message with a line matching `store.FORGED_HEADER` (`message from … via cockpit`, or `message from cockpit itself`) is refused (400). Agent-written text that Cockpit itself forwards inside a message (a step's ask and body and an item's title and links in the context `delivery.compose` appends, a command's output) goes through `store.defused`, which puts `[quoted] ` before such a line.
+The browser alone may answer approvals, send messages as the user, edit permission
+rules and change user controls. Agents can maintain items and steps, send messages
+as themselves and record sweep results. Server checks preserve user-set fields
+when an agent updates an item. Session-only actions also check the sending session's
+identity to catch accidental cross-session changes; agents share one API token.
+
+Agent messages that imitate Cockpit's sender headers are rejected. Agent-written
+text embedded in a forwarded message is marked as quoted before delivery.
 
 ### Headers
 
-All responses: `Content-Security-Policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`, `nosniff`, `Referrer-Policy: no-referrer`. `/api/*` is `no-store`, item images `private, max-age=31536000, immutable`; pages and `/static/*` `no-cache`. A shared page (`/pages/<id>`) has its own policy, `app.PAGE_CSP` (a sandbox without same origin); `/pages/<id>/figure`, the same page as a figure in a step, has `app.FIGURE_CSP`, which differs only in `frame-ancestors 'self'`, and ends with `app.FIGURE_SIZE_SCRIPT`, which posts the height of the page's content (not of its body box) to Cockpit's page when it changes, measured on resize and twice a second.
+Browser writes require an exact Origin match; cookies alone do not establish the
+source of a write. Responses use a restrictive Content Security Policy, MIME
+sniffing protection and a no-referrer policy. API responses are not cached.
+Versioned static assets may be cached immutably. Shared HTML pages use a separate
+sandbox policy without same-origin access. Pages shared outside Cockpit use a stricter
+one, described under "Public pages".
+
+### Public pages
+
+The user can share a page outside Cockpit (SPEC API-5, API-7, API-8). Each page has one
+link, `<public_origin>/p/<token>`, where the token is 32 random bytes. The page's
+**Share menu**, on its heading in the Pages tab and in the layer that opens it over
+Cockpit's main page, says who that link lets in:
+
+- **Only me**, the default. The link answers 404.
+- **Specific people.** A visitor signs in with Google on the public host, and gets in
+  when their address is on the page's list. The user's own address always gets in.
+  Gmail spellings of one address count as one person: dots, `+tags` and
+  `googlemail.com` are folded together. Other domains are compared as typed, ignoring
+  case.
+- **Anyone with the link.** No sign-in. The menu asks first, because the page's code
+  then runs for strangers.
+
+The menu also has Copy link and New link. Only the user changes the sharing, from the
+page being read, and the request carries the version on the screen
+(`PUT /api/item-pages/<id>/sharing` with `access`, `revision` and, for Specific people,
+`people`). Every change records an event and wakes the sweeper. A session can choose
+Only me and nothing else. It sees who can open a page (`access`), but never the link
+or the list of people. The older `POST`/`DELETE /api/item-pages/<id>/public` routes
+and `cockpit page unpublish` still work and map onto the same choice.
+
+Changing the choice keeps the link, so links already sent work again when the page is
+shared again. Only me keeps the list of people for later. **New link** replaces the
+token, for a link that reached the wrong person: the old link stops working for good,
+and the page keeps its sharing at the new one.
+
+`public_origin` is a host of its own, because shared pages can run a session's
+scripts. Cockpit's own host never serves a shared page, and the public host answers
+only these requests, with a 404 for everything else:
+
+| Request | What it does |
+| --- | --- |
+| `GET`/`HEAD /p/<token>` | The page, or a small sign-in page for Specific people |
+| `GET /p/<token>/sign-in` | Starts Google sign-in (with PKCE) for a page shared with people |
+| `GET /p/google/callback` | Google sends the visitor back here; Cockpit sets the visitor cookie |
+| `POST /p/sign-out` | Clears the visitor cookie; the `Origin` header must be the public host |
+
+Cockpit's own sign-in cookie and session tokens count for nothing on the public host.
+The **visitor cookie**, `__Host-p_visitor`, holds the visitor's address, an expiry 30
+days out and a signature made with a key derived from Cockpit's cookie key. It is
+`HttpOnly`, `Secure` and `SameSite=Lax`, and it lets the visitor into pages shared with
+that address and nothing else. A visitor who isn't on the list sees "This page isn't
+shared with you" with their address, and can switch accounts or sign out. Neither
+small page names the page or its task. The OAuth client needs
+`<public_origin>/p/google/callback` as an authorized redirect URI, and its consent
+screen must be in production for people outside the user's test list to sign in.
+Leaving `public_origin` out turns sharing off, and local mode refuses it.
+
+All of this rests on the `Content-Security-Policy` response header, so check after
+installing that the reverse proxy keeps it. The policy gives the page a sandbox with
+scripts and `confirm()` and nothing else: it can't save, open a window, start a
+download, or read cookies, so it can't read the visitor cookie either. It loads
+nothing from other websites, and scripts, styles and fonts have to sit inside the
+file. Other limits:
+
+- **A page's script can still send what it knows elsewhere.** It can move the visitor's
+  tab to another website with data in the address, and WebRTC (a browser's way of calling
+  another computer directly) still sends packets. Chromium does not apply the proposed
+  `webrtc 'block'` policy. So a shared page can ask a visitor to type
+  something and pass it on. A script can also check where or when it runs and act
+  differently on the public host than in Cockpit, so the version the user read pins
+  the file, not what visitors see. Anyone with the link says so; the user should share
+  only pages whose code they trust. A page with no scripts has neither problem.
+- **A session with file access can get around "only the user".** It can sign a cookie
+  with the key on disk or write to the database. The API check stops a session using the
+  API, and each change to sharing wakes the sweeper. Real separation needs sessions to
+  run as a different computer user.
+- **A shared link stays until the user picks Only me.** Closing or archiving the task
+  leaves it working. The `N shared` button on the Pages tab lists every shared page.
+  Sharing again revives the old link, so a leaked link needs New link, not Only me.
+- **A leaked link can slow Cockpit.** Shared pages have no rate limit, so many
+  readers of a large page at once slow every other request.
+- **Google's word is taken for some addresses.** Anyone can make a personal Google
+  account with an address that isn't Gmail, such as a work address. Cockpit accepts
+  that account for its address, as Google does. Someone who once made one with a work
+  address keeps it after leaving that job, so a page shared with that work address
+  still lets them in. Addresses on the user's own Workspace domain, and the user's own
+  address, are safe: they get in only from an account in that Workspace.
+
+Tokens stay out of the table of past presses. The server's request log shows `/p/…`
+for every public-host path and drops the query string, which carries Google's sign-in
+code on the way back. The reverse proxy's public site should keep no access log, pass
+only the four requests above, pass the `Cookie` header, and strip `Authorization`,
+`Forwarded` and `X-Forwarded-*`. For example, with Caddy:
+
+```
+{
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp ^/p/.* /p/…
+				request>headers>Referer delete
+			}
+		}
+	}
+}
+
+(cockpit_public) {
+	reverse_proxy 127.0.0.1:8790 {
+		header_up Host p.example.com
+		header_up -Authorization
+		header_up -Forwarded
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Proto
+		header_up -X-Forwarded-Host
+	}
+}
+
+p.example.com {
+	header Strict-Transport-Security "max-age=31536000"
+	@read {
+		method GET HEAD
+		path_regexp ^/p/([A-Za-z0-9_-]{43}(/sign-in)?|google/callback)$
+	}
+	@signout {
+		method POST
+		path /p/sign-out
+	}
+	handle @read {
+		import cockpit_public
+	}
+	handle @signout {
+		import cockpit_public
+	}
+	handle {
+		respond 404
+	}
+}
+```
+
+Caddy keeps no access log for a site without a `log` directive. Its error log still
+records a request that fails, say while Cockpit restarts. The global filter above
+replaces the whole path and query string, and drops the `Referer` header, which holds
+the link when a visitor presses Sign in. Caddy already hides the `Cookie` header in
+logs while `log_credentials` stays off, its default.
 
 ## 3. Data model
 
-One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema, migrations and row helpers are in `db.py`.
-
 ### Conventions
 
-- **Connections.** `db.connect` opens one connection per request or worker thread: autocommit (`isolation_level=None`), WAL, `foreign_keys = ON`, busy timeout 10 s, `check_same_thread=False` (FastAPI opens and closes a request's connection on different threadpool threads). Multi-statement writes use `with db.transaction(conn)` (`BEGIN IMMEDIATE`).
-- **Errors.** `sqlite3.IntegrityError` becomes HTTP 400 with SQLite's message; `sqlite3.OperationalError` becomes 503 and an error log.
-- **Times** are ISO 8601 UTC strings `YYYY-MM-DDTHH:MM:SSZ` (`db.now_iso`), so they compare as strings. API input must carry an offset and is converted to UTC (`app._utc_time`); `pinged_at` and `touched_at` more than 5 minutes ahead (`CLOCK_SKEW_MINUTES`) are refused.
-- **JSON columns** (`db.JSON_COLUMNS`): `waiting_on, sessions, links, user_fields, details, reasons, data, tool_input, answers, command, permission, once_rules, asked_by, earlier_call, explanation`. `db.row`/`db.rows` decode them. Lists default to `[]`, optional objects to `null`.
-- **Actors** (`updated_by`, `author`, `actor`, ...) are `user`, `agent:<name>` or `cockpit`.
+SQLite connections use write-ahead logging, foreign keys and a busy timeout.
+Multi-statement changes run in transactions. Keep slow reads and external work
+outside a write transaction so other writers can proceed. Timestamps are ISO 8601
+UTC; API timestamps with offsets are normalized before storage.
 
 ### Work: items and steps
 
-**items**: one piece of work or one thing to answer.
+An **item** is a piece of work. Its unique source key supports repeated upserts:
+`gh:example-org/app#10`, `linear:ENG-123`, `session:<uuid>` or `note:<slug>`.
+It holds a title, summary, project, stage, priority, goals, sessions and links.
+`waiting_on` describes another agent, bot, person or release holding the next move.
+A wait can include a wake-up time and a condition Cockpit can check sooner.
 
-| column | meaning |
-| --- | --- |
-| key | unique source key, matched by upserts. API pattern: `gh:<owner/repo>#<n>`, `linear:<id>`, `slack:<channel>/<ts>`, `session:<uuid>`, `note:<slug>`, or `todo-<id>` for an item the user added with Add |
-| title, summary, project | title at most 300 characters (`TITLE_CHARS`); an agent's put that sends a title is refused past 5 words or 40 characters (`AGENT_TITLE_WORDS`, `AGENT_TITLE_CHARS`, SESSION-3), also when it resends an older long title; the user's and Cockpit's own titles are not checked; summary is one line on where it stands |
-| stage | `planning, building, review, dev, staging, prod, done` or null |
-| waiting_on | list of `{kind: agent\|bot\|person, who}` |
-| priority | `urgent, high, normal, low` |
-| goal_id | → goals, null when none; naming a missing or dropped goal is 400 |
-| blocks | whose goal it blocks, in words |
-| sessions | session UUIDs; the first is the primary session |
-| links | list of `{label, url}` |
-| pinged_at, touched_at | last ping of the user about it; when the user last worked on it |
-| seen_at, set_aside | when the user last saw it on the page (SPEC RANK-14): any user event on the item (`patterns.record` calls `mark_seen`) or a timer start on one of its steps; null until then. `set_aside` 1 when that look snoozed a step or lowered the item's priority, which ends its unseen rise and effort bonus; the migration fills both from past user events and timer spans |
-| archived, todo | 0/1; `todo` 1 marks a plain to-do: an item the user added with Add, or one an agent marked with `todo: true` on a put (CONTROL-16); the page shows a To-do chip |
-| pinned_at | when the user pinned it (CONTROL-13), null when not pinned; set through `pinned: true\|false` on an upsert, which only the user may send (403 otherwise); a re-pin keeps the first time. A pinned item stays in the page state after its 7 days done |
-| user_fields | fields the user set on the page (`USER_ITEM_FIELDS`: priority, goal_id, blocks, archived; plus summary on a `todo` item). Agent upserts leave them unchanged and report them as `kept` |
-| agent_summary | the owning session's latest status on an item whose summary is the user's (VIEW-16): an agent's `summary` on such an item lands here. The closed row and the Pinned list show it in place of the user's words; the open row shows the user's words, then it under "Latest from the session". `''` until an agent writes one |
+A **step** is an action the user can take on an item. `(item_id, need)` identifies
+it across updates. It holds the ask, reason, body, collapsed details, core links,
+draft reply, answer buttons and optional command or permission request. Core links
+are at most three `{label, url}` links the step is about, each label 1–40 characters
+and each address distinct; omitting them on an update keeps them. Ranking fields describe
+its score and reasons. Queue, focus, snooze, withdrawal and closure timestamps
+record its lifecycle. An early-look step can ask a question while its session keeps
+working, yielding its queue place to ordinary steps.
 
-**steps**: what the user needs to do now on an item. Unique on `(item_id, need)`; upserts match on it.
-
-| column | meaning |
-| --- | --- |
-| need | stable name, e.g. `reply:<ts>`, `review:<sha>`; a closed step stays closed, so a recurring ask carries a qualifier |
-| session_id | session that gets the user's answer when it is not the item's primary one |
-| ask, why, body | visible-character limits 120/160/1,800 (`TEXT_LIMITS`); quoted `>` lines are exempt. The body and each details section may show figures (NEXT-17): `![words](page:N)` draws the item's shared page N in a sandboxed frame (`render.step_markdown_html`) that takes the height the page reports (80–900 px), and `![words](image:N)` draws item image N; a put refuses a figure that is not on the step's item. The page keeps a figure's frame loaded through redraws (`parkFigures`, `placeFigures` in app.js) until the page is updated, as the frame's address carries the page's `revision` (one more on every update), and a step card's image strip leaves out the images its text shows |
-| details | at most 3 `{title, body}` sections (`DETAILS_LIMIT`), body ≤ 2,500 (`DETAIL_CHARS`) |
-| draft | Markdown draft reply or comment |
-| answers | up to 4 one-click replies `{text, closes}`, text ≤ 80 characters; a closing answer (`closes` true) completes the item (CONTROL-15); a put may send plain strings. A step whose need starts with `merge` or `approve` (`ACTION_NEED`) needs at least one answer that does not close, the action itself ("Merge it"): a put that creates it, brings it back from withdrawn or sends `answers` is refused without one (NEXT-21). A step whose need starts with `merge` (`MERGE_NEED`) has no closing answer: the session follows the merged change through dev, staging and prod, so "I merged it on GitHub" hands the step to it; a put that sends a closing answer on one is refused (feedback 243) |
-| command | `{run, cwd}` only the user may run (Run), or null |
-| permission | `{list: allow\|auto, rule}` the session needs (Allow), or null |
-| score, reasons | 0–100 (default 50) and chip labels, set by the sweeper |
-| size, progress | `small, medium, large` (the user's part) and 0–100 (the item's work done), or null (NEXT-35); the step's session sets both, the sweeper fills in what is missing; the page draws a bar only when both are set |
-| status | `open, done, dismissed`; `closed_at` when closed |
-| snoozed_until | null when not snoozed |
-| withdrawn_at | set when an agent withdrew the step; the row keeps its id |
-| queued_at | when it took one of the user's four places; null while "ready next" |
-| taken_at | when the user took it to the top (NEXT-36); it leads the queue while `taken_at = queued_at` (`rank.taken`) |
-| handoff_message_id | → messages; the message that handed it to an agent |
-| prepared_by, prepared_at | agent that last wrote its text, and when |
-| checked_at, checked_by, check_note | last check against live state |
-
-An open step is `status = 'open' AND withdrawn_at IS NULL` (`store.OPEN`). Places, withdraw, yield and hand-off: see 7.
-
-**item_images**: `id` (AUTOINCREMENT, never reused: the page caches by URL), `item_id` (cascade), `content_type` (CHECK: png, jpeg, gif, webp; the first bytes must match), `size`, `content` BLOB, `created_at`, `added_by`. At most 10 MB each (`IMAGE_MAX_BYTES`) and 10 per item (`ITEM_IMAGES_MAX`). An agent may remove only images it added (403).
-
-**closures**: one row per close by anyone but the user: `kind` (`step`/`item`), `ref_id`, `item_id` (cascade), `action` (`done, dismissed, archived, stage done`), `closed_by`, `closed_at`, `note`. The Closed group reads it (11).
-
-**held_changes**: an agent's write to the step the user is on, waiting until its timer stops (7): `step_id` (cascade), `kind` (`step_put`, `step_action`, `item_put`), `actor`, `data` (JSON: the put's fields, or `{action, body}`), `created_at`.
-
-**item_finishes**: each Task done or Close item of the user's (CONTROL-15): `item_id` (cascade), `step_id`, `how` (`complete`, `close`), `reason` (Close item's), `message_id` (the closing answer or Cockpit's message that told the session), `before_fields` (the item's stage, waiting list, archive and user fields before), `closed_steps` (each step the finish closed: its id, `queued_at`, `withdrawn_at` and `handoff_message_id` before; a finish from before 16 Oct afternoon kept only the ids), `at`, `reopened_at` (Undo). A message that carries a closing answer has `completes` 1.
-
-**goals**: the user's ordered goal list: `text`, `position` (1 = most important, among goals not dropped), `created_at`, `paused_at`, `dropped_at`. Dropped rows stay, for Undo.
+The queue has four places. Further prepared steps wait in Ready next. The user's
+active work, drafts and timers affect whether a step may move. Item fields set by
+the user survive agent upserts, and closed work requires an explicit user action
+to reopen it.
 
 ### Messages, permissions, sessions
 
-**messages**: one message to a session. `author`; `item_id`, `step_id` (context); `session_id`, or `new_cwd` + `new_name` for a new session; `text`; `state` (`queued, sending, sent, failed`); `via` (`socket, resume, new`); `detail` (delivery note or error); `created_at`, `sent_at`; `dismissed_at/by`, `dismiss_reason` (a note on a failed message; `state` keeps how delivery ended); `as_prompt` (1 for the user's own message, delivered as a prompt); `waits_since` (when it first found the session mid-turn); `step_ask` (the step's ask when written); `hands_off` (1 when it handed its step over); `take_back_until` (hold for Take back, null once released). Delivery is in 5.
-
-**permission_requests**: tool calls the user's hooks report. `kind` (`denied` by auto mode, `asked` by a dialog); `state` (`open, allowed, denied, dismissed, answered, expired, withdrawn`); `session_id, cwd, tool_name, tool_input, tool_use_id` (empty for a dialog); `reason`; `count` (repeats of the same denial); `created_at, last_at, resolved_at`; `rule`, `rule_list` (`allow`/`auto`) of the allow; `message_id`; `proposed_sentence`; `rule_once`, `rule_expires_at`, `rule_ended_at`, `once_rules` (allow-once state); `user_active_at`, `withdrawn_at`; `asked_by` (`{author, at, text}`), `earlier_call`, `explanation` (`{plain}`, `{short, changes, where, how_much, why, undo}` before 2026-10-12, or `{error}`). Behaviour in 6.
-
-**command_runs**: each Run: `step_id` (cascade), `session_id`, `command_text`, `cwd`, `started_at`, `finished_at` (null while running), `exit_code` (null when it did not finish), `output`, `result_message_id`.
-
-**side_chats**: one question in an item's side chat (SPEC MSG-11). `item_id` (cascade), `session_id` (the session copied); `question`; `answer` (Markdown) or `error`; `state` (`asking, answered, failed`); `asked_at`, `answered_at`; `usage` (the copy's own token use from `claude -p`'s `usage`; its `total_cost_usd` counts the whole session it started from); `sent_message_id` (the message that sent the question on to the session, null until the user did). Behaviour in 5.
-
-**session_archives**: one row per Archive the user pressed on a session's last open step: `session_id, step_id, message_id` (null for a stopped session), `asked_at, stopped_at, failure, cancelled_at, revived_at`. Pending while the last four are empty (`store.ARCHIVE_PENDING`); at most one pending per session.
+Messages record sender, target, provider, delivery state and outcome.
+Permission requests record the call, explanation, decision and retry information.
+Session records and Codex thread registrations connect replies with their items.
+History stores versions of steps, user actions and session turns.
 
 ### Tracking, sweeper and other state
 
-- **events**: append-only log `at, actor, kind, item_id, step_id, need, data`, written by `patterns.record`. Kinds: `step.<action>` plus `step.created/updated/checked/command_finished` (data: source prefix of the item key, score, minutes open), `item.added/edited/image_added/image_removed`, `goal.*`, `feedback.added`, `message.sent/failed/dismissed/restored`, `permission.*`, `session.archived/archive_cancelled/archive_failed/stopped`, `sweep.requested/started/finished/paused/resumed`. New events wake the sweeper except `sweeper.QUIET_KINDS` (7).
-- **time_spans**: the user's timer on a step: `step_id` (cascade), `started_at`, `ended_at` and `ended_by` (null together while running; `pause, switch, hand_off, ran, allowed, done, dismiss, withdraw, snooze, away, corrected`), `away_kept_until`. A partial unique index allows one running span. See 8.
-- **input_minutes**: `minute` (`YYYY-MM-DDTHH:MM`, UTC), each minute with the user's input on a page (8).
-- **feedback**: the user's comments: `step_id, item_id, text, target` (`""`, `spec:<part>`, `skill:<name>:<part>`, `page:<element>`), `quote`, `seconds` (writing time, nullable), `created_at, read_at`.
-- **writing_examples** (FEEDBACK-8): writing the user marked as good: `kind` (`step`, `page`, `part`), `title`, `target` (`step:N`, `page:/pages/N`, or the feedback pick's `page:` target), `text` and `format` (`markdown` for a step, `html` for a page, `text` for a part), `note` (the user's why), `step_id`, `item_id`, `page_id` (each SET NULL), `session_id`, `session_name`, `written_by` (the agent that put the step's text or added the page; a step's title, text and writer come from its newest `step_versions` row, so they belong to one version), `created_at`. The text is a copy, so a later rewrite of the step or page leaves the example as marked. The session is the one the picked message names (a session's reply in a step's history carries its session as `data-session`, and each history line is a part of its own in `PICKABLE`), else the step's `session_id`, else the item's primary session. A part keeps the whole passage, up to 20,000 characters (feedback's quote stops at 2,000).
-- **briefings**: one per `day` (unique, user's timezone): `since, until` (UTC window), `body` (Markdown), `created_by, created_at, updated_at`. A second put the same day replaces the body (7).
-- **pull_authors**: per PR, asked once: `ref` (`owner/repo#n`), `pull` (0 for an issue), `author`, `mine` (1 when the user opened it), `checked_at` (`github.py`).
-- **kv** (`key`, JSON `value`; `db.kv_get`/`kv_set`): `last_sweep` `{id, by, started_at, finished_at, summary, error}`; `sweep_launch` `{message_id, kind: sweep|check, step_ids}`; `sweep_launched_at` (the latest sweep launch, which a check's launch leaves; `wake_due`'s gap on a quiet board counts from it); `sweep_seen_event` (last event id the sweeper saw); `sweeps_paused` `{at, away_since}` or null; `user_seen` and `user_input` (last board fetch and last input, each written at most once a minute); `input_minutes_since`; `gcloud` `{ok, error, checked_at, since, signed_in_at}`; `briefing_launch` `{day, since, until, message_id}`; `briefing_read` (highest briefing id opened); `team` (the people the briefing follows, in the user's words; "" for no one, absent until the page asked); `in_progress` `{entries: [{item_id, line}], by, at}`, the sweeper's list for the sidebar's In progress (VIEW-17), replaced whole by `cockpit progress put` (`PUT /api/in-progress`: at most `IN_PROGRESS_MAX` 5 entries on distinct open items, each line one line of at most 90 chars). The state's `in_progress` leaves out entries whose item is since done, archived or waiting on the user (ball `you`).
-
-- **step_versions**: each text an agent or the user put on a step: `step_id` (cascade), `at`, `actor`, and the step's `ask, why, body, details, draft, answers, command, permission` as they stood. `store.upsert_step` calls `history.record_version`, which adds a row only when one of these differs from the last version; a score or rank change adds none. Migration 39 seeded one version per existing step.
-- **session_turns**: each turn a session ended: `session_id, started_at, ended_at` (unique together), `reply` (the text the turn ended with, at most `history.REPLY_CHARS`, 20,000 characters; a longer one ends in a note where it was cut). `history.read_turns` reads transcripts from **transcript_reads** (`path`, `session_id`, `offset`: the byte after the last turn read), so each pass reads only what was added.
-- **summaries**: a one-sentence summary per long text, by `ref` (`message:<id>`, `version:<id>`, `turn:<id>`): `at, text, summary, failed` (the error after `history.ATTEMPTS` tries), `asked_at, made_at`. A row is added when the history first shows a text longer than `history.SHORT_CHARS`; the `item-history` loop fills it (4).
+Other tables hold goals, projects, sweeps, feedback, shared pages, images, timers,
+usage events, briefings and writing examples. Actor fields identify who changed
+state. JSON-valued columns are decoded by the database helpers.
 
 ### Migrations
 
-`db.MIGRATIONS` is an ordered list of SQL scripts; `PRAGMA user_version` holds how many have run. `app.create_app` calls `db.migrate` at startup, which runs each pending script in its own transaction and sets `user_version`. Foreign keys are switched off around the run (the pragma has no effect inside a transaction), so a script that rebuilds a table does not cascade the drop into referencing rows; `PRAGMA foreign_key_check` runs before each commit, and a broken reference rolls that migration back and stops startup with `MigrationError`.
-
-To change the schema, append a script; scripts that have run stay as they are. Changing a CHECK needs a rebuild (`new_<table>`, copy, drop, rename, recreate indexes). A new JSON column goes into `db.JSON_COLUMNS`.
+Schema changes are versioned in `db.py` and applied when the database opens.
+Back up the database before changing the installed application.
 
 ### Backups
 
-A `backup` thread calls `server.backup_once` at startup and every 24 h: it copies the database with SQLite's online backup API (`db.backup`) to `~/.local/share/cockpit/backups/cockpit-<UTC date>.db` (one file per day, overwritten within the day) and deletes files older than 14 days (`config.BACKUP_KEEP_DAYS`). A failure logs an error and the loop continues.
+Use SQLite's backup interface to obtain a consistent copy while the server runs.
+Keep backups private: a board can contain conversations, links and shared reports.
+A backup also holds the secret links of pages that were shared when it was taken, and
+restoring it makes those links work again. After restoring one, end them all with
+`UPDATE item_pages SET public_token = NULL, access = 'me'`, then share again whatever
+should be. Each then gets a new link.
 
 ## 4. Server loops
 
-`server.main` builds the app (`create_app` migrates and runs `delivery.mark_interrupted` and `sidechat.mark_interrupted`, see 5), runs `end_interrupted_runs` (see 5), starts eight daemon threads and serves with uvicorn. Each loop opens its own connection per round and logs exceptions without stopping.
+Background workers deliver queued messages, refresh session state, collect
+history, resume sessions after usage limits clear and schedule sweeps and checks.
+They share persisted state with HTTP handlers. At startup and daily, a version
+check reads installed versions and release metadata for enabled providers. A
+problem lasting a day warns the sweeper; the user installs tool updates. Errors surface in server logs;
+failed delivery is recorded so the user or sweeper can act on it.
 
-| Thread | Every | Does |
-|---|---|---|
-| `backup` | 24 h | `db.backup` to `BACKUP_DIR/cockpit-YYYY-MM-DD.db`, deletes copies older than 14 days |
-| `sweeper-wake` | 30 s (`sweeper.WAKE_POLL_SECONDS`) | the wake loop, below |
-| `gcloud-check` | 10 min | `gcloud.check` (forced token refresh) into kv (see 11) |
-| `pull-authors` | 60 s | `github.check_once`: who opened each open item's PR, into `pull_authors`; failures retried after 1 h |
-| `explain-calls` | at once while calls wait, else 5 s | `explain.explain_next` (see 6) |
-| `claude-spend` | 60 s | `SpendIndex.refresh` (see 8) |
-| `codex-update` | 24 h (`updates.CHECK_SECONDS`) | `updates.update_codex` (SESSION-15): `npm view @openai/codex time`, then `npm install --global` of the newest release out for 3 days (`updates.MIN_AGE`, npm 10 lacks `min-release-age`) when it is newer than the installed CLI. Claude Code and Codex's app-server update themselves |
-| `item-turns` | 10 s (`history.TURNS_SECONDS`) | `history.read_all_turns` (new turns from every transcript), on its own so a reply is not held up behind summaries (feedback 251) |
-| `item-history` | 60 s (`history.PASS_SECONDS`) | once per start `history.backfill` (every item with a user message since `history.SINCE`); then `history.summarize_next` until none wait: one `claude -p --model haiku` run per text, with no tools, settings, MCP servers or transcript, in `DATA_DIR/summaries` |
+### Processor and memory tracking (`resources.py`, SPEC TRACK-16)
 
-A wake-loop round, starting at startup:
+A thread in the server reads `/proc` every 5 seconds and credits each program's
+processor time, and every minute its proportional memory (Pss), to a session and
+a part (the kind of program). A program finds its session through Cockpit's
+session listing, then its parent chain, then `CLAUDE_CODE_SESSION_ID` in its
+environment, which a child takes from its parent when it starts, so a
+background program keeps its session after its parent ends. Programs with none
+are the machine's own. A program that runs another in its place is classified
+again. Another user's program, and one that shuts out its owner too (ssh-agent
+does, to guard its keys), is a system service measured by its resident size;
+the refusal is expected and logs nothing. The module docstring gives the rules.
 
-1. `permissions.expire_once`, `permissions.finish_withdrawals` (see 6).
-2. `briefing.launch_once` (see 7).
-3. Unless the session listing failed (`SessionCache.failed`): `questions.sync`, `limits.sync`, `delivery.waiting_due`, `delivery.archives_due`, `delivery.stops_due` (see 5).
-4. `delivery.take_back_due` (see 5), `store.release_held` (see 7), then `store.fill_queue` (see 7).
-5. `sweeper.pause_once`, else `wake_once`, else `check_once`, else `fill_once` (see 7).
+Memory counts at every sample: each program's latest reading times the seconds
+the sample covers. Two peaks are kept per row, both the most held at one sample:
+`session_peak_mb` (the row's session, all its parts) and `part_peak_mb` (the
+row's part, all sessions). A task's peak adds its sessions' peaks per row, so
+parts that ran one after the other are not added up; two sessions of one task
+that ran one after the other within ten minutes are, so a task's peak is at
+most that much high. Time of children that end
+between samples comes from the parent's child counters; when a parent collects a
+child while a sample is read, the shortfall is carried in `owed_ticks` until the
+counters include it, so nothing counts twice.
 
-Messages from 3–4, archives and idle stops (`server.stop_idle`) run on threads of their own; the sweeper's message in the loop thread. Delivery after an API call runs in FastAPI `BackgroundTasks`.
+Every minute the thread adds its totals into ten-minute rows in `resource_use`
+(per session and part) and `resource_host` (the machine's busy time, load, free
+memory and pressure stalls), and writes each session's current figures to
+`kv.resources_now`; `now_tasks` adds them up by task for the machine lamp and
+"Right now". A failed write gives the totals back to the sampler for the next
+one, and sampling, writing and folding fail and log separately. Hourly, rows
+older than 30 days fold into `resource_days` and `resource_host_days`, kept for
+good. `/api/resources` reads them for the Server page. Slots and days use each
+row's own offset from UTC in the user's zone, so a clock change moves nothing.
+A gap longer than 30 seconds between samples, such as a suspended host or a
+restart, counts nothing.
+
+### Scheduled prompts (`schedules.py`)
+
+A schedule is a prompt that Cockpit starts as a new session in a checkout, daily or
+weekly at a time in setup.toml's `timezone`. Sessions put and remove them with
+`cockpit schedule`, which the standing rules allow. The server lets only the user
+pause one, and the page has no control for it. Every minute a loop finds schedules whose latest slot is newer than
+the `last_slot` they ran. For each one, a single transaction puts the run's item
+(`note:schedule-<name>-<date>-<HHMM>`), queues the prompt as a message that starts a new
+session on it, and records the slot. Recording the slot with the message is what
+keeps a slot from starting twice, across restarts too. A new schedule, a changed
+time, or a resume waits for the next slot. After downtime, only the latest missed
+slot runs, once. A run that cannot be queued keeps its error on the schedule, logs
+it, shows it as a page warning, and is tried again on the next check.
 
 ## 5. Sessions, messages and delivery
 
 ### Session listing (`sessions.py`)
 
-`list_sessions` runs `claude agents --json --all` (30 s timeout) and reads each `~/.claude/jobs/<short id>/state.json` (missing is normal; unreadable adds a banner warning). Every `claude` call goes through `claude_command`, which prefixes `systemd-run --user --scope --collect --quiet --`, so the Claude daemon lives outside `cockpit.service`'s cgroup and survives a Cockpit restart.
-
-`Session` holds `id` (short), `session_id` (UUID), `name`, `state` (`working|blocked|done|stopped|failed`), `pid`, `status` (`busy|idle`), and from the job file `tempo` (`active|idle|blocked`), `job_state`, `detail`, `needs`, `intent`, `updated_at`, `links`, `in_flight` (the job file's running background kinds: `local_bash`, `local_agent`, `session_cron`, …). Derived:
-
-- `working_now`: state `working`, tempo `active` or empty.
-- `waits_on_dialog`: alive, job_state `working`, tempo `blocked` (a dialog in its terminal, opened at `updated_at`).
-- `turn_over`: alive, status `idle`, state `done` or `blocked`, not at a dialog.
-- `asks_user`: alive, job_state `blocked`.
-- `runs_subagent`: `local_agent` in `in_flight`.
-
-`turn_ended(uuid)` reads the transcript: the turn is over when the newest prompt, reply or tool result is Claude Code's `turn_duration` note or a reply with `stop_reason` `end_turn`. The job file cannot tell, since its state follows the wording of the last reply.
-
-`SessionCache` shares one listing for 10 s; a failed listing keeps the last one and sets `failed`. Delivery uses `find_session`, which skips the cache. Transcripts (`~/.claude/projects/*/<uuid>.jsonl`) are read from the end: `last_message` (last 1 MB), `limit_stop` (last assistant entry has `"error": "rate_limit"`), and for 6 `last_instruction`, `calls_before`, `transcript_before` (widening ×4 up to 16 MB).
+Claude session listings are cached so page polling does not repeatedly run a slow
+command. Refreshes retain the last usable listing when a provider call fails and
+surface a warning. Delivery looks up the target again before sending.
 
 ### Messages
 
-`store.create_message` records a `queued` row by `user`, `agent:<name>` or `cockpit`. The page sends the target it shows (`session_id` or `new_cwd`); otherwise `store.target_session` takes the step's `session_id`, else the item's first session. `new_cwd` must be in `store.checkouts`. Agent text with a line like a sender header (`FORGED_HEADER`) is refused. `as_prompt` is 1 for the user. States: `queued → sending → sent | failed`.
+A message starts as `queued`, becomes `sending`, then ends as `sent` or `failed`.
+New sessions start only in allowed checkout paths. Target selection uses the
+explicit session, step session or item's primary session. Per-session locks keep
+concurrent sends ordered.
 
 ### Delivery (`Deliverer._send`)
 
-Under a lock per session (or per `new:<cwd>`): claim (`UPDATE … SET state='sending' WHERE state='queued' AND take_back_until IS NULL`); for the user, also claim the user's other waiting messages to that session and join them oldest first into one prompt (`compose_batch`); look the session up fresh; then:
+Claude agent messages can use a running session's socket. User messages preserve
+the authority of a user turn through stop-and-resume when needed. Stopped sessions
+resume in their working directory. A new background session's returned identity
+is linked to the item. Failed sends retain the reason instead of pretending the
+work was handed off.
 
-| Case | Action (`via`) |
-|---|---|
-| new | `claude --bg --model opus --effort high --name <name> <text>` in `new_cwd`; maps `backgrounded · <short id>` to a UUID, every 2 s up to 30 s (`new`) |
-| no such session | `failed` |
-| live, agent or Cockpit | one line `{"type":"user","message":{"role":"user","content":…}}` to `<SOCKETS_DIR>/<pid>.sock` (`socket`) |
-| live, the user, `turn_over` | stop, resume (`resume`) |
-| live, the user, `asks_user`, or turn ended with only a background command or scheduled prompt running (`background_only`: `turn_ended` and no subagent) | stop, resume, append `AFTER_TURN` |
-| live, the user, waited 15 min | stop, resume, append `CUT_SHORT` |
-| live, the user, mid-turn | back to `queued` with `waits_since` |
-| stopped | `claude --bg --resume <uuid> <text>` in its cwd, no other flags; waits ≤30 s for the process (`resume`) |
+Codex threads use one private `codex app-server` subprocess. Cockpit initializes
+its newline-delimited JSON protocol, correlates requests and receives notifications
+on a reader thread. It uses the CLI's existing sign-in and managed restrictions,
+and explicitly starts and resumes threads with `workspace-write` and `on-request`
+approvals. New Claude sessions use Opus 5.5 at high effort; new Codex sessions use
+Sol at high effort. `config.MAIN_MODEL` and `config.SESSION_OPTIONS` define these
+defaults; `delivery.py` passes the selected model and effort explicitly. The
+new-session menu can override them, and saved Codex threads retain those choices.
 
-Claude records a socket line as a peer's turn and a `--bg` prompt as the user's, so the user's words reach a live session by stop-and-resume (SPEC MSG-3). A resume with extra flags starts a copy; output naming another short id fails with Claude's `note:` lines. `_stop` runs `claude stop`, polls until the pid is gone (≤30 s), then waits 5 s. Before each `--bg`, `trust_checkout` gives the git checkout a trusted entry in `~/.claude.json`, else Claude refuses "Workspace not trusted". After a send: `message.sent` event, the user's message sets the item's `touched_at`, a new session goes first in the item's `sessions`.
+### Waiting, Interrupt and send, Take back
 
-`compose` prepends a sender line (`Message from <name> via Cockpit:`, `Message from Cockpit itself (automatic, …):`, `Message from agent <name> via Cockpit (another agent, not <name>):`) and, for a step, a `Cockpit context:` block: step and item, the ask when written (`step_ask`) and now, body and links for a new session, and what to do with the step (close, return, or leave it).
+Messages can wait for the active turn. The user can interrupt and send, or take a
+message back while it is still held. Follow-up text joins a held message or queues
+after a message already delivered. Delivery state determines which actions remain
+available.
 
-### Waiting, Send now, Take back
+### Emergency session (`emergency.py`, SPEC SESSION-21)
 
-- `waiting_due` sends, per session, the oldest waiting message once the session left the listing, stopped, has `turn_over`, `asks_user` or `background_only`, or the message waited 15 min (`WAIT_LIMIT`) since it reached the front (SPEC MSG-7).
-- Send now (`deliverer.restart`) stops the session at once and resumes it, appending `CUT_SHORT` mid-turn and `AFTER_TURN` when the turn had ended.
-- A hand-off sets `take_back_until` = now + 60 s (SPEC MSG-8); the page's `release` or `take_back_due` frees it. Take back while queued sets it aside unsent, and the user's `return` answers with the step plus `stopped` (it set the message aside before it went) and `unsent` (the text of a stopped message of the user's own, else null), both read inside the return's transaction. The page puts that text, and any words in an open Add more box, back in the step's reply box, opens the step and the box, drops the failed receipt and says so in its notice; a failed message the user set aside shows no receipt in any tab (feedback 244). Run and Allow hand-offs go at once.
-- Add more on that notice (SPEC MSG-10) opens a box in it; the notice waits while the box is open. `store.add_follow_up` appends the text to the first message (a blank line between) while it is still queued, so the session reads both as one prompt; once it went, the text goes as a new message to the same session (a new session's first message: the session it started), which delivery keeps behind the first. While the box is open the page calls `POST /api/messages/{id}/hold` every 20 s (`FOLLOW_HOLD_MS`), which starts the message's wait for Take back again (`store.hold_message`), so the first message waits for the follow-up; a joined follow-up starts it again too. The page stops asking once the notice went (Take back, another notice) or the box closed. Delivery reads each message again once it has claimed it, the ones that waited and go in the same prompt too (`_claim_waiting`), so text joined meanwhile goes with it. When the first message is starting a new session (delivery claimed it, so it no longer takes text), the follow-up waits for that start (`Deliverer.wait_for_start`) and then goes to the new session; when the first never reached a session, `add_follow_up` refuses it (409) and the page keeps the words in the error's tooltip.
+The emergency conversation uses a small separate page and its own state file.
+It avoids the main page's rendering and database dependencies, so it remains
+useful when those parts fail. It still depends on the running server, browser
+sign-in and an available provider.
 
-### Side chats (`sidechat.py`, SPEC MSG-11)
+### Ask and Fork (`sidechat.py`, `store.fork`, SPEC MSG-11)
 
-A question about an item's work that leaves its session alone. `POST /api/items/{id}/side-chat` records the question (`asking`) and starts a thread (`side-chat-N`) that runs `ask_copy`: `claude -p --resume <session> --fork-session --no-session-persistence` on the session's own account, in its cwd, with the model of its last assistant entry (`sessions.last_model`), so the copy reads the session's prompt cache. The prompt (`prompt`) says the user asks from a side chat, the session does not see it, and the copy changes nothing; it carries the earlier answered exchanges of the same item and session, newest first up to 20,000 characters (`EARLIER_CHARS`), then the question. The copy runs with `--setting-sources ""` and `--strict-mcp-config` (no hooks, so no permission cards reach the page, and no MCP tools), `--permission-mode dontAsk` with no tool allowed, and the secret files denied (`SECRET_FILES`): only what Claude Code allows without asking goes through, which is reading files under the session's folder and the shell commands on Claude Code's own read-only list (such as `git log`); writes, other commands and reads elsewhere are refused. A shell allow list by command prefix is not read-only (`rg --pre` runs a program, `git log --output` writes), so the copy has none. A session that works in the home folder, or above it, has no side chat, since its copy could read every credential there. Text the session already holds, secrets included, can still reach an answer. It keeps no transcript, so its use is missing from the spend index; the row keeps its `usage`. The thread stores the answer or the error (10 min timeout, `TIMEOUT_SECONDS`; `timeout` also ends a copy that a Cockpit restart left running in its own scope). A restart fails the questions still `asking` (`mark_interrupted`). `POST /api/side-chats/{id}/send` sends the question on to the session as the user's own message (normal delivery, so it waits for the turn), once; a message that did not arrive shows so and goes again with its own Retry. The page keeps each draft's "To" choice (`cockpit.draft-targets`) with the draft; a send that Cockpit refuses, also one a reloaded page sends from the outbox (errors.js), puts the choice back with the words unless the user chose again since. It toasts when an answer arrives. Claude sessions only.
+A side question can use a copy of the session's context while the original work
+continues. Its answer returns to the same item. A fork creates a separate item for
+work that should have its own conversation.
 
 ### Failures
 
-Cockpit never resends on its own.
-
-- Nothing reached Claude (connect refused, non-zero exit, unknown session, cwd gone, a copy): `failed` with the reason.
-- Claude may have it (write broke off, 60 s timeout, signal, process never showed): `Delivery uncertain: … Check the session before retrying.`
-- New session without a found UUID: `sent`; the item shows in `store.unlinked_warnings`.
-- At startup `mark_interrupted` fails `sending` (uncertain) and `queued` messages that wait for neither turn nor Take back.
-- Retry: `failed → queued` atomically, agents only their own, not while dismissed. Dismiss (agents give a one-line reason) sets `dismissed_*` on a failed message, or turns a waiting one into failed "Not sent"; restore is the user's. Each failure records a `message.failed` event.
-- `failures.failure_reason` and `store.failure_sentence` word the failure for the page.
+Failures are persisted with reasons. A sweep can retry or dismiss them and ask
+the owning session to resolve the cause. An uncertain delivery is marked as such
+rather than silently resent.
 
 ### Dialogs, questions, limits
 
-- A session at a dialog reads socket messages only once it is answered (`behind_dialog`). Restart (`/api/sessions/{uuid}/restart`, SPEC PERM-8) queues `store.restart_message` (the reason plus messages sent behind the dialog) and runs `deliverer.restart`. For `ANSWER_SETTLE_SECONDS` (120) after the user answers a dialog, `permissions.just_answered` keeps the session out of `waiting_sessions` while the listing still shows it at that dialog; a Restart refused because no dialog waits (409) drops the card on the page.
-- `questions.sync`: a blocked session not at a dialog, not the sweep's, whose last prose line ends in `?` or that says `needs input:` asks the user. With no open step covering it (by `session_id` or its item), it gets a step by `cockpit`: on its item, else a new `session:<uuid>` item; need `question:<uuid>:<updated_at>`; ask from `needs` (120 chars); body = its last message quoted; score 70. It closes when the session stops asking or another open step names it: done if the user messaged on it, else withdrawn unless pinned, snoozed or the user is on it. There is no stop hook; the listing is the source.
-- `limits.sync` (SPEC SESSION-8): blocked sessions whose `limit_stop` no message followed get one Cockpit message to continue once `usage_back` reads `~/.claude/rate-limits.json` as reset or as captured after the stop with every window under 100 %.
+Claude hooks report interactive permission requests and auto-mode refusals.
+Codex command, file, permission and structured-question requests are routed to
+user-only endpoints. Approvals apply to the requested call or turn. Completed
+turns, resolved requests and disconnects clear stale cards.
 
 ### Archive and step commands
 
-- Done on a session's last open step (`store.archive_session`, SPEC SESSION-4) adds a `session_archives` row and a Cockpit message that waits like the user's; `archives_due` runs `claude stop` once the turn after it is over, or gives up after 1 h; `Deliverer.archive` looks the session up, then claims the row (sets `stopped_at` while it is still pending) before the stop (a failed lookup leaves it pending; a failed stop clears `stopped_at` and records `failure`), so a cancel lands before the claim (no stop) or counts as a cancel of a stopped session. Reopening cancels; any later message revives.
-- Idle stop (`delivery.stops_due`, SPEC SESSION-15): a live background session whose turn is over (`turn_over`) and that `close_refusal` would let the sweeper close is stopped by `Deliverer.close_idle` as actor `cockpit`, once idle (job file `updatedAt`) an hour (`IDLE_STOP_AFTER`); its next message resumes it on the current Claude Code. Each stop frees the 300 to 450 MB of the session's process and its launcher. `Session.version` is the name of `/proc/<pid>/exe` (the installer names each release's binary after it; ` (deleted)` stripped). Recorded as `session.closed` with the reason (a quiet kind). `close_idle` judges the session again (`delivery.idle_stop`) on a fresh listing under its lock, so one that since started a turn, a background command or a scheduled prompt, or ended a turn, keeps running: it answers 409, logged at info.
-- Task done and Close item (`store.finish_item`, SPEC CONTROL-15) end the whole item from its step: every open step closes (`done` or `dismissed`), the item goes to stage done (complete) or is archived with the user's reason (close), and an `item_finishes` row keeps what Undo (`reopen_item`) puts back. A closing answer goes to the session as the user's message with `completes` 1 and waits for Take back; without one, Cockpit's message (`finish_text`) tells the session. On the session's last open step that message also archives it, as Done does (Done on a result to read, a `read:` step, closes only that step and keeps the session). Undo restores the item and steps, each step with its place in the user's queue, its withdrawal and its hand-off as before, cancels the archive, and sets aside a message still waiting or tells the session when it is on its way or was sent. A finish blocks a new one only while its item is archived, or is still done after Task done; once the work went on (the session moved the item back to building), a new finish retires the old one, which Undo then leaves alone (`_retire_finish`): the old finish's archive, while still to happen, is called off, and Cockpit's message that announced it is set aside while it waits, so the new finish archives the session and tells it, and its Undo calls both off. Undo restores every step first and then gives back the places taken since, once (`_give_back_places` keeps all the restored steps). The page counts every step of the item as closed by the user while the finish goes, so none shows as "Left your queue", and a Close item the server refused opens its box again with the reason, saved again as a draft (`restoreDraft`) so a reload keeps it. A running timer on a step it closes ends as `done` (complete) or `dismiss` (close).
-- Every close is explicit (SPEC CONTROL-17): Task done, a closing answer, Close item and the row's Close are solid plum keys (`--complete`), play the close animation (`closeAnimation`, feedback 242: the key goes down on `:active`, springs back with a flood of light and a ring, with sparks when the task is done by Task done or a closing answer; then a copy of the card or row tears from the key into up to 24 clipped pieces, built three a frame with their flights paused and all started at one `startTime`, that spin and fall away) and show the plum notice "Closed! (N in the last 24h)" with Undo. The state's `closed_by_user` (`store.closed_by_user`) holds the ids N counts: `finished`, items with an unreopened `item_finishes` row from the last 24 h, and `archived`, items still archived whose latest user `item.edited` event naming `archived` archived it (the event's data keeps the value; an event from before 2026-10-17, without it, counts while the item stays archived), in that time, with no agent's archive after it; `counts.closed_by_user` is the number of items in either. The page adds and drops ids at once on a close or an Undo (`closedAs`), so a replayed change or an item closed both ways counts once; a finish's Undo drops both, and an unarchive keeps `finished` only for an item at stage done (the Closed list's item rows carry `stage`). The user's archive ends a running timer on the item's step as `dismiss`. On the page, archives and unarchives of one item reach the server in the order pressed (`ui.archiving` in `patchItem`), so Close, Undo, Close leaves it closed.
-- Run (`commands`, SPEC NEXT-18) refuses a command, folder or receiving session changed since the page showed them, hands the step off, runs `bash -lc` in its folder (30 min limit) and sends the exit code and the last 20,000 characters. At startup `commands.interrupted` tells sessions whose runs were cut.
+Archiving removes completed work from the active view while retaining history.
+Messages can resume saved sessions. A step command includes an explanation and
+runs only after the user's action; its outcome is recorded on the step.
 
 ## 6. Permissions
 
-### Rules
-
-`~/.claude/settings.json` holds `permissions.allow` (tool rules; a match skips auto mode) and `autoMode.allow` (sentences auto mode weighs; `$defaults` keeps the built-in ones). Claude Code reloads it in running sessions. Only the user edits it, from the page (`add_rule`, `remove_rule`), atomically under `_write_lock`. A rule is a tool name with an optional `(pattern)`, ≤500 characters, never an any-command rule; a sentence is one line of 10–500.
-
-`cockpit-standing-rules` (SPEC PERM-12) adds the git-kept rules (most cockpit commands, `git status`, PR reads, Keeper-Dating comments, Linear reads and comments) and the PreToolUse hook `cockpit-attribution-hook`, which refuses a GitHub/Linear comment or `gh pr review` lacking `[Claude Code]` in its first line.
-
-### Reported calls (SPEC PERM-1)
-
-- `PermissionDenied` → `cockpit permission report`: a `denied` request; the same open call counts up. A labelled block also stores `asked_by` and `earlier_call`.
-- `PermissionRequest` → `cockpit permission ask`: an `asked` request; every 2 s it prints Cockpit's answer, or settles `answered` when the result appears in the transcript, or after 1500 s settles `expired` and leaves the dialog.
-
-Hooks clip strings to 2,000 characters and lists to 50; the server refuses inputs over 20,000. `report` stores two dialogs as `allowed` by `cockpit`, and the hook allows them at once: `EnterWorktree` into `<checkouts>/<repo>/.claude/worktrees/<name>`, and a call repeated within 15 min of an allow given by restart.
-
-### Cards and answers
-
-`open_requests` lists asked requests while the hook waits or the session still waits at that dialog (request within 60 s of its opening), and open denied ones under 24 h old, with summary, description, changes, suggestions, cause and `hook_ended_at`. Answers are the user's and apply only to an unchanged state (else 409):
-
-- Allow with a rule adds it; a denied call's session gets a retry message. An asked call allowed without a rule runs once.
-- Allow once (denied): exact Bash rules (`once_rules`) plus a temporary sentence naming the session and call, until now + 15 min rounded up to the minute; `expire_once` removes both then, unless the user made them lasting or another allowance holds a rule. `once_reason` says when auto mode may still judge the retry; the card puts it in the button's tooltip, since no other button does better then.
-- Deny, Dismiss; Tell sends the user's own words (state `answered`).
-- On an asked card whose hook stopped, Allow and Deny restart the session with the answer (`restart_with_answer`, see 5).
-- Allow on a step with a `permission` (`allow_step`) adds the rule and hands the step off. It refuses (409) a rule or receiving session changed since the page showed them (`store.check_seen_target`), as Run and the finish keys do.
-
-Sessions may withdraw their calls or propose a sentence (session-only endpoints, SPEC PERM-6, PERM-7); while the user is on the card only `withdrawn_at` is set, and `finish_withdrawals` closes it later (SPEC PERM-9). An answer to a taken-back call keeps its rule and sends nothing.
-
-### What the card works out
-
-- `suggest_sentences` (SPEC PERM-4): one sentence per kind of work the call does. A connector's tool gets the kind of work in its service from the first word of its name that `CONNECTOR_WORK` knows (read, add, add and change, change, delete, send), then the whole connector; a helper agent (`Agent`) gets the sentence for each connector tool its prompt names, then `HELPER_AGENTS`. `work_kinds` returns these as kinds, each a list of alternative sentences (a connector's kind of work, or every tool of that connector); a call counts as covered when each kind has one alternative among the allowed sentences, so a helper agent that names a Notion tool needs a Notion sentence and the helper-agent one.
-- `suggest_rules` (SPEC PERM-11): exact, script, or subcommand rules, narrowest first; never a whole program.
-- `covered_by`: allowed sentences already covering it; `call_changes` (SPEC PERM-3): edit lines or what scripts say they do.
-- `block_cause` (SPEC PERM-13): auto mode's `[Label]` in words, the credentials or earlier call behind it, whose instruction came before, and a draft in the user's words. Its `help` says only what changes which button to press: an earlier block still open, an instruction to hold off, or that no tool rule fits; the rule editor shows the rule that would help and the commands it leaves to auto mode.
-
-`explain_next` (SPEC PERM-3) runs one `claude -p --model opus --tools ""` per open call (300 s, 2 tries) on the call, its scripts, `block_cause`'s text and `covered_by`, the session's work and transcript and the user's global `~/AGENTS.md` (passed in the prompt, since `--setting-sources ""` keeps it out; a missing file is an error on the card), storing `plain` (two to four sentences, at most 60 words: what the session wants and why, why auto mode stopped it, and what is at stake, without code names), and for a blocked call `sentence` (one "Sessions may" sentence naming the blocked action itself, empty for a dialog, a production write or privileged credentials), or an error. `action_sentence` holds Cockpit to those exclusions itself, since a model that read the call wrote the sentence: it drops a sentence already allowed, one on a call that names production (`PRODUCTION`, which also finds it inside `prod_db` or `keeper_dating_prod`) or reaches for credentials (`credentials_in`, whose `SECRET_COMMAND` allows gcloud's global flags before `secrets`), and one whose words name production or a secret (`HARD_RAIL_WORDS`). `shown` puts the sentence it keeps first among `suggested_sentences`, after a session's proposed one, drops the suggestions already allowed once it is in, and returns it as `action_sentence`; the top card then opens on sentences even when `covered_by` holds some (SPEC PERM-13). The card shows `block_cause`'s text and quotes `covered_by` only until `plain` is in. The scripts a call names go into the prompt only when `permissions.showable` allows them, which refuses `SECRET_PLACES`: credential files, `~/.codex/auth.json`, and Cockpit's own token, local-login token, cookie key and Google client secret.
+Claude permission hooks and rule editing are separate from Codex approvals.
+The browser can allow or deny a request and add a note for the session.
+Explanations describe the operation and effect in plain words, alongside the
+actual tool input. Rules and one-time grants are kept distinct.
 
 ## 7. Queue, ranking and the sweep
 
 ### Places and ready next
 
-The user's queue has four places (`store.QUEUE_LIMIT`). A step with a place has `queued_at`; an open, unsnoozed, not handed-off step without one is "ready next". `store.fill_queue` gives each free place to the strongest ready-next step by rank. It runs in the transaction of every step put, step action, item put and hand-off, and in the wake loop (see 4).
-
-- Close, withdraw, yield, hand-off and snooze free the place; a snoozed step keeps `queued_at` and returns when it wakes.
-- Return (an agent's, or the user's Take back) puts the step at the top of the queue as a take (`_take_place`, shared with Take), since it answers the user's message (feedback 251); the queue stays at four (counted after the take, so a returned step the user had snoozed keeps its snooze and pushes no step out until it wakes), and an agent's yield of it is 409 like any take's.
-- Reopen and an early wake (`until: null`) call `_give_back_places`: while the queue is over four, steps that took a place since the step left go back to ready next, newest first; the step the user is on and taken steps stay.
-- A to-do the user added (CONTROL-8): a new step on an open item with a `todo-` key (`_asked_by_user`; only Add makes those keys, so a to-do an agent marked does not count), from a step put or the finish step an agent's close puts, takes a place at once (`_join_queue`), by rank among the rest rather than on top. When that puts the queue over four, the weakest step goes back to ready next, never the new step, the step the user is on or a taken step; it moves at most one, so a queue already over four (a snoozed step that woke) stays as it was. An update or a later put on the same need keeps the place as any step does. Under the Add box, `renderAsked` lists the five `todo-` items added last with where each stands (its step's list, else done, session blocked at a dialog, session working as the overview counts it, stage, `waiting_on`, session idle, session stopped, no session yet) and redraws on every render.
-- Take (NEXT-36, the user's): a ready-next step gets `queued_at = taken_at = now`. `rank.order` puts taken steps first, newest take first, then the rest by rank. When the take puts the queue over four, its last step in that order that the user is not on goes back to ready next. 409 when the step is not ready next. An agent's yield of a taken step is 409.
-- Yield (`cockpit step yield`) clears the step's `queued_at` and gives the place to the strongest ready-next step, a swap. 409 when the step has no place, is snoozed, or nothing outranks it.
-- The user on it (NEXT-16): the step whose timer runs (`store.running_step`). An agent's step put on it and its `done`, `dismiss`, `withdraw` or `yield` are stored in `held_changes` (`store._hold`) and answer 200 with `held` saying so. An agent's item put that archives or finishes its item waits for nothing: the item stays open and Cockpit puts a finish step for the user at once (`store._ask_to_finish`, SPEC CONTROL-15); `release_held` still replays an item put an older server held. `store.release_held` replays them in order once no timer runs on the step: after a pause, a switch, an away answer, a hand-off and the user's own step action, and in the wake loop. Each replay deletes its row and applies it in one transaction (a nested `db.transaction` is a savepoint), so a replay that no longer applies (the step closed meanwhile) is logged and dropped, and one that fails otherwise stays held for the next release. `questions.py` leaves an answered question's step while its timer runs.
+Owning sessions write actionable steps; the sweeper scores them. A step remains
+identifiable across revisions, handoffs and returns. Focused work stays readable
+while changes arrive.
 
 ### Ranking (`rank.py`)
 
-`rank.order` sorts the queue by `rank = score + item + live + unseen + effort`, ties to the oldest.
-
-- `score` (0–100) and `reasons` are set only by the sweeper. A question step from `questions.py` gets 70 and "question for you".
-- `item`: priority urgent +40, high +20, normal 0, low −15; a goal among the unpaused goals adds 20 for place 1, 4 less per place, at least 4.
-- `live`: `touched_at` adds up to 10 decaying linearly over 24 h, `pinged_at` up to 10 over 12 h, computed per request. Sweeps set `touched_at`, as does sending the user's message about the item.
-- `unseen` (SPEC RANK-14): counted from the later of `seen_at` and `touched_at`, or from `created_at` when neither is set; after `UNSEEN_GRACE_DAYS` (3) it rises `UNSEEN_PER_DAY` (4) a day up to `UNSEEN_MAX` (40), with the chip "unseen for N d" or "never seen, N d old". None while `set_aside` holds for the latest look.
-- `effort`: a point per minute of the user's timer on the item over the last `EFFORT_DAYS` (7) (`store._recent_effort`), up to `EFFORT_MAX` (25); a chip from 5 minutes. None while `set_aside` holds.
+The sweeper weighs the factors in the user's inbox settings together: priorities,
+recency, urgency, blockers, closeness to completion and the size of the user's part.
+The server enforces queue and focus rules around those scores.
 
 ### The sweeper session and launches (`sweeper.py`)
 
-One session, "Cockpit sweep", in the setup's `checkouts`, runs sweeps and checks per the cockpit skill's `references/sweep.md`. `sweeper.launch` queues each launch message to the session the last launch reached while it exists, else to a new session of that name, and stores `{message_id, kind, step_ids}` in kv `sweep_launch` in the same transaction, and a sweep's time in `sweep_launched_at`. `sweeper.busy` refuses (409) while a sweep runs, the launch message is queued or sending, a sent sweep launch has not seen `cockpit sweep start` within `CHECK_IN_MINUTES` (10), or a check is under way.
-
-Launchers: Full sweep now (`POST /api/sweeps/run`, sends `config.SWEEP_PROMPT`); Update (`POST /api/update`, a check, or the sweep prompt when the queue is empty); the wake loop every 30 s (`pause_once`, else `wake_once`, else `check_once`, else `fill_once`).
+A long-lived session keeps context between runs. Wake-ups collect relevant board
+changes rather than launching a new sweep for each write. The sweeper's own writes
+avoid waking another sweep. Launch and activity markers distinguish active work
+from an abandoned run.
 
 ### Wake-ups
 
-`unseen_changes` returns events after kv `sweep_seen_event` not written by the last sweep's actor, minus `QUIET_KINDS`, except an `item.image_added` on an untriaged to-do (`store.UNTRIAGED`). `wake_due` fires once the newest is `WAKE_QUIET_SECONDS` (60) old and at least `WAKE_GAP_MINUTES` (5) after the last sweep finished or a launch failed (30 when the user is away). With no changes, it also fires while `patterns.full_sweep_due` holds and the user has Cockpit open (`user_present`: kv `user_seen` at most `USER_PRESENT_MINUTES` old), once no sweep was started or launched for `SLOW_GAP_MINUTES` (`sweep_launched_since`; checks do not count, since a timed-out check is retried every few minutes), so a full sweep comes at least every few hours on a quiet board (SCOPE-3); that text says the board is quiet and lists no changes. The text, author `cockpit`, starts "Cockpit wake-up:", names the skill files to Read, says which sweep to run, and lists the last 30 changes in plain words (`describe`). It asks for a full sweep while `patterns.full_sweep_due` holds (no `sweep.finished` without an error and with a summary starting "Full" in the last `FULL_SWEEP_HOURS`, 3), otherwise a light one (SCOPE-3); a fill (below) likewise asks for a full sweep then instead of a quick one. `store.finish_sweep` returns a `warning` (printed by `cockpit sweep finish` on stderr) when a light sweep or fill finishes while a full one is due. Agents ask for one with `cockpit sweep request --reason`.
+Changes to steps, priorities, feedback and items can request a sweep. Wait
+conditions and times can wake an item's session. A full sweep reads configured
+connected sources; a light sweep focuses on the board and sessions.
 
 ### Checks
 
-A check covers the first `CHECK_TOP` (2) steps of the user's queue (`store.queue_top`). The sweeper answers per step with `cockpit step checked <id> --note` (`POST /api/steps/{id}/checked`, note ≤ 300 chars, 409 on a closed or withdrawn step; sets `checked_at`, `checked_by`, `check_note`), or closes or withdraws the step. `check_due` launches one by itself when kv `user_seen` (set by the user's `GET /api/state`) is at most `USER_PRESENT_MINUTES` (5) old, the last check went out at least 5 min ago, and a top step's check is older than `CHECK_EVERY_MINUTES` (30) or missing. `sweeper.checking` holds until each listed step has a later check or left the user's view, `CHECK_MINUTES` (10) pass without a verdict, counted from the send and from each verdict after it, or the message failed.
-
-A fill (SWEEP-7) is a quick sweep for work, sent as a sweep launch ("Cockpit fill: …", sweep.md section "Fill") with no change on the board. `fill_due` holds while kv `user_seen` is at most `USER_PRESENT_MINUTES` old, sweeps are not paused or busy, `store.queue_top` is empty (so nothing waits as ready next either, since `fill_queue` runs first), and no sweep started and nothing was launched in the last `FILL_EVERY_MINUTES` (15).
-
-`patterns.sweep_times(conn, days, now)` (SWEEP-16) gives, for full sweeps (summary starting "Full"), fills ("Fill") and light sweeps (the rest; `patterns.sweep_kind`), the count, median and slowest seconds from `sweep.started` to a `sweep.finished` without an error. The state carries it for the last `SWEEP_TIME_DAYS` (7) as `sweep_times` with `sweep_time_days`, shown in the Full sweep menu's tooltip; `cockpit patterns` prints it for its window.
+A check verifies specified steps against current state. It records freshness
+without consuming unrelated pending sweep changes. A stale step is revised or
+withdrawn, preserving the user's work.
 
 ### The user away (SWEEP-11)
 
-`user_last_active` is the later of kv `user_input` and the user's newest event. `user_input` and `input_minutes` come from `POST /api/presence`, at most once a minute.
-
-- From `SLOW_AFTER_MINUTES` (60): the wake gap is `SLOW_GAP_MINUTES` (30).
-- From `PAUSE_AFTER_MINUTES` (120), when not busy: `pause_once` sends a last check ("Cockpit pause: …", section "Pause") when the queue has steps, then sets kv `sweeps_paused` `{at, away_since}` and records `sweep.paused`. Wake-ups and checks stop.
-- `sweeper.resume(conn, how)` clears it and records `sweep.resumed`, which wakes the sweeper. The user's writes (message, hand-off, Run, Allow, Add, goal, feedback), Update, Full sweep now and `POST /api/sweeps/resume` call it; presence does not.
+Sweeps slow and pause while the user is inactive. On return, a short reorder can
+restore the queue before the next full update. A paused queue should leave a useful
+first action that is likely to remain valid.
 
 ### Sweeps
 
-`cockpit sweep start` (`store.start_sweep`) writes kv `last_sweep`, sets `sweep_seen_event` to the newest event and records `sweep.started`; 409 while one runs. A sweep runs until `cockpit sweep finish <id> --summary|--error` (409 for a replaced or finished sweep). Its heartbeat (`store.sweep_last_active`) is its actor's newest event since it started, other than the delivery worker's `message.sent` and `message.failed`, or its newest item, step or message write; after `SWEEP_SILENT_MINUTES` (20) without one it counts as abandoned. Summaries start "Full:" or "Light:".
+The bundled [sweep reference](../src/cockpit/skills/cockpit/references/sweep.md)
+describes full, light, fill, check, reorder and pause runs. Each run records what
+it checked and which sources were unavailable.
 
 ### Patterns (`patterns.py`)
 
-`GET /api/patterns?days=N` (1–90) returns `repeats` (sentences for counts ≥ `REPEAT_AT` (3) of a need kind dismissed, withdrawn or reopened, of one failure reason, or of feedback), `by_kind` and `by_source` (step outcomes; an agent's or Cockpit's done or dismiss counts as "closed by agents"), `median_minutes_to_done`, `messages`, `feedback` and the last 10 `sweeps`.
+Events record actions and recurring problems. Summaries let the sweeper inspect
+patterns without rereading repeated errors individually.
 
 ### Morning briefing (`briefing.py`, VIEW-8)
 
-The team is kv `team`, the user's own words (≤ 2,000 chars, `PUT /api/team`): Cockpit's page asks for it while it is unset, and the Briefing page changes it. The wake loop calls `briefing.launch_once`: from 07:00 (`BRIEFING_HOUR`) in the setup's `timezone`, once a day while the team is not empty, it queues `prompt()` (a briefing under 500 words that opens with `## Executive summary`, VIEW-9) to the session the last request reached, else to a new "Cockpit briefing" in `checkouts`, and stores kv `briefing_launch`. Windows run back to back. A failed request is retried after `RETRY_MINUTES` (60) the same day. `cockpit briefing put` (`POST /api/briefings`) stores that day's Markdown (≤ 20,000 chars), replacing an earlier put.
+Briefings summarize activity from collaborators the user selects. The configured
+timezone determines the morning schedule. Collection depends on the selected
+agent's available connectors. The summary comes first; detail remains available
+on the briefing page.
 
 ## 8. Tracking and usage
 
-### Timers (TRACK-2, TRACK-4)
-
-One `time_spans` row runs at a time.
-
-- `POST /api/steps/{id}/timer/start` (The user): ends any running span as `switch`, starts one; `{started: false}` when this step's runs; 409 unless open, not handed off and not snoozed. The page sends a press again through a dropped connection, one press after another in the order made, and starts no new try 60 s after the press (`TIMER_PRESS_MS`): the press then goes back on the page as failed. The span starts or ends when the press arrives.
-- `…/timer/pause`: ends it as `pause`; 409 when none runs. Start, pause and away then apply the changes held for the step (7).
-- Done, dismiss, withdraw, snooze, hand-off, Run and Allow end it with that action's name.
-- `store._away_since`: the end of the user's last input before a stretch of at least 30 min (`AWAY`) without `input_minutes`, counted from the span's start or `away_kept_until`. `POST …/timer/away {answer, since}`: `remove` ends the span at `since` as `away`; `keep` sets `away_kept_until` to now.
-- `POST /api/items/{id}/time {seconds}` sets the item's time. Lower: newest spans first; a running span ends as `corrected` and a new one starts. Higher: the difference is added as by `/time/add`.
-- `POST /api/items/{id}/time/add {seconds}` (TRACK-7) adds time the timers missed: a `corrected` span for the newest span's step, at the latest time before that span started that no timer span with a length (of any item) and no feedback's writing time covers, so the timesheet counts all of it. A running span keeps its start, so the away question does not count the added time. 400 on an item with no span, and above `ADD_LIMIT` (24 hours) at once, which also bounds a higher `/time`.
-
-Timer writes log no event.
-
-### Timesheet (`timesheet.py`, TRACK-3)
-
-`GET /api/time?days=N&tz=<IANA>` (1–90; bad zone 400) returns per local day, today first, `{date, worked, on_steps, on_feedback, active_without_timer}` in seconds, `totals`, `items` and `kinds` (timer time per item and need's first word), `sizes` (per step size that had timer time: `{size, steps, seconds, median}`, the median of the steps' own totals; NEXT-35), and `input_since` (kv `input_minutes_since`). Feedback time is `created_at − seconds` to `created_at`, minus timer time. Active time is `input_minutes` merged into stretches when at most `ACTIVE_GAP` (5 min) apart, each ending a minute after its last input, minus timer and feedback time.
-
-### Usage (`usage.py`, UI-12, UI-21)
-
-`usage.read` parses `~/.claude/rate-limits.json`, written by the user's status line script, into the state's `usage: {accounts, error}`, newest `captured_at` first. Each account has windows `five_hour` and `seven_day` with `used`, `elapsed`, `pace`, `resets_at`, `paced`. `pace`: with `f` the share elapsed and `lead = used − 100f`, `over` when lead > 20 − 20f, `under` when lead < 2 − 7f, else `near`. A missing or reset window is null. While another account's week is at 100 % with its reset ahead, `_bridge` measures this account's 7-day `elapsed` from the later of its window start and that account's `captured_at` to the earlier reset (`paced`).
-
-### Spend (`spend.py`, SESSION-9)
-
-`SpendIndex` reads `~/.claude/projects/**/*.jsonl` written in the last `HORIZON_DAYS` (35), then new lines every `REFRESH_SECONDS` (60), on its own thread. Each message id counts once, priced by `PRICES`; an unpriced model logs one error and counts $0. A turn runs from one real prompt to the next (task notices, hand-backs and a socket message's wrapper continue it); a subagent's use joins the turn it started in, and calls after a background task's notice woke a session whose turn had ended are the turn's `woken` part; a turn splits its use evenly across its loaded skills. Each turn has an `origin` from its prompt (`ORIGINS`: typed, the user's Cockpit message, sweep, the sweeper's or another session's message, Cockpit itself, a `claude -p` script) and each session a kind (the sweeper, or its first turn's origin). Use shows as USD, `week_percent` of `WEEK_LIST_USD` (2300) and `plan_usd` ($0.5 per percent). A call is a cache miss (SESSION-16, `mark_miss`) when the transcript's previous call had cached input and this call reads back less than half of it: the missed tokens are the smaller of the two inputs less this call's cache read, and the miss costs what those tokens cost over a cache read. A transcript's first call and the first after a compaction (its `compact_boundary` entry) miss nothing; a miss `PAUSE_MINUTES` (5) or more after the previous call is also counted as `paused_miss_usd`. Each use carries `misses`, `miss_tokens`, `miss_usd` and `paused_miss_usd`. `GET /api/spend?period=week|N` (the accounts' current weeks, or 1–35 days) gives `total`, `sessions`, `skills`, `origins`, `session_kinds`, the 50 costliest `top_turns`, the `MISS_TURNS` (10) turns with the costliest misses as `miss_turns`, `limits`, `codex` and `daily` (30 days of use per hour and steps closed); the state adds `spend` per session.
+Timers record active time on steps and allow corrections. Presence signals and
+idle handling distinguish activity from an unattended browser. Usage views show
+provider limits, token use, cache use and work by session or skill. Account
+selection considers availability and reset times; changing an existing session's
+account requires the user's action.
 
 ## 9. API
 
-Routes live in `create_app` (`app.py`); bodies are JSON (Pydantic models atop `app.py`) except item images. Errors are `{"detail": "..."}`: 400 invalid (`store.Invalid`, validation, SQLite integrity), 401 not signed in, 403 forbidden, 404 not found, 409 conflict, 413 too large, 503 database busy. `/api/*` responses carry `Cache-Control: no-store`. The `guard` middleware sets the caller and the actor recorded on rows; the rules (bearer token, cookie, `Origin` check on browser writes, `X-Cockpit-As` on agent writes) are in 2.
-
-Who column: **public** needs no sign-in; **any** is the user (cookie) or an agent (token); **The user** is `user_only`; **session** is `session_only`, the agent token.
-
-### Pages and sign-in
-
-| Method, path | Who | What |
-|---|---|---|
-| GET `/healthz` | public | `{"ok": true}` |
-| GET `/auth/google`, `/auth/google/callback` | public | Google sign-in (see 2) |
-| POST `/auth/sign-out` | public | clears the session cookie |
-| GET `/`, `/spec`, `/skills[/{name}]`, `/writing`, `/briefing`, `/usage` | any | pages (see 11); `/static/*` is public |
-
-### Board
-
-| Method, path | Who | What |
-|---|---|---|
-| GET `/api/state` | any | everything the page and `cockpit get` show; a GET by the user counts as seen (`sweeper.user_seen`) (see 11) |
-| GET `/api/items?key=` | any | one item with all its steps |
-| GET `/api/items/{id}/history` | any | the item's history (`history.item_history`, VIEW-10, VIEW-13), 404 for no such item; see 11 |
-| PUT `/api/items` | any | upsert an item by key; the user's fields are `kept` (see 7) |
-| PATCH `/api/items/{id}` | any | the same upsert by id |
-| POST `/api/items/add` | The user | Add: a `todo-<n>` item; body `{text, part, pinned}` |
-| POST `/api/items/{id}/images` | any | raw image body, at most 10 MiB (`store.IMAGE_MAX_BYTES`) |
-| GET `/api/item-images/{id}` | any | the bytes, cached immutable |
-| DELETE `/api/item-images/{id}` | any | an agent removes only images it added |
-| POST `/api/items/{id}/finish` | The user | Task done or Close item from a step: body `{step_id, how: complete\|close, answer, reason, session_id}` (`store.finish_item`; `session_id` is the step's session the page showed, null for none, and a changed one is refused with 409): closes every open step, moves the item to stage done or archives it, and tells the step's session, archiving it on its last open step (see 5) |
-| POST `/api/items/{id}/reopen` | The user | Undo of the latest finish (`store.reopen_item`) |
-| POST `/api/steps` | any | upsert a step by (`item_id` or `item_key`, `need`); a `permission` rule is checked (see 7) |
-| POST `/api/steps/{id}/{action}` | any | `reopen`, `snooze`, `take` are the user's (`store.USER_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). The user's `return` adds `stopped` and `unsent` (see 5). The user's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
-| POST `/api/steps/{id}/checked` | any | the step still holds; `note` required |
-| POST `/api/steps/{id}/hand-off` | The user | hand the step to a session (see 5, 7) |
-| POST `/api/steps/{id}/run` | The user | run the step's command on a thread (`commands.execute`) |
-| POST `/api/steps/{id}/allow` | The user | add the step's permission rule, tell the session (see 6) |
-| POST `/api/steps/{id}/timer/start`, `/pause`, `/away` | The user | step timer (see 8) |
-| POST `/api/items/{id}/time` | The user | set an item's tracked seconds (see 8) |
-| GET `/api/goals` | any | goals, in order |
-| POST `/api/goals`, PUT `/api/goals/{id}` | The user | add, reword |
-| POST `/api/goals/{id}/move` | The user | new `position` |
-| POST `/api/goals/{id}/{pause\|resume\|drop\|restore}` | The user | |
-| GET `/api/feedback?unread=` | any | feedback; unread by default |
-| POST `/api/feedback` | The user | new feedback |
-| POST `/api/feedback/read` | any | mark `ids` read |
-| GET `/api/writing`, `/api/writing/{id}` | any | good writing examples, newest first, with `item_title` and `text_html` (Markdown rendered) |
-| POST `/api/writing` | The user | mark `kind` step (`step_id`), page (`page_id`) or part (`target`, `quote`, optional ids and `session_id`) with a `note`; a part without words is 400 |
-| DELETE `/api/writing/{id}` | The user | remove an example |
-| POST `/api/presence` | The user | page input (see 7, 8) |
-
-### Messages and sessions (see 5)
-
-| Method, path | Who | What |
-|---|---|---|
-| POST `/api/messages` | any | queue a message to `target` and deliver it in the background |
-| GET `/api/messages/{id}` | any | one message with its state |
-| POST `/api/messages/{id}/retry` | any | an agent retries only its own |
-| POST `/api/messages/{id}/dismiss` | any | an agent gives a `reason` |
-| POST `/api/messages/{id}/restore` | The user | undo a dismiss |
-| POST `/api/messages/{id}/send-now` | The user | stop the session and resume it with the message |
-| POST `/api/messages/{id}/release` | The user | a hand-off message stops waiting for Take back |
-| POST `/api/messages/{id}/hold` | The user | The user is writing more in the notice with Take back: the message's wait for Take back starts again (MSG-10) |
-| POST `/api/messages/{id}/follow-up` | The user | `text` joins the user's message while it is queued, else goes as a new message to its session after it; `joined` says which (MSG-10) |
-| POST `/api/items/{id}/side-chat` | The user | `{session_id, text}`: ask a read-only copy of the session; the answer shows in `side_chats` (MSG-11) |
-| POST `/api/side-chats/{id}/send` | The user | send the side chat's question to the session itself as the user's message, once (MSG-11) |
-| POST `/api/sessions/{id}/restart` | The user | stop and resume a session at a dialog |
-| POST `/api/gcloud/sign-in`, `/api/gcloud/code` | The user | gcloud sign-in from the page: Google's URL, then the code |
-
-### Permissions (see 6)
-
-| Method, path | Who | What |
-|---|---|---|
-| GET `/api/permissions` | any | the settings file's mode, `allow` rules and auto-mode sentences |
-| POST `/api/permissions/rules`, `/rules/remove` | The user | add or remove a rule |
-| POST `/api/permissions/requests` | any | a hook reports a blocked call (`denied`) or a dialog (`asked`) |
-| GET `/api/permissions/requests/{id}` | any | one request; the `ask` hook polls it |
-| POST `.../{id}/allow` | The user | with `rule`+`list`, or allow once |
-| POST `.../{id}/deny`, `/dismiss`, `/tell`, `/active` | The user | answer, set aside, write to the session, mark worked on |
-| POST `.../{id}/withdraw`, `/propose`, `/requests/withdraw-all` | session | only for the request's own `session_id` |
-| POST `.../{id}/settle` | any | the `ask` hook stopped: `answered` or `expired` |
-
-### Sweep, briefing, docs, reports
-
-| Method, path | Who | What |
-|---|---|---|
-| POST `/api/sweeps/start`, `/finish` | any | claim a sweep (409 while one runs); finish with `summary` or `error` (see 7) |
-| POST `/api/sweeps/request` | any | ask for a sweep with a `reason` |
-| POST `/api/sweeps/run` | The user | Full sweep now |
-| POST `/api/update` | The user | Update: a check of the queue's top, or a sweep when empty |
-| POST `/api/sweeps/resume` | The user | resume paused sweeps |
-| GET `/api/briefings`, `/api/briefings/{id}` | any | list, one briefing (see 7) |
-| POST `/api/briefings` | any | store today's requested briefing, at most 20,000 characters |
-| POST `/api/briefings/{id}/read` | The user | mark read |
-| GET `/api/spec` | any | text, `version`, blocks with comments of the last 14 days |
-| POST `/api/spec/part`, PUT `/api/spec` | any | edit one part, or the whole spec at a `version`; the server commits (see 11) |
-| GET `/api/skills`, `/api/skills/{name}` | any | the skills list, one skill |
-| POST `/api/skills/{name}/part`, PUT `/api/skills/{name}` | The user | edit a skill |
-| GET `/api/patterns?days=1..90` | any | pattern summary (see 7) |
-| GET `/api/spend?period=week\|1..35` | any | spend per session and skill, and cache misses (see 8) |
-| GET `/api/time?days=1..90&tz=` | any | timesheet in an IANA zone (see 8) |
+The route definitions in `app.py` describe the request models. Main route groups
+cover board state, items and steps, messages and sessions, permissions, sweeps,
+feedback, pages, spec and skills. Sign-in routes are separate from agent API
+access. Requests that fail validation return errors; user-only and session-only
+routes enforce their caller restrictions on the server.
 
 ## 10. CLI
 
-`cockpit` (`cli.py`, console script `cockpit.cli:main`) is the agents' client. It sends JSON to `http://127.0.0.1:8790` (`config.API_BASE`) with `Authorization: Bearer` and the token in `~/.config/cockpit/token`, and every write's required `--as NAME` as `X-Cockpit-As`. Requests time out after 60 s. Exit codes: 0 done, 1 error (the server's `detail`, or "not reachable"), 3 `step put` left a closed step alone (`StepSkipped`). `item put` and `step put` list their JSON fields in `--help` (`ITEM_FIELDS`, `STEP_FIELDS`).
-
-| Command | Calls |
-|---|---|
-| `get [--json]` | GET `/api/state`: a text summary (counts, last sweep, warnings, failed messages with how to dismiss or retry them); `--json` without HTML, item copies, session prompts or tool inputs (`lean`) |
-| `item get KEY` | GET `/api/items?key=` |
-| `item put` (stdin) | PUT `/api/items` |
-| `step put` (stdin) | POST `/api/steps` |
-| `step done\|dismiss\|withdraw\|yield\|return ID [--note]` | POST `/api/steps/{id}/{action}`; `--note` only on done and dismiss |
-| `step checked ID --note` | POST `/api/steps/{id}/checked` |
-| `goals` | GET `/api/goals`, printed most important first; a paused goal has no place |
-| `image get ID --out PATH` | GET `/api/item-images/{id}`, written to PATH |
-| `image add ITEM --file PATH` | POST `/api/items/{id}/images`; ITEM is a key or id; type from the file's first bytes (PNG, JPEG, GIF, WebP) |
-| `image remove ID` | DELETE `/api/item-images/{id}` |
-| `send [--item ID [--step ID]] [--session UUID \| --new-in DIR] [TEXT\|-]` | POST `/api/messages`, then polls GET `/api/messages/{id}` each 1 s for up to 150 s; exits 1 if it fails or stays unsettled |
-| `message dismiss ID --reason` | POST `/api/messages/{id}/dismiss` |
-| `message retry ID` | POST `/api/messages/{id}/retry`, then waits as `send` |
-| `feedback [--all \| --mark-read NAME (--through ID \| --ids A,B)]` | GET `/api/feedback`; marking posts `/api/feedback/read` |
-| `deploy` | No API: installs the committed `deploy_branch` into the service's venv, pushes it and restarts the service (docs/LOCAL.md) |
-| `writing list [--json]` / `writing get ID` | GET `/api/writing`, each with who wrote it and the path of that session's transcript under `~/.claude/projects/` / GET `/api/writing/{id}`, the whole text |
-| `spec get --out PATH` | GET `/api/spec`; prints the version |
-| `spec edit --old-file A --new-file B` | POST `/api/spec/part`; an empty B removes the part |
-| `spec put --version V PATH` | PUT `/api/spec` |
-| `patterns --days N [--json]` | GET `/api/patterns` |
-| `briefing put` (stdin) / `briefing get` | POST `/api/briefings` / GET the newest |
-| `sweep request --reason` | POST `/api/sweeps/request` |
-| `sweep start` | POST `/api/sweeps/start`; prints the sweep id |
-| `sweep finish ID (--summary\|--error)` | POST `/api/sweeps/finish` |
-| `permission report` (hook JSON) | PermissionDenied hook: POST `/api/permissions/requests`, kind `denied` |
-| `permission ask` (hook JSON) | PermissionRequest hook, below |
-| `permission list --session UUID` | GET `/api/state`, filtered to the session's open and allowed-once calls |
-| `permission withdraw (ID... \| --all) --session UUID` | POST `.../{id}/withdraw` or `/requests/withdraw-all` |
-| `permission propose ID --session UUID [--sentence]` | POST `.../{id}/propose`; stdin without `--sentence` |
-| `attach SESSION` | no server call: finds the session in `claude agents` and shows it in tmux (`attach.py`, see 11) |
-
-`permission ask` posts the call (kind `asked`) with strings clipped to 2,000 characters and lists to 50. When the reply is already `allowed`, it prints the allow decision at once. Otherwise it polls every 2 s for up to 1,500 s (`permissions.ASK_WAIT_SECONDS`). Each round it reads the transcript's last 4 MiB: a result for the call there means the session answered the dialog, so it posts `settle` `answered` and exits silent. An `allowed` or `denied` state on Cockpit is printed as the hook's decision. An unreachable server is waited through. At the end it posts `settle` `expired` and prints the user's answer if one landed meanwhile (see 6).
+Run `cockpit --help` and each subcommand's `--help` for current arguments and JSON
+contracts. Writes require `--as NAME`. Typical operations include `get`, `item put`,
+`step put`, `send`, `page add`, `feedback` and `sweep`. `spec` commands edit the
+configured repository's spec through the server.
 
 ## 11. The page
 
-Six routes serve static HTML from `src/cockpit/static/` with `Cache-Control: no-cache`: `/` (`index.html`, `app.js`, `views.js`), `/spec`, `/skills`, `/skills/<name>` (all `spec.html`, `spec.js`), `/briefing` (`briefing.*`), `/usage` (`usage.*`). All share the header with the tabs Cockpit, Board, Briefing, Usage, Spec, Skills, and load:
+The main page lists items beside the selected step or conversation. Other pages
+show sessions, usage, briefings, shared pages, the spec and skills. The browser
+polls state and applies action results immediately, restoring the previous state
+and reporting errors when an action fails.
 
-| File | Role |
-|---|---|
-| `style.css`, `motion.css` | layout, function and the base rules |
-| `marks.css` | where each mark (UI-25, UI-34) stands and its size: the CSS sets `--glyph` to a `--mark-NAME` mask |
-| `look.css` | loaded last; the page's skin (paper, white cards, hairlines, Source Serif headings, Inter), every rule under `:root` |
-| `icons.js` | `<head>`, no defer: every icon as a 16×16 line drawing; sets each as a mask on `:root` (`--mark-NAME`), and `Icons.icon(name)` makes the inline SVG |
-| `motion.js` | tooltips, entrances, redraw animation (`Motion.redraw`) |
-| `presence.js` | `POST /api/presence` on real input, at most once a minute (see 7) |
+The browser opts into synchronization with `X-Cockpit-Sync: 1`. Its first
+`/api/state` response is complete and carries an `X-Cockpit-State`
+checkpoint, an identifier for the response's field hashes. The page sends that
+checkpoint as `X-Cockpit-Since` on its next read.
+When it is known, `X-Cockpit-Base` echoes that checkpoint, which the browser
+compares with its current checkpoint before applying a partial response. The JSON object contains
+`changes` (replaced top-level fields) and `removed` (deleted field names). The
+server keeps hashes for the last 64 sync responses overall, keyed separately for
+the signed-in user and token-authenticated agents, and still builds every state from current
+data. An unknown checkpoint returns a full state, including after a restart.
+A nonempty `X-Cockpit-Since` also opts in, preserving compatibility with earlier
+pages that send a checkpoint without `X-Cockpit-Sync`.
+Ordinary API and CLI reads return full JSON without computing checkpoint hashes.
+The page keeps a separate copy of the checkpoint's state in memory
+so local optimistic changes cannot alter it.
 
-Text goes in with `textContent`; only the server's `*_html` fields use `innerHTML`. `render.py` makes them: CommonMark with tables, raw HTML escaped, images off, links limited to http/https/mailto, opened in a new tab; the one HTML passed through is GitHub's `<details>`/`<summary>` block.
+Sync responses encode each top-level field once and hash those bytes. A partial
+response retains serialized bytes only for changed fields while building its body.
+Full bootstrap and recovery responses reuse all the
+encoded fields too, avoiding a second serialization of the complete state.
 
-### Board: two views, one poll
+Markdown HTML is reused in a 512-entry process cache. Keys contain the source,
+rendering mode, and only the item, step and figure references used by that source.
+Renamed mentions and updated page figures therefore render again. Documents over
+32,768 characters render directly. Empty or whitespace-only Markdown returns an
+empty string before cache-key construction.
 
-`index.html` holds both views; `views.js` sets `data-view` from the URL (`#board` is Board, else Cockpit). Both stay in the DOM, one hidden, so every section stays current. Cockpit holds `#blocked`, `#next`, `#queue`, `#goals`, `#feedback`; Board holds `#work`, `#sessions`, `#messages`, `#patterns`, `#time`, `#permissions`. Above both, the overview strips (VIEW-2/5/6/7) show one lamp per open item by `ball` and again by stage; a group's plate lists its items, and a ring marks items new or moved since the user last opened that plate (`localStorage` `cockpit-overview-seen`; open 800 ms marks seen). An item counts as worked on while one of its sessions, or of the sessions its open steps name or went to (`step_sessions` on the board's items), uses Claude now (`working_now`) or, while it runs (`alive`), waits for a command or subagent it started (`in_flight` `local_bash`, `local_agent`); a session at a dialog, or one that only waits for a scheduled prompt, does not. By stage, an item before dev with no PR goes under Research: a PR is the item's `pull`, a `/pull/` link, or a `gh:` key with no `/issues/` link.
+Folded ready-next steps count toward Inbox and keep their items out of other groups
+before their rows are built; only visible rows create DOM nodes. Database rows bypass
+the JSON parser for the common `[]` and `null` literals; each empty list is a fresh object, and
+other JSON values retain the normal parser and its validation.
 
-`app.js` polls `GET /api/state` every 5 s (`POLL_MS`) while the tab is visible and redraws at least every 60 s (`RERENDER_MS`). It redraws when a fingerprint of the state less `now` and `usage` changes; usage redraws only its header pill. `render()` draws the header, then each entry of `SECTIONS` (`renderBlocked`, `renderSteps` for `#next`/`#queue`, `renderWork`, … `renderPermissions`) inside `Motion.redraw`. Patterns, Your time and Permissions fetch `/api/patterns`, `/api/time?days=14&tz=…`, `/api/permissions` when opened.
+A step card shows its links under its text, above its answers (`app.js coreLinks`):
+a chip for each core link, then "Other N", which opens the task's other links. Its
+"On this task" group holds the item's pages and links; "Mentioned earlier" holds the
+links of the task's other steps (their core links, then those written in their body
+and details; closed steps too) and those in the user's messages on it. The server gathers those as each state item's
+`mentioned_links` (`store._mentioned_links`, two queries for all items in the state):
+`{label, url, step_id}`, with `step_id` null for a message, labelled by the markdown
+link's words or, for a bare address, the address without its scheme. Code spans are
+skipped. The page shows each link once, leaves out one the step's text already holds
+(except a shared page) and draws a page icon before a link to a shared page within a
+sentence. The step's ⋯ menu holds no links.
 
-Redraw rules (UI-16):
+A server build version identifies changed assets. Each page carries the version that
+sent it in a `cockpit-version` meta tag, and is built per request with no ETag so a
+304 cannot keep an old version on a new page. Open pages offer Reload while the
+running version differs from their own, and take the key away if it goes back. The
+main page reads the running version from state; the spec, briefing, usage and shared
+pages list check `/api/version` through `page-update.js`, each minute and when they
+come back into view.
 
-- A poll skips a section holding the focused field or the feedback pick, and redraws once focus leaves. The user's own actions redraw all and restore focus and caret by `data-key`.
-- `safeRender` waits while text is selected and from pointer press until the click lands (≤ 3 s; 400 ms after release on touch).
-- Open sections and folds survive: `rememberOpen` saves a disclosure's state on the click, before the toggle event.
-- Drafts live in `ui.drafts` and `localStorage` `cockpit.drafts`; a send clears one only if it still holds the sent text.
-- Actions draw optimistically (`ui.pending`); a counter (`ui.tick`) drops the optimistic change once a state requested after the server's answer arrives. Undo and Take back queue behind the action they undo.
-- The message box on an item row and on a step card has an Ask while it works button beside Send while it writes to the item's Claude session and that session works (MSG-11); its tooltip says Send waits for the session's turn. The button calls `askSideChat`, which toasts at once. `sideChatBlock` draws the item's `side_chats` above that box, the last three exchanges open and the older ones under Earlier; Send to the session calls `/api/side-chats/{id}/send`.
-- Motion animates heights (240 ms), moves, entrances and exits, and holds the scroll on what the user looks at; not on first paint, after the tab was hidden, within 2 s of a key press, or past 80 moves. Changed words get a 1.2 s grey wash; Next up compares part by part (`data-parts`). Reduced motion keeps fades and the wash.
+Reload keeps drafts, open rows and the place on the page. Pages holding writing only
+in memory give it to `PageReload.hold`, which carries it across the reload in
+sessionStorage, and read it back once with `PageReload.take`. On the spec, writing on
+a part that changed meanwhile lands in a banner instead of an editor over the newer
+text. These pages draw after their first fetch, so `page-update.js` also puts the part
+in the middle of the window back where it was, since the browser's own scroll restoring
+finds nothing to land on.
 
-### Steps and items
+Cmd+K opens search and actions; `?` opens shortcut help. The optional Vim prompt editor
+is bundled locally and loads when Vim is enabled. Native reply boxes work while
+it loads; the upgrade keeps their drafts, quote display elements and focus.
 
-- **Next up** is the first queue step as a large card; five more show as rows (`QUEUE_TOP` = 6), then "Show N more", then the groups Ready next and Snoozed (see 7). The work beyond the queue follows in the same list (`renderWork`, VIEW-18), under no heading and as close as the queue's own groups (`--section-gap`): Matters most, the groups by `ball` except `you`, then Closed. A row expands in place to the card. A closed row leads with the item's short title in bold, the ask after it in the second colour (SESSION-3; a long older title stops at 26 characters, whole in its tooltip); on a phone the title takes a line of its own.
-- A card: priority tag, the item's title (on Next up a 19 px heading in the "Next up" line, SESSION-3), "step 1 of 2" beside it while the item has other open steps (`stepOf`, SESSION-4; a row shows it after the item's title too), goal and blocks chips, check mark, the ask, why-now with ≤ 2 reason chips, the body (labels "What changes.", "What you decide.", "Ready.", "After." become margin icons), images, details, the draft (Copy writes `text/html` and Markdown `text/plain`; folds past 6 lines or 480 chars), links (4, then "+N"), the last run, a command or permission block with Run or Allow (NEXT-18), one-click answers (NEXT-21; a closing answer in plum, CONTROL-15), the keys Done (a square check that closes only the step; on the session's last open step the key reads Archive session; Done on a `read:` step is always the check, as the server only closes it), Snooze, More (with Dismiss and Close item, which asks for a reason and names the item) and the session key, and the composer. On the item's last open step Done carries a chevron and opens the finish panel under the keys (`finishPanel`): the question "How does <item> end?" and three options, each with a line on where the task goes and how to get it back: Task done (plum; the item moves to Done this week in All work, Undo on the notice), Not needed: close it (opens Close item's reason box; Closed under the queue lists it for a day with Unarchive) and Not done yet (focuses the reply box; the task stays open). A footer says which session hears the choice and that nothing is deleted. E opens the panel with Task done focused, so E then Enter finishes from the keyboard. Task done plays a short check-mark burst while the card lifts away and the item's light leaves the status lights; Undo shows at once.
-- **Overlay** (UI-19): while a step's timer is not running, its content after the why is blurred under "Start this step" ("Continue this step" once timed); a press removes it and starts the timer, a pause covers it. On a snoozed step it reads "Unsnooze and start": `wakeAndStart` wakes the step (`snooze` with `until: null`, as Unsnooze) and starts its timer once Cockpit answered, since `start_timer` refuses a snoozed step (feedback 248, 249). Answers, Run and Allow work without it.
-- **Running or paused** (TRACK-6): a step card is `on-clock` while its timer runs and `paused-clock` once it ran (`clockClass`). Running: its clock ticks in a lit readout (a soft amber block, no outline), and `body.timing` steps every other section (and the other queue rows) back to 55 % and mostly grey; the card carries a 6 px solid accent bar along its top, inside the card and over its edge (`.next-card.on-clock::after`), and a running queue row a 4 px top bar; no frame, halo or label. A capture-phase `click` or `focusin` on a field outside that card (`pauseOutside`) pauses the timer after the press lands and toasts "Paused: you left the step" with Continue; `KEEPS_TIMER` lists what leaves it running (header clock, page tabs, the brand menu that holds them and the feedback entry on a phone, dialogs, toast, feedback). Paused: the overlay shows the stopped clock above its key, and the header shows a "Paused" chip with play for `ui.pausedStepId` (the step last paused here) or Next up. Paused clocks (`.paused-time`) breathe slowly (to 50 %, 900 ms fades) with `body.pulse-dim`, which `tickTimers` toggles each second.
-- **Time added while away** (TRACK-5): the page notes when the user left it (`ui.leftAt`: window blur or hidden; or `ui.lastInput` once three minutes pass without pointer, key or wheel input, `IDLE_MS`). On return, while a timer runs and it counted 30 s to 30 min meanwhile, `cameBack` waits `BACK_SETTLE_MS` (1.5 s), so the press that brought the user back can land, and `offerUndoAdded` sets `ui.added` only when the same step's timer still runs and the step is still in the user's queue or ready next and not handed off: the header shows "+1m 35s" beside the clock (`.time-added`, a pop and three glows, kept in place across redraws by a negative `animation-delay` set through `el.style`, since the page's Content Security Policy drops a `style` attribute, gone after 15 seconds, `ADDED_SHOWS_MS`; two minutes lingered, feedback 250), and a toast offers Undo. Leaving again before that check ran keeps the first leave (`leftPage` cancels the pending `ui.backCheck`), and the count runs from the later of the leave and the timer's `started_at`, so a time correction meanwhile restarts it; the badge goes up through `safeRender`, which waits while a press is under way. A press under way puts off the whole offer, which then checks again; while a notice with Take back shows, only the badge offers Undo, since replacing that notice would send its message at once. Pressing the badge asks "Undo adding 1m 35s?" in the time dialog. Undo is a correction (`POST /api/items/{id}/time`) to the item's time less the added seconds, so the running timer runs on from then. Half an hour or more is TRACK-4's server-side question.
-- **Steps the user is on** (NEXT-16, NEXT-28): the queue follows the server's order, except placed steps (`ui.placed`, id → index): a step takes the place it is drawn at when its timer starts and keeps it, paused too, until the user presses Reorder or it leaves the queue (`placeSteps`, `shownOrder`). Reorder shows on a placed step drawn away from its ranked place; it pauses the step's timer, drops the placements of steps whose timer no longer runs and scrolls to Next up. A step the user has open, drafted, timed or placed that leaves stays as a dimmed "Left your queue" row. An agent's rewrite marks it "Updated".
-- **Priority tag** (CONTROL-7): click cycles normal → high → urgent → low, right-click back; it PATCHes the item and reorders with `PRIORITY_BONUS`, a copy of `rank.py`'s.
-- **History** (VIEW-10, VIEW-13): `historyBlock` draws `GET /api/items/{id}/history`, fetched again when `historyVersion` (the item and its open steps) changes or after 15 s (`HISTORY_STALE_MS`); `refreshShownHistories` checks every 5 s for a drawn history that old and refetches it, redrawing only when it changed, since a reply can come in with no other change to the page. Turns are read every 10 s, so a reply shows within about half a minute (feedback 251). Each entry is one exchange: the user's action (a message, an answer, Run or Allow; a text over 140 characters shows its summary, or its first words, with Show all) and what came back: the step version an agent put up after it ("Step"), a closure ("Closed", "Dismissed"), else the reply the session's next turn ended with ("Reply"). Between two entries a bar splits the time into agents working (a turn of one of the item's sessions, or a session working now), you on it (the step timer), waiting on you (an open step in the user's queue) and waiting; each stretch's times are its tooltip, the totals sit under it, and other authors' messages fold into one line. On a step card, after play, it sits above the body: Earlier (N), the previous exchange in quiet lines, then the current one (the user's last action on this step or on the item, else the item's last action), whose answer is the step itself; a reply there shows whole, not its summary (feedback 251). On an open item row under All work every exchange shows. Ages read "… ago" with the exact time on hover, as on message rows (MSG-6).
-- **The work beyond the queue** (`#work`) groups items by `ball`. Each item shows once: an item with a step on Next up, in the queue, Ready next or Snoozed shows only as that step, so it has no row there, also when its `ball` is `agents` because its session works on while its `read:` step waits (feedback 275). The status lights still count by `ball`, so a group's caption adds how many more of its items show as a step above. A step card folds in its item's project, sessions and controls (`taskFold`: priority, pin, goal, stage, blocks; Close item stays in the card's More menu). `itemControls` takes a `place` that keys its menus and Blocks field per copy (`${item.id}` on the row, `${item.id}:step:N` in step N's fold), so two steps on one item keep their own open menu and focus. A to-do's step card carries `data-drop-item` as its row did, so pasted images attach. `openInWork` (views.js) opens an item's row, or its step through `openItemStep` when it has no row, and returns what it showed. **Blocked and waiting** draws the cards of 6; **Sessions** shows 10 rows, each with an iTerm2 link (`iterm2:/command?c=…` from the state's `attach` with the short session id; none on touch screens).
+### Installing as an app
 
-### Header and overlays
+Every page links `manifest.webmanifest`, which browsers fetch without the cookie, so
+that route and the icons are public. `scripts/render_app_icons.py` renders the PNG
+icons from `icon.svg`. An installed window has no address bar, which is why the
+pages other than the main one need their own Reload.
 
-- Counts, each when non-zero: "for you", waiting permissions, one red count for auto-mode blocks plus failed messages, `agents_working`, sessions at a terminal dialog. Then the usage pill (UI-12; per window share used, time gone, gauge coloured by `pace`; hourglass when the report is over 30 min old), the gcloud gauge (UI-17; a cloud filled by the time left, emptying from the top, green then orange from half, a warning sign in the last hour, a red error sign once signed out; sign-in box in the banner via `/api/gcloud/sign-in` and `/code`), Update with its freshness bar, and the sweep menu (Full sweep now). The brand menu holds the per-browser Vim editing switch above Sign out on every page (`prefs.js`).
-- **Build version** (UI-13): `app.build_version` hashes every file of the package (`__pycache__` excluded) to 12 hex once at `create_app`; the state carries it as `version`. When it differs from the page's first, "New version · Reload" shows; the page never reloads itself. Reload keeps open rows, order, focus and scroll in `sessionStorage` `cockpit.reopen`.
-- Banner: sweeps stopped (Restart, `POST /api/sweeps/resume`), gcloud signed out, server warnings, "Cockpit could not refresh" after 60 s of failed polls.
-- Toasts: one at a time, 8 s, paused under the pointer; Undo sends the opposite action; `gone` runs when one leaves unpressed and releases a hand-off (`releaseHandOff`, see 5). While a toast's Add more box is open, a new toast waits (`ui.toastWaiting`, the newest of several) and shows once the box closes or the toast goes. Each toast gets its number (`ui.toastCount`) when it is asked for, waiting or not; `ui.toastShown` is the number on screen, and `retoast` and `offerFollowUp` on a waiting toast apply when it shows. A press on a toast's button closes it (`closeToast`), runs the action, then shows the waiting toast, so the action reads the toast it was pressed on.
-- A refused send puts its words and To back into their box (`putBack`), unless the box's To changed since, also when the box is empty now: the refusal's toast then keeps the words in its tooltip. Words a closed page left unsent (errors.js `notSent`, reported on the next page load) go back by the same rule, read from the stored choices (`writesElsewhere`), and otherwise stay in the notice.
-- A priority's box saves on leave or Enter (`rewordGoal`); words saved while its earlier save is on its way wait in `ui.goalsAfter` (a newer wording replaces a waiting one) and are compared with the text that save left on the server once it is done.
-- Feedback mode (FEEDBACK-2..4, key `f`): a capture-phase click listener picks the nearest `PICKABLE` part; Wider/Narrower walk up to the whole page; Send posts `target` (`page:<area>[/step N|/item N][/session UUID][/<kind>]`), `quote` (≤ 2,000 chars) and `step_id` or `item_id` to `POST /api/feedback`. Writing feedback pauses the step's timer and times the feedback (`ui.feedbackHold`). Good writing (FEEDBACK-8) in the same box posts the pick to `POST /api/writing` instead, with the box's text as the note: a step card as `step`, a link to a shared page as `page`, anything else as `part`; a step's More menu marks the whole step, and the other tabs (`feedback.js`) mark parts. Good writing ends feedback mode, as Send does.
-- `#time-dialog` (TRACK-4) asks about an `away_since` on the timer and sets an item's time: lower, higher, or `+20m`, which goes to `/time/add` so the browser's clock does not change the amount (TRACK-7). The header chip has no + of its own (feedback 246): its clock opens the dialog.
-- Tooltips: every `title` moves to `data-tip`, opens after 400 ms; `data-time` adds the exact time, `data-key` the shortcut; a 500 ms long press shows it on touch.
+There is deliberately no service worker. Files reach the installed window through the
+same HTTP cache rules as a browser tab, and Reload stays the only way a page changes
+version. An installed window therefore needs the server: with no connection, or during
+a restart, it shows the system's or the proxy's error page until it is reopened.
 
-### Looks and layout
-
-One look (UI-29): Inter, Source Serif 4 headings, hairlines, rounded corners; fonts ship in `static/fonts/`. Icons and marks are line drawings in one style (UI-34): 1.5 px round strokes on a 16 px grid, drawn at 12 px beside small text, 14 px before a heading and in buttons, 16 px elsewhere. A visual change is checked light and dark, at 1440 and 390 px. Colours are OKLCH tokens: amber waits on the user, red failure, blue agent working, green done (usage pace excepted). Max width 1320 px; breakpoints 1000 px (side column below, two-line header), 1001–1279 px (Spec, Skills, read Briefing move to the brand menu), 640 px (phone) and 400 px; `pointer: coarse` gives small controls 44 px tap areas.
-
-The command switcher (`keyboard.js`, Ctrl+K) lists pages, actions, the unarchived items in the state (open work and recently done work) and sessions. An item matches on its key, title, summary (a to-do's own words) and `agent_summary`. A session matches on its name, provider, folder and id, and on the title, summary and `agent_summary` (not the key) of every item not yet done whose `sessions` lists it; a session found only through those words ranks just below the best-scoring of those items, so Enter opens the work (SESSION-3).
-
-Session prompt/reply composers can opt into CodeMirror 6 with `@replit/codemirror-vim` through **Vim editing** in the brand menu (every page) or the command switcher. `frontend/prompt-editor.js` builds to the checked-in `static/prompt-editor.js` using the locked dependencies and `build.mjs`; the latter also collects complete dependency licenses. Node is needed only to rebuild this artifact. `prompt-editor.css` skins the editor. The setting is browser-local (`cockpit.vim`, off by default) and follows storage events between tabs. Other textareas stay native.
-
-`CockpitEditor.create` wraps the existing draft textarea. CodeMirror changes update that backing field and emit its normal input event, so saving, recipient selection and Send share the existing path. Views are keyed by draft key and reused across synchronous redraws to retain selection, Vim state and undo history. `captureFocus` and `focusDraft` include editor content; polls hold a section while it has editor focus, as with native fields. Removed composers destroy their views. Cmd/Ctrl+Enter uses the current composer's Send callback; normal app shortcuts already suspend within contenteditable fields, including Vim Normal mode. Tab remains available to leave the editor. The index response adds a fresh **style-only CSP nonce**, consumed by CodeMirror's style facet; inline scripts remain disallowed.
+Shared HTML pages render in sandboxed frames. Page comments and choices return
+to the owning conversation. Images and inline figures help explain a decision
+without requiring a separate visit.
 
 ### Spec and skills pages (`spec.js`, `spec.py`)
 
-`spec.js` picks from its path the spec (`/api/spec`), the skill list (`/api/skills`) or a skill (`/api/skills/{name}`), and polls every 15 s while visible. `spec.blocks()` splits Markdown into headings, paragraphs, list items (`- ` or `7. ` with indented lines), table rows (not header or separator) and code blocks (fences, a skill's frontmatter), each with exact text, line range and key: `spec:<ID>` for a requirement row, else `spec:<section>:<first words>` or `spec:#<heading>`; skills use `skill:<name>:`. The view adds HTML, `version` (16 hex of the text's SHA-256), and comments from 14 days (`SPEC_COMMENT_DAYS`) by key, plus `unplaced_comments`.
+Markdown headings, paragraphs, list items and table rows become editable blocks.
+Requirement row IDs give stable block keys. The eight spec columns are ID,
+Requirement, Origin, Strength, Status, Evidence, Last change and Comments.
 
-- **Comment**: `POST /api/feedback` with the block key as `target`; a sweep handles it (see 7).
-- **Part edit**: `POST …/part` with `old` (the block's text) and `new` (empty removes). No match, or several, is a conflict. The user's edit of a requirement row replaces its Last change with "YYYY-MM-DD edited by <name> on Cockpit"; git keeps every earlier change.
-- **Whole edit**: `PUT` with the starting `version`; a mismatch is a conflict, and "Save over newer changes" resends with the latest version.
-- Edits run under one lock, write via a temp file and commit that file alone. A skill edit requires the checkout on its sync branch, pulls `--rebase --autostash` before and after the commit, and pushes `HEAD:<branch>`. Git calls time out at 30 s. The reply has `changed`, `committed`, `commit_error`. A poll that finds the file changed keeps an open editor and shows a reload banner. Skill edits are user-only (see 9).
-
-`/writing` (FEEDBACK-8), linked from the Skills list, lists `/api/writing` newest first: title, kind, date, the item, who wrote it and the session, the user's note, and the text (a step as rendered Markdown, a page as a link to it, a part as a quote; long texts fold). Remove takes two presses.
-
-### Briefing and usage pages
-
-- `/briefing` (VIEW-8): the newest briefing or `?id=N`, earlier days beside it, and while the newest request is unanswered, that it is being written or why not. Opening an unread one posts `/api/briefings/{id}/read`. Checks every minute. The tab shows an amber light while `briefing.unread`.
-- `/usage` (SESSION-9, SESSION-16): `/api/spend?period=` this week, 1, 7 or 30 days, as share of a weekly limit, API list price or that share at the plan's price. Top to bottom: the weekly meters; the last 30 days as bars of use and steps done; three tiles (the period's total with its calls, turns, sessions and the subagent and after-task shares; the cost lost to cache misses; the share of input read from the cache) and the cost by kind of token as one bar with a legend; Where it went, ranked bars of the six biggest sessions, skills and starts of work; Cache misses, the definition in words and ranked bars of the sessions and turns with the costliest misses. One disclosure, All the tables, holds the sortable tables (by model, session, skill, start of work, kind of session, the biggest turns, Codex), each with Subagents, After tasks and Cache misses columns; a card's All in the table opens it at that table. Refreshes every minute, every 5 s while the server is still counting (see 8).
+Part edits match the exact previous text once; whole-document edits compare a
+version hash. Conflicts return an error rather than overwriting newer content.
+Writes are serialized, saved through a temporary file and committed individually.
+Configured repository and branch checks protect spec and skill edits. A tracked
+dirty deployment checkout refuses spec edits and names the affected files.
 
 ## 12. Tests
 
-- `uv sync --extra test`; `.venv/bin/python -m pytest -q -p no:warnings`; lint `uvx ruff check src tests`.
-- One `tests/test_<area>.py` per module or feature. `conftest.py` uses `tests/setup.toml` (a user named Sam); its `world` fixture builds the app on a temporary database with a signed-in `TestClient`, a temporary git `spec_repo`, temporary Claude settings, `FakeCache` sessions, `FakeRunner` for every `claude` command and `fake_gcloud.py`. `world.agent(name)` gives agent headers; `anonymous` has no cookie. No test touches live data or sessions.
-- `test_setup.py` fails when any file in the repo contains the installed user's name or the part of their email before the @ (read from `~/.config/cockpit/setup.toml`), so code, tests and docs say "the user" and take the name from the setup. Without an installed setup it is skipped.
-- `test_history.py`: step versions, turns read once each, pairing actions with answers, the time split, summaries and a failed one, the route.
-- Pages have no unit tests. `tests/browser/` holds hand-run Node 18+ scripts using Playwright's Chromium (`README.md` there details them). `serve_slow.py` serves the checkout on copies of the live database and Claude files, with fake sessions, holding each non-GET `/api/` call 2 s; `serve_preview.py` does not hold. `instant_update.cjs` (UI-8, ~3 min) passes each control whose effect shows within 300 ms; `usage_colours.cjs` (UI-12) checks the usage pace colours; `shots.cjs` takes screenshots.
+```bash
+uv sync --extra test
+.venv/bin/python -m pytest -q -p no:warnings
+uvx ruff@0.17.3 check src tests
+uvx ty@0.0.89 check
+```
+
+The Python fixtures create temporary databases, repositories, provider settings
+and fake agent processes. `tests/test_spec.py` checks Markdown block parsing and
+spec editing. Provider tests use fake protocol requests rather than live model
+calls. See [browser test instructions](../tests/browser/README.md) for separate
+browser checks and their environment requirements.
 
 ## 13. Deployment
 
-1. Non-editable install, so the service ignores checkout edits: `uv pip install --reinstall-package cockpit --python ~/.local/share/cockpit/venv/bin/python <checkout>`. `~/.local/bin/cockpit` links to the venv's `cockpit`; `desk` to `cockpit`.
-2. `~/.config/cockpit/` as in 1; the server creates `token` and `cookie-key`.
-3. systemd user unit `cockpit.service`: `ExecStart` the venv's `cockpit-server`, `Restart=on-failure`, `RestartSec=5s` and the full login `PATH`, which sessions it starts inherit. Lingering is on. `claude` runs in its own scope (see 5), so a restart leaves sessions running.
-4. Caddy serves `cockpit.34-74-51-185.sslip.io` (ACME TLS, HSTS) with `reverse_proxy 127.0.0.1:8790`, removing `Authorization`, `Forwarded` and `X-Forwarded-*`; uvicorn has `proxy_headers=False`. `desk.34-74-51-185.sslip.io` redirects there. Apply: `sudo caddy validate`, `sudo systemctl restart caddy` (no admin API, so no reload).
-5. `~/.claude/settings.json` runs `cockpit permission ask --as permission-hook` on `PermissionRequest` (1800 s) and `cockpit permission report --as permission-hook` on `PermissionDenied` (10 s). `cockpit-standing-rules` adds the standing rules and attribution hook (see 6).
-6. The checkout `~/dev/keeper/desk/.claude/worktrees/desk-v1` (on the user's long-lived personal branch, named by `git config cockpit.pushBranch`) has `.githooks/post-commit`, and the repo's `core.hooksPath` (shared by every worktree) names that folder by its absolute path; the hook pushes each commit on that branch to the branch of the same name on `Keeper-Dating/cockpit` within 20 s (CODE-1), and a failed push is retried by the next commit. `main` takes changes through pull requests (CODE-4).
+Start with the local installation in [the README](../README.md). For a persistent
+service, install into a dedicated environment so checkout edits leave the running
+package unchanged. macOS uses `cockpit service install`; Linux can use a systemd
+user service whose `ExecStart` points to the installed `cockpit-server`, in
+`~/.config/systemd/user/cockpit.service` so that `cockpit deploy` restarts it. Give
+the service the PATH needed by Git and the selected agent tools.
 
-Redeploy: step 1's install, then `systemctl --user restart cockpit`; the page sees the new build version and offers Reload (see 11).
+For remote access:
+
+1. Set `auth_mode = "google"`, the allowed email, and an HTTPS origin in setup.
+2. Create a Google OAuth web application client with redirect URI
+   `<origin>/auth/google/callback`. Save its JSON privately as
+   `~/.config/cockpit/google-oauth-client.json`, mode 0600.
+3. Put a TLS reverse proxy in front of `127.0.0.1:8790`. Strip incoming
+   `Authorization`, `Forwarded` and `X-Forwarded-*` headers. The server disables
+   proxy-header interpretation. Agents use the loopback API directly.
+4. Start the server and sign in as the configured Google account.
+5. For Claude permission cards, install the two hooks shown in the README.
+6. For public pages, give them a host of their own and set `public_origin`. Point its
+   site at the same `127.0.0.1:8790` with the proxy setup under "Public pages" in
+   section 2: it passes the four public requests and the `Cookie` header, which a
+   visitor's sign-in needs, and strips the headers above. Keep no access log for it,
+   and keep the link out of the proxy's error log, which records a request that fails
+   while Cockpit restarts.
+
+For a manual service update, reinstall the package into the service environment
+and restart that service. The page offers Reload when it sees the new build, in an
+installed window as in a browser tab.
+For the `cockpit deploy` workflow on macOS and Linux, see [LOCAL.md](LOCAL.md). Configure your
+own repository branch and update policy; no organization-specific branch is needed.

@@ -11,6 +11,8 @@ from cockpit import cli, store
 from tests.conftest import ORIGIN, World
 from tests.test_cli import route_cli_to
 
+LOOK_AGAIN = "2026-02-05T00:00:00Z"
+
 
 def put_item(world: World, key: str, **fields) -> int:
     agent = TestClient(world.client.app, base_url=ORIGIN)
@@ -31,11 +33,11 @@ def shown(world: World) -> list[dict]:
 
 def test_the_list_shows_in_order_until_its_work_closes_or_comes_to_the_user(world: World) -> None:
     assert shown(world) == []
-    review = put_item(world, "note:review", stage="review", waiting_on=[{"kind": "bot", "who": "IG-11"}])
-    release = put_item(world, "note:release", stage="staging", waiting_on=[{"kind": "release", "who": "prod release"}])
-    entries = [{"item_id": release, "line": "Waits on Tuesday's prod release"}, {"item_id": review, "line": " IG-11 reviews it "}]
-    assert put_list(world, entries) == (200, {"entries": [entries[0], {"item_id": review, "line": "IG-11 reviews it"}]})
-    assert shown(world) == [entries[0], {"item_id": review, "line": "IG-11 reviews it"}]
+    review = put_item(world, "note:review", stage="review", waiting_on=[{"kind": "bot", "until": LOOK_AGAIN, "who": "review-bot"}])
+    release = put_item(world, "note:release", stage="staging", waiting_on=[{"kind": "release", "until": LOOK_AGAIN, "who": "prod release"}])
+    entries = [{"item_id": release, "line": "Waits on Tuesday's prod release"}, {"item_id": review, "line": " review-bot reviews it "}]
+    assert put_list(world, entries) == (200, {"entries": [entries[0], {"item_id": review, "line": "review-bot reviews it"}]})
+    assert shown(world) == [entries[0], {"item_id": review, "line": "review-bot reviews it"}]
 
     # A step for the user brings the review to them: it leaves the list.
     agent = TestClient(world.client.app, base_url=ORIGIN)
@@ -76,10 +78,10 @@ def test_a_put_names_what_is_wrong_and_keeps_the_list(world: World) -> None:
 
 
 def test_the_cli_puts_the_list_from_stdin_and_prints_it(world: World, monkeypatch, capsys) -> None:
-    review = put_item(world, "note:review", stage="review", waiting_on=[{"kind": "bot", "who": "IG-11"}])
+    review = put_item(world, "note:review", stage="review", waiting_on=[{"kind": "bot", "until": LOOK_AGAIN, "who": "review-bot"}])
     route_cli_to(world, monkeypatch)
-    monkeypatch.setattr("sys.stdin", io.StringIO(f'[{{"item_id": {review}, "line": "IG-11 reviews it"}}]'))
+    monkeypatch.setattr("sys.stdin", io.StringIO(f'[{{"item_id": {review}, "line": "review-bot reviews it"}}]'))
     assert cli.main(["progress", "put", "--as", "sweep"]) == 0
     assert "stored the list (1 of at most 5)" in capsys.readouterr().out
     assert cli.main(["progress", "get"]) == 0
-    assert capsys.readouterr().out.strip() == f"{review} Note:Review: IG-11 reviews it"
+    assert capsys.readouterr().out.strip() == f"{review} Note:Review: review-bot reviews it"

@@ -1,21 +1,21 @@
-// The user's actions go through a connection that drops (SPEC CODE-5, to-do 207, 19 Oct: hand-offs made on
-// a bad connection failed with "Failed to fetch" and were lost).
+// The user's actions go through a connection that drops (SPEC CODE-5).
 // Checks, on the main page at phone width:
-// - an answer pressed offline shows at once, the header says it waits to send, and nothing reaches Cockpit;
+// - an answer pressed offline shows at once, the header says it waits to send with the hold of the step that takes
+//   its place, and nothing reaches Cockpit;
 // - back online, it reaches Cockpit once, the header note goes, and no failure shows;
 // - an answer whose first answer from Cockpit is lost on the way back is sent again and still makes one message;
-// - an action whose try stalls (no answer at all) shows as waiting after a few seconds, and is dropped after
-//   its try time and sent again;
-// - presses on one step or item made offline reach Cockpit in the order made: Done, Undo, Done leaves the
-//   step done, and of two priorities the later one holds;
-// - a reply still waiting when the page reloads is kept in the browser: the reload asks nothing, and the
-//   reloaded page sends it once Cockpit is reachable, once;
-// - a reply the reloaded page sends but Cockpit refuses puts its words back in the step's reply box, with the
-//   "To" choice it was sent with, and the page says so;
+// - an action whose try stalls (no answer at all) shows as waiting after a few seconds, and is dropped after its try
+//   time and sent again;
+// - presses on one step or item made offline reach Cockpit in the order made: Done, Undo, Done leaves the step done,
+//   and of two priorities the later one holds;
+// - a reply still waiting when the page reloads is kept in the browser: the reload asks nothing, and the reloaded page
+//   sends it once Cockpit is reachable, once;
+// - a reply the reloaded page sends but Cockpit refuses puts its words back in the step's reply box, with the "To"
+//   choice it was sent with, and the page says so;
 // - another open tab leaves a reply waiting in the first tab alone, and sends it once that tab is closed.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about three minutes.
 //
 // Usage, from the checkout: node tests/browser/flaky_actions.cjs
@@ -24,12 +24,12 @@
 
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -42,7 +42,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-flaky-"));
+  const work = workFolder("cockpit-flaky-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -56,9 +56,9 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed, so this run's steps take the user's places.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's steps take the user's places.
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
     for (const name of ["offline", "lost", "stalled", "order", "reload", "refused", "closed", "typing"]) {
@@ -82,7 +82,7 @@ async function main() {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     const card = (id) => page.locator(`[data-step="${id}"]`).first();
     const press = async (id, text) => {
       const folded = card(id).locator('.row-title[aria-expanded="false"]');
@@ -90,9 +90,9 @@ async function main() {
       await card(id).locator(".answers .answer", { hasText: text }).click();
     };
     const unsent = () => page.locator("#unsent").evaluate((el) => (el.hidden ? "" : el.textContent));
-    // Whether the header note reads `text` within a few seconds: a loaded machine makes the page's tries late.
+    // Whether the note reads `text` within 25 s: it shows 15 s after the press, and a loaded machine makes tries late.
     const unsentReads = async (text) => {
-      for (const end = Date.now() + 8000; Date.now() < end; await sleep(200)) if ((await unsent()) === text) return true;
+      for (const end = Date.now() + 25000; Date.now() < end; await sleep(200)) if ((await unsent()) === text) return true;
       return false;
     };
     const dialogs = [];
@@ -109,12 +109,17 @@ async function main() {
 
     // 1. Offline: the press shows at once, waits, and goes once the connection is back.
     await card(steps.offline).waitFor();
+    // The user opened the step while online: the press on it holds its place (NEXT-16). Offline the answer waits to
+    // send, and so does the hold of the step shown in its place (holdFollowing).
+    const holding = page.waitForResponse((response) => response.url().endsWith(`/api/steps/${steps.offline}/hold`));
+    await card(steps.offline).locator(".ask, .row-title").first().click();
+    await holding;
     await context.setOffline(true);
     await press(steps.offline, "Go ahead offline");
     await sleep(1500);
     check("an answer pressed offline leaves the queue at once", await card(steps.offline).count() === 0 || !(await card(steps.offline).isVisible()),
       "the step still shows in the queue");
-    check("the header says it waits to send", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
+    check("the header says it waits to send", await unsentReads("2 waiting to send"), `the header says "${await unsent()}"`);
     await sleep(5000);
     check("nothing reaches Cockpit while offline", messagesFor(work, steps.offline) === 0, `${messagesFor(work, steps.offline)} messages`);
     await context.setOffline(false);
@@ -151,7 +156,7 @@ async function main() {
       return route.continue();
     });
     await press(steps.stalled, "Go ahead stalled");
-    check("a stalled try shows as waiting after a few seconds", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
+    check("a stalled try shows as waiting after 15 s", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
     const recovered = await until(() => messagesFor(work, steps.stalled) === 1, 45e3);
     check("a stalled try is sent again and reaches Cockpit", recovered, `${messagesFor(work, steps.stalled)} messages`);
     check("no failure shows after a stall", (await failures()).length === 0, (await failures()).join(" | "));
@@ -169,8 +174,9 @@ async function main() {
       act(step, "reopen");
       act(step, "done");
     }, steps.order);
-    // The Undo and the second Done wait in the page behind the first Done, so one is on its way.
-    check("Done, Undo, Done offline wait to send", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
+    // The Undo and the second Done wait in the page behind the first Done, so one is on its way, beside the hold of
+    // the step shown in its place (holdFollowing).
+    check("Done, Undo, Done offline wait to send", await unsentReads("2 waiting to send"), `the header says "${await unsent()}"`);
     await context.setOffline(false);
     const closed = await until(async () => (await unsent()) === "" && stepStatus(work, steps.order) === "done", 20e3);
     check("back online, the last Done holds", closed, `the step is ${stepStatus(work, steps.order)}`);
@@ -234,20 +240,25 @@ async function main() {
     const shown = await until(async () => (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).count()) === 1
       && (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).inputValue()) === "Words that come back", 10e3);
     check("the step's reply box shows the words", shown, "no reply box with the words");
-    const to = await page.locator(`select[data-key="msg:step:${steps.refused}:to"]`).inputValue();
-    const chose = await page.evaluate(() => `new:${ui.state.checkouts[0]}`);
-    check("its To choice comes back with them", to === chose, `To shows "${to}", sent to "${chose}"`);
+    // The reply was sent with a new session picked, but a step with a session shows no To picker and its box
+    // writes to that session: the words come back addressed to it.
+    const to = await page.evaluate((key) => ui.choices.get(key), `msg:step:${steps.refused}`);
+    check("its words come back addressed to the step's session", to === `session:${SESSION_B}`, `the box writes to "${to}"`);
     check("nothing is left kept", (await kept()) === 0, `${await kept()} kept`);
 
     // 8. A reply waits in this tab while a second tab opens: the second leaves it to this one, and sends it once
     // this tab is closed (the second tab looks every minute).
+    // No timer runs while the second tab goes without input: a running one would veil that tab after a minute and ask
+    // about the time away after two (TRACK-5), over the reply box section 9 clicks.
+    const timed = await user("GET", "/api/state");
+    if (timed.timer) await user("POST", `/api/steps/${timed.timer.step_id}/timer/pause`);
     reach = "down";
     await reply(steps.closed, "Words from a closed tab", false);
     await until(async () => (await kept()) === 1, 5e3);
     const owner = () => page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith("cockpit.outbox."))?.[1]);
     const first = JSON.parse(await owner()).page;
     const other = await context.newPage();
-    await other.goto(`${info.origin}/`);
+    await other.goto(`${info.origin}/classic`);
     await sleep(3000);
     check("a second tab leaves the first tab's reply alone", JSON.parse(await owner()).page === first && messagesFor(work, steps.closed) === 0,
       `${messagesFor(work, steps.closed)} messages`);
@@ -268,7 +279,7 @@ async function main() {
     await box.click();
     await other.keyboard.type("still typing ");
     const third = await context.newPage();
-    await third.goto(`${info.origin}/`);
+    await third.goto(`${info.origin}/classic`);
     // Another tab sees a page's writes a moment later: the third tab puts words back once it sees the box's latest text.
     const putBack = async (text) => {
       const latest = await box.inputValue();
@@ -334,7 +345,7 @@ async function until(test, ms) {
   return Boolean(await test());
 }
 
-// The messages written for the step in the harness's copy of the database.
+// The messages written for the step in the harness's synthetic database.
 function messagesFor(work, stepId) {
   const script = "import sqlite3, sys; conn = sqlite3.connect(sys.argv[1]); "
     + "print(conn.execute('SELECT COUNT(*) FROM messages WHERE step_id = ?', (int(sys.argv[2]),)).fetchone()[0])";

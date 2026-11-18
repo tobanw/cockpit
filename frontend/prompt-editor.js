@@ -38,11 +38,12 @@ function mount(area) {
           EditorView.cspNonce.of(nonce),
           // Sending belongs to the composer in every Vim mode. The highest
           // priority keymap also prevents Vim from consuming Cmd/Ctrl+Enter.
-          Prec.highest(keymap.of([{ key: "Mod-Enter", run(view) {
+          // Shift adds nothing to Send, as in the plain box.
+          Prec.highest(keymap.of(["Mod-Enter", "Shift-Mod-Enter"].map((key) => ({ key, run(view) {
             // compositionStarted covers the start of a composition, before composing turns true.
             if (!view.composing && !view.compositionStarted && entry.area.value.trim()) entry.submit();
             return true;
-          } }])),
+          } })))),
           vim({ status: true }),
           drawSelection(), history(), keymap.of([...defaultKeymap, ...historyKeymap]),
           markdown(), syntaxHighlighting(classHighlighter), EditorView.lineWrapping,

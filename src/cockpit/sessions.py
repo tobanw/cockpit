@@ -18,6 +18,7 @@ Cockpit's own cgroup, a restart of cockpit.service would kill all of them.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -27,25 +28,24 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cockpit import accounts
-from cockpit.config import Account
+from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
-# How long one `claude agents` listing is reused; the page polls more often.
+# How long one `claude agents` listing is reused before the next one starts in the background; the page polls
+# more often. A listing can take seconds on a busy machine (SPEC UI-39), so no page request waits for one.
 CACHE_SECONDS = 10
 # A transcript is read from its end; the last message fits in this many bytes.
 TRANSCRIPT_TAIL_BYTES = 1024 * 1024
 # The latest instruction before a blocked call is looked for this far back from the transcript's end.
 INSTRUCTION_SEARCH_BYTES = 16 * 1024 * 1024
-# Kept whole enough to hold a sentence that tells the session to wait for the user (permissions.HOLD): agents' messages
-# put one up to 2,700 characters in by 2026-10-10, and 600 were kept before.
 INSTRUCTION_MAX = 4000
 # The transcript Claude reads to explain a blocked call (transcript_before): the first read of its end, and how
 # long each message, call or result in it may be.
@@ -58,7 +58,17 @@ COCKPIT_HEADER = re.compile(
     r"Message from (?:(?P<cockpit>Cockpit itself)|agent (?P<agent>[a-z0-9-]+) via Cockpit|[^\n]+? via Cockpit:)[^\n]*\n+"
 )
 COCKPIT_CONTEXT = "\n---\nCockpit context:"
-SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+COCKPIT_BATCH_SEPARATOR = "\n\n* * *\n\n"
+# The note `delivery.compose_batch` ends a batch of waiting messages with.
+COCKPIT_BATCH_END = re.compile(
+    r"\n\n\* \* \*\n\nThese \d+ messages from [^\n]+ waited for your turn to end\. They come together, oldest first\."
+    # After the note, a stop's notice to the session (delivery.CUT_SHORT, AFTER_TURN).
+    r" Act on each of them\.(?:\n\nCockpit stopped this session [^\n]+)?\s*$"
+)
+# OOMPolicy=continue: the scope of the first `claude --bg` call also holds the background daemon and every session
+# the daemon starts later. With systemd's default (stop), the kernel killing one of those processes for memory
+# stops them all.
+SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "-p", "OOMPolicy=continue", "--"]
 
 
 def claude_command(account: Account, args: list[str]) -> list[str]:
@@ -110,6 +120,9 @@ class Session:
     # for a Codex session.
     account: str
     provider: str = "claude"
+    # When Cockpit took the finished session off `claude agents` (removals.py); empty for a listed one. Cockpit lists
+    # it on as it was, stopped, and a message resumes it with the options it had.
+    removed_at: str = ""
 
     @property
     def alive(self) -> bool:
@@ -118,7 +131,11 @@ class Session:
     @property
     def working_now(self) -> bool:
         """Doing work now. A session whose turn ended stays `working` while a background task or a timer
-        can wake it; its job file then says `idle`. A session without a job file has only its state."""
+        can wake it; its job file then says `idle`. A session without a job file has only its state, and one running
+        in its own terminal lists no state at all: only its status says it is busy. That status
+        stays busy while a subagent it started still runs, so a terminal session counts as working then too."""
+        if not self.state:
+            return self.status == "busy"
         return self.state == "working" and self.tempo in ("active", "")
 
     @property
@@ -133,8 +150,7 @@ class Session:
         """A live session whose turn has ended with nothing left to wake it, so stopping it cuts nothing off
         (SPEC MSG-3). Background work shows as status busy with state done, and a scheduled prompt as status
         idle with state working; both live only in the running process, and the job file lists both in flight.
-        A turn can also end with state working while its job file says idle and lists nothing in flight (the
-        AutoQuant session on 2026-10-19, after a background command's notice): nothing can wake it then either."""
+        A turn can also end with state working while its job file says idle and lists nothing in flight."""
         if not self.alive or self.status != "idle" or self.waits_on_dialog:
             return False
         return self.state in ("done", "blocked") or (self.tempo == "idle" and not self.in_flight)
@@ -218,7 +234,11 @@ def _tail_entries(session_id: str, size: int) -> list[Any]:
     paths = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
     if not paths:
         return []
-    path = max(paths, key=lambda candidate: candidate.stat().st_mtime)
+    return _read_tail(max(paths, key=lambda candidate: candidate.stat().st_mtime), size) or []
+
+
+def _read_tail(path: Path, size: int) -> list[Any] | None:
+    """The entries in the last `size` bytes of the transcript at `path`, newest first; None when it cannot be read."""
     try:
         with path.open("rb") as handle:
             handle.seek(0, 2)
@@ -226,9 +246,9 @@ def _tail_entries(session_id: str, size: int) -> list[Any]:
             tail = handle.read().decode("utf-8", errors="replace")
     except OSError as exc:
         log.error("could not read %s: %s", path, exc)
-        return []
+        return None
     entries = []
-    for line in reversed(tail.splitlines()):
+    for line in reversed(tail.split("\n")):
         try:
             entries.append(json.loads(line))
         except ValueError:
@@ -253,8 +273,15 @@ def last_message(session_id: str) -> str:
 
 def last_model(session_id: str) -> str:
     """The model of the session's last assistant entry, from the end of its transcript, or '' without one."""
-    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
+    return transcript_usage(session_id).model
+
+
+def _model_of(entries: list[Any]) -> str:
+    for entry in entries:
         if isinstance(entry, dict) and entry.get("type") == "assistant" and isinstance(entry.get("message"), dict):
+            cooldown = COOLDOWN.search(_assistant_text(entry)[1])
+            if cooldown is not None and entry.get("error") == "rate_limit":
+                return cooldown["model"]
             model = _text(entry["message"].get("model"))
             # Claude Code writes "<synthetic>" for the notes it adds itself, such as an API error.
             if model and not model.startswith("<"):
@@ -271,6 +298,13 @@ def _instruction(entry: Any) -> dict[str, str] | None:
     Tool results, notices of finished background tasks, a subagent's result, skills' text, images, notes
     Claude Code adds (`isMeta`) and the summary of a compacted conversation are not.
     """
+    prompt = _prompt(entry)
+    return None if prompt is None else instruction(*prompt)
+
+
+def _prompt(entry: Any) -> tuple[str, str, bool] | None:
+    """A transcript entry that is a prompt the session got (`_instruction`) as its whole text, when it came and
+    whether another session sent it; None for any other entry."""
     if not isinstance(entry, dict) or entry.get("isCompactSummary"):
         return None
     origin = entry.get("origin")
@@ -292,17 +326,84 @@ def _instruction(entry: Any) -> dict[str, str] | None:
         )
     if not isinstance(content, str):
         return None
-    text = content.removeprefix(PEER_PREFIX)
+    return content.removeprefix(PEER_PREFIX), _text(entry.get("timestamp"))[:19] + "Z", kind == "peer"
+
+
+def instruction(text: str, at: str, peer: bool) -> dict[str, str] | None:
+    """A prompt's words as an instruction (`_instruction`), for a Claude transcript and a Codex thread alike: who
+    gave it, by Cockpit's header, and each message's words without its header and context block. None for an empty
+    prompt or one Claude Code wrote in tags."""
     if not text.strip() or text.startswith("<"):
         return None
     header = COCKPIT_HEADER.match(text)
     if header is not None:
         author = "cockpit" if header["cockpit"] else f"agent:{header['agent']}" if header["agent"] else "user"
-        text = text[header.end():]
+        sections = [text[header.end():]]
+        batch_end = COCKPIT_BATCH_END.search(text)
+        if batch_end is not None:
+            # A batch: each message after its own separator and sender line, then the batch's note.
+            sections, start = [], header.end()
+            for following in COCKPIT_HEADER.finditer(text, start, batch_end.start()):
+                end = following.start() - len(COCKPIT_BATCH_SEPARATOR)
+                if text[end:following.start()] == COCKPIT_BATCH_SEPARATOR:
+                    sections.append(text[start:end])
+                    start = following.end()
+            sections.append(text[start:batch_end.start()])
+        words = "\n\n".join(section.split(COCKPIT_CONTEXT)[0].strip() for section in sections)
     else:
-        author = "session" if kind == "peer" else "user"
-    words = text.split(COCKPIT_CONTEXT)[0].strip()
-    return {"author": author, "at": _text(entry.get("timestamp"))[:19] + "Z", "text": words[:INSTRUCTION_MAX]}
+        author = "session" if peer else "user"
+        words = text.split(COCKPIT_CONTEXT)[0].strip()
+    return {"author": author, "at": at, "text": words[:INSTRUCTION_MAX]}
+
+
+def prefixed(author: str, text: str) -> str:
+    """A message's text after the sender line Cockpit delivers it with (delivery.compose)."""
+    # Agent names are [a-z0-9-], so no agent can produce the user's first line, and
+    # create_message refuses agent text holding a line like it.
+    if author == "user":
+        return f"Message from {user_name()} via Cockpit:\n\n{text}"
+    if author == "cockpit":
+        return f"Message from Cockpit itself (automatic, not from {user_name()} or an agent):\n\n{text}"
+    return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not {user_name()}):\n\n{text}"
+
+
+def _delivered(text: str, sent: str) -> bool:
+    """Whether a prompt holds `sent` as one whole message: at the prompt's start or after the previous message of
+    a batch (delivery.compose_batch), and followed by nothing, by the next message, or by what delivery adds after
+    the words (compose's context, reply and images lines, a stop's notice). A longer message that begins with the
+    same words, or one that quotes them, does not count."""
+    after = (
+        COCKPIT_BATCH_SEPARATOR, "\n\n---\nCockpit context: ", "\n\nTo reply, run `cockpit send ",
+        f"\n\n{user_name()} sent th", "\n\nCockpit stopped this session ",
+    )
+    start = text.find(sent)
+    while start != -1:
+        rest = text[start + len(sent):]
+        if (start == 0 or text[:start].endswith(COCKPIT_BATCH_SEPARATOR)) and (not rest or rest.startswith(after)):
+            return True
+        start = text.find(sent, start + 1)
+    return False
+
+
+def received(session_id: str, sent: str, since: str) -> str | None:
+    """When the session got a prompt holding the message `sent` (as `prefixed` writes it, `_delivered`) at or after
+    `since`, an ISO UTC time to the second, by its transcript; None when its last INSTRUCTION_SEARCH_BYTES show
+    none. A delivery Cockpit could not confirm (SPEC MSG-5) is settled by this. The search widens like
+    `last_instruction`'s and ends at the first prompt older than `since`."""
+    size = TRANSCRIPT_TAIL_BYTES
+    while True:
+        for entry in _tail_entries(session_id, size):
+            prompt = _prompt(entry)
+            if prompt is None:
+                continue
+            text, at, _peer = prompt
+            if at < since:
+                return None
+            if _delivered(text, sent):
+                return at
+        if size >= INSTRUCTION_SEARCH_BYTES:
+            return None
+        size *= 4
 
 
 def last_instruction(session_id: str) -> dict[str, str] | None:
@@ -321,12 +422,13 @@ def last_instruction(session_id: str) -> dict[str, str] | None:
 
 
 def _tool_calls(entry: Any) -> list[dict[str, Any]]:
-    """The tool calls in a transcript entry written by the assistant, in order, each {id, at, tool_name, tool_input}."""
+    """The tool calls in a transcript entry written by the assistant, in order, each {id, at, cwd, tool_name, tool_input}."""
     if not isinstance(entry, dict) or entry.get("type") != "assistant" or not isinstance(entry.get("message"), dict):
         return []
     content = entry["message"].get("content")
     return [
-        {"id": _text(block.get("id")), "at": _text(entry.get("timestamp"))[:19] + "Z", "tool_name": _text(block.get("name")),
+        {"id": _text(block.get("id")), "at": _text(entry.get("timestamp"))[:19] + "Z", "cwd": _text(entry.get("cwd")),
+         "tool_name": _text(block.get("name")),
          "tool_input": block["input"]}
         for block in (content if isinstance(content, list) else [])
         if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("input"), dict)
@@ -335,13 +437,16 @@ def _tool_calls(entry: Any) -> list[dict[str, Any]]:
 
 def calls_before(session_id: str, tool_use_id: str, since: str) -> list[dict[str, Any]]:
     """The session's tool calls from `since` (ISO UTC) up to the call `tool_use_id`, newest first, each
-    {at, tool_name, tool_input}, from the end of its transcript (SPEC PERM-13). Calls after `tool_use_id`, which a
-    message can make beside it, are left out. The search widens as in last_instruction until it reaches `since`."""
+    {at, cwd, tool_name, tool_input}, from the end of its transcript (SPEC PERM-13). Calls after `tool_use_id`, which a
+    message can make beside it, are left out. The search widens as in last_instruction until it reaches `since`. Empty
+    when `tool_use_id` is not there, as for a subagent's call, which has its own transcript: the calls found then may
+    have come after it, and a later call cannot be what auto mode judged it by."""
     size = TRANSCRIPT_TAIL_BYTES
     read = -1
     while True:
         entries = _tail_entries(session_id, size)
         calls: list[dict[str, Any]] = []
+        found = False
         reached = False
         for entry in entries:
             at = _text(entry.get("timestamp")) if isinstance(entry, dict) else ""
@@ -351,11 +456,12 @@ def calls_before(session_id: str, tool_use_id: str, since: str) -> list[dict[str
             for call in reversed(_tool_calls(entry)):
                 if call["id"] == tool_use_id:
                     calls = []
+                    found = True
                 else:
-                    calls.append({key: call[key] for key in ("at", "tool_name", "tool_input")})
+                    calls.append({key: call[key] for key in ("at", "cwd", "tool_name", "tool_input")})
         # The whole transcript is read once a wider read finds no more entries.
         if reached or size >= INSTRUCTION_SEARCH_BYTES or len(entries) == read:
-            return calls
+            return calls if found else []
         read = len(entries)
         size *= 4
 
@@ -367,18 +473,21 @@ def transcript_before(session_id: str, tool_use_id: str, budget: int) -> list[di
     text is cut to TRANSCRIPT_PART_MAX characters. It goes back from the call until the texts hold `budget`
     characters, and starts with the latest instruction before the call wherever that lies. None when the call is
     not in the transcript's last INSTRUCTION_SEARCH_BYTES."""
-    size = TRANSCRIPT_EXPLAIN_BYTES
-    while True:
-        entries = _tail_entries(session_id, size)
-        start = next(
-            (index for index, entry in enumerate(entries) if any(call["id"] == tool_use_id for call in _tool_calls(entry))),
-            None,
-        )
-        if start is not None:
-            break
-        if size >= INSTRUCTION_SEARCH_BYTES:
-            return None
-        size *= 4
+    found = _entries_from_call(session_id, tool_use_id)
+    return None if found is None else _parts_back(*found, budget)
+
+
+def transcript_until(session_id: str, at: str, budget: int) -> list[dict[str, str]] | None:
+    """The session's transcript up to the time `at` (ISO UTC), oldest first, in the parts and budget of
+    transcript_before. A session waiting at a permission dialog writes the dialog's call only once the dialog is
+    answered, so this is what led up to a dialog (SPEC PERM-3). None when the transcript's last
+    INSTRUCTION_SEARCH_BYTES hold nothing from before `at`."""
+    found = _entries_until(session_id, at)
+    return None if found is None else _parts_back(*found, budget)
+
+
+def _parts_back(entries: list[Any], start: int, budget: int) -> list[dict[str, str]]:
+    """The parts of `entries` (newest first) from `start` back, oldest first, as transcript_before describes."""
     parts: list[dict[str, str]] = []
     used = 0
     instructed = False
@@ -395,6 +504,214 @@ def transcript_before(session_id: str, tool_use_id: str, budget: int) -> list[di
                 parts.append(part)
                 used += len(part["text"])
     return parts[::-1]
+
+
+def transcript_after(session_id: str, tool_use_id: str, budget: int) -> list[dict[str, str]] | None:
+    """What the session did after the call `tool_use_id`, oldest first, in the parts of transcript_before, until
+    the texts hold `budget` characters: whether it found another way or still needs the call (SPEC PERM-18).
+    None when the call is not in the transcript's last INSTRUCTION_SEARCH_BYTES."""
+    found = _entries_from_call(session_id, tool_use_id)
+    if found is None:
+        return None
+    entries, start = found
+    parts: list[dict[str, str]] = []
+    used = 0
+    for entry in reversed(entries[:start]):
+        if used >= budget:
+            break
+        instruction = _instruction(entry)
+        added = (
+            [{**instruction, "kind": "instruction", "text": _cut(instruction["text"])}] if instruction is not None
+            else _transcript_parts(entry)
+        )
+        parts.extend(added)
+        used += sum(len(part["text"]) for part in added)
+    return parts
+
+
+# The session view of the sidebar page (SPEC VIEW-26): its last parts, each text cut this long.
+SESSION_LOG_PARTS = 60
+SESSION_LOG_TEXT_MAX = 12000
+SESSION_LOG_RESULT_MAX = 1500
+
+
+def session_log(session_id: str) -> dict[str, Any]:
+    """The end of the session's conversation as a classic session view shows it, oldest first: `parts`, each
+    {at, kind, text}, where kind is `instruction` (with `author`, as in _instruction), `says` (the session's words,
+    Markdown) or `call` (with its `id`, `tool_name`, `title`, its `result` and whether it was an `error`), and `total`, the parts
+    read. The read widens from the transcript's end until it holds SESSION_LOG_PARTS parts."""
+    size = TRANSCRIPT_TAIL_BYTES
+    while True:
+        entries = _tail_entries(session_id, size)
+        parts = _log_parts(entries)
+        if len(parts) >= SESSION_LOG_PARTS or size >= INSTRUCTION_SEARCH_BYTES:
+            return {"parts": parts[-SESSION_LOG_PARTS:], "total": len(parts)}
+        widened = _tail_entries(session_id, size * 4)
+        if len(widened) == len(entries):
+            return {"parts": parts, "total": len(parts)}
+        size *= 4
+
+
+def _log_parts(entries: list[Any]) -> list[dict[str, Any]]:
+    """session_log's parts from transcript entries given newest first; a call's result comes after it, so the
+    results are gathered on the way back and joined to their calls."""
+    results: dict[str, tuple[str, bool]] = {}
+    parts: list[dict[str, Any]] = []
+    for entry in entries:
+        instruction = _instruction(entry)
+        if instruction is not None:
+            parts.append({**instruction, "kind": "instruction"})
+            continue
+        if not isinstance(entry, dict) or not isinstance(entry.get("message"), dict):
+            continue
+        content = entry["message"].get("content")
+        at = _text(entry.get("timestamp"))[:19] + "Z"
+        for block in reversed(content if isinstance(content, list) else []):
+            if not isinstance(block, dict):
+                continue
+            if entry.get("type") == "user" and block.get("type") == "tool_result":
+                result = block.get("content")
+                if isinstance(result, list):
+                    result = "\n".join(_text(part.get("text")) for part in result if isinstance(part, dict))
+                results[_text(block.get("tool_use_id"))] = (_text(result), bool(block.get("is_error")))
+            elif entry.get("type") == "assistant" and block.get("type") == "text" and _text(block.get("text")).strip():
+                parts.append({"at": at, "kind": "says", "text": _text(block["text"])[:SESSION_LOG_TEXT_MAX]})
+            elif entry.get("type") == "assistant" and block.get("type") == "tool_use":
+                tool_input = block.get("input") if isinstance(block.get("input"), dict) else {}
+                title, text = _call_words(_text(block.get("name")), tool_input)
+                result, error = results.get(_text(block.get("id")), ("", False))
+                cut = result if len(result) <= SESSION_LOG_RESULT_MAX else result[:SESSION_LOG_RESULT_MAX] + " …"
+                parts.append({"at": at, "kind": "call", "id": _text(block.get("id")), "tool_name": _text(block.get("name")),
+                              "title": title, "text": text[:SESSION_LOG_TEXT_MAX], "result": cut, "error": error})
+    return parts[::-1]
+
+
+def _call_words(name: str, tool_input: dict[str, Any]) -> tuple[str, str]:
+    """A tool call as one title line and its input, as a terminal shows it."""
+    home = str(Path.home())
+    short = lambda value: _text(value).replace(home, "~")
+    if name == "Bash":
+        return _text(tool_input.get("description")), short(tool_input.get("command"))
+    if name in ("Read", "Write", "Edit"):
+        return short(tool_input.get("file_path")), ""
+    if name in ("Grep", "Glob"):
+        return _text(tool_input.get("pattern")), short(tool_input.get("path"))
+    if name == "Agent":
+        return _text(tool_input.get("description")), _text(tool_input.get("prompt"))
+    if name == "Skill":
+        return _text(tool_input.get("skill")), _text(tool_input.get("args"))
+    return "", json.dumps(tool_input, ensure_ascii=False)
+
+
+def _entries_from_call(session_id: str, tool_use_id: str) -> tuple[list[Any], int] | None:
+    """The transcript's last entries, newest first, and the index of the one that makes the call `tool_use_id`; it
+    reads further back, up to INSTRUCTION_SEARCH_BYTES, until it finds the call. None when it does not."""
+    size = TRANSCRIPT_EXPLAIN_BYTES
+    while True:
+        entries = _tail_entries(session_id, size)
+        start = next(
+            (index for index, entry in enumerate(entries) if any(call["id"] == tool_use_id for call in _tool_calls(entry))),
+            None,
+        )
+        if start is not None:
+            return entries, start
+        if size >= INSTRUCTION_SEARCH_BYTES:
+            return None
+        size *= 4
+
+
+def _entries_until(session_id: str, at: str) -> tuple[list[Any], int] | None:
+    """The transcript's last entries, newest first, and the index of the newest one written by `at` (ISO UTC); it
+    reads further back, up to INSTRUCTION_SEARCH_BYTES, until it finds one. None when it does not."""
+    size = TRANSCRIPT_EXPLAIN_BYTES
+    while True:
+        entries = _tail_entries(session_id, size)
+        start = next(
+            (
+                index for index, entry in enumerate(entries)
+                if isinstance(entry, dict) and entry.get("timestamp") and _text(entry["timestamp"])[:19] + "Z" <= at
+            ),
+            None,
+        )
+        if start is not None:
+            return entries, start
+        if size >= INSTRUCTION_SEARCH_BYTES:
+            return None
+        size *= 4
+
+
+SKILL_BASE = "Base directory for this skill: "
+
+
+def _skill_loads(entry: Any) -> tuple[bool, list[tuple[str, str]]]:
+    """(carried, [(base directory, loaded text)]) for the skills a transcript entry loads: the Skill tool's load, or,
+    carried, the list of skills Claude Code carries over a compaction or into a resumed transcript (`invoked_skills`),
+    each with the text it was loaded with."""
+    if not isinstance(entry, dict):
+        return False, []
+    texts: list[str] = []
+    carried = False
+    if entry.get("type") == "user" and entry.get("isMeta") and isinstance(entry.get("message"), dict):
+        content = entry["message"].get("content")
+        texts = [content] if isinstance(content, str) else [
+            block["text"] for block in content or [] if isinstance(block, dict) and isinstance(block.get("text"), str)
+        ]
+    elif (entry.get("type") == "attachment" and isinstance(entry.get("attachment"), dict)
+          and entry["attachment"].get("type") == "invoked_skills"):
+        texts = [_text(skill.get("content")) for skill in entry["attachment"].get("skills") or []]
+        carried = True
+    return carried, [
+        (text[len(SKILL_BASE):].split("\n", 1)[0].strip(), text) for text in texts if text.startswith(SKILL_BASE)
+    ]
+
+
+def _skill_version(folder: str, loaded_at: str, text: str) -> str:
+    """The skill's last commit before it was loaded, when its folder is in a git checkout; else `md5:` and the start
+    of the loaded text's MD5, which also holds any arguments the skill was given."""
+    real = Path(folder).resolve()
+    if real.is_dir():
+        found = subprocess.run(
+            ["git", "-C", str(real), "log", "-1", "--format=%h", f"--before={loaded_at}", "--", "."],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+        if found.returncode != 0 and "not a git repository" not in found.stderr:
+            raise RuntimeError(f"git log in {real} failed: {found.stderr.strip()}")
+    return "md5:" + hashlib.md5(text.encode()).hexdigest()[:12]
+
+
+def skills_loaded(session_id: str, before: str) -> list[dict[str, str]]:
+    """The skills the session had loaded by `before` (ISO UTC), for a writing example (SPEC FEEDBACK-8): each
+    {name, folder, version, loaded_at} from its latest load, in the order first loaded; [] without a transcript.
+
+    The transcript is read whole, but only lines that name a skill's base directory are parsed."""
+    paths = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
+    if not paths:
+        return []
+    path = max(paths, key=lambda candidate: candidate.stat().st_mtime)
+    loads: dict[str, tuple[str, str, str]] = {}
+    marker = SKILL_BASE.encode()
+    with path.open("rb") as handle:
+        for line in handle:
+            if marker not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue  # a line Claude Code is still writing
+            at = _text(entry.get("timestamp"))
+            if at[:19] > before[:19]:
+                break
+            carried, found = _skill_loads(entry)
+            for folder, text in found:
+                # A carried skill was loaded before; its own load, when the transcript has it, tells when.
+                if not carried or Path(folder).name not in loads:
+                    loads[Path(folder).name] = (folder, at, text)
+    return [
+        {"name": name, "folder": folder, "version": _skill_version(folder, at, text), "loaded_at": at}
+        for name, (folder, at, text) in loads.items()
+    ]
 
 
 def _transcript_parts(entry: Any) -> list[dict[str, str]]:
@@ -445,23 +762,94 @@ def turn_ended(session_id: str) -> bool:
 class LimitStop:
     at: str  # ISO time of the turn that ended on the limit
     resets: datetime | None  # when the limit ends, as the stop's text says; None when the text names no time
+    cooldown_stops: int  # consecutive model cooldown or plain rate-limit stops, capped at four; zero for a quota reset
 
 
-# "You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "You've hit your session limit · resets 3:40pm (UTC)"
+# "You've hit your weekly limit · resets Jan 15, 10am (UTC)", "You've hit your session limit · resets 10:00am (UTC)"
 RESETS = re.compile(
     r"resets (?:(?P<month>[A-Z][a-z]{2}) (?P<day>\d{1,2}), )?(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?P<half>am|pm)"
     r" \((?P<zone>[^)]+)\)"
 )
+# The error names a cooldown on the model, with no end of a quota window.
+COOLDOWN = re.compile(r"All credentials for model (?P<model>\S+) are cooling down", re.IGNORECASE)
+# A short account rate limit that names no model and no end; it is retried like a cooldown.
+RATE_LIMITED = re.compile(r"would exceed your account's rate limit", re.IGNORECASE)
+COOLDOWN_STREAK_CAP = 4
+
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+# The model Claude Code names on an assistant entry it wrote itself, without a call: an error such as the usage
+# limit, or a note.
+SYNTHETIC_MODEL = "<synthetic>"
+
+
+@dataclass(frozen=True)
+class Usage:
+    """What the end of a transcript says about Claude's usage."""
+    stop: LimitStop | None  # the last turn, when it ended on the usage limit
+    answer: tuple[datetime, bool] | None  # Claude's last answer and whether it went through
+    model: str  # last real model, or the model named by a synthetic model cooldown error
+
+
+# transcript_usage's answer for each session: (transcript, its size, its modification time in ns, answer). Every
+# poll asks it of every stopped session, and most transcripts do not change between polls.
+_usages: dict[str, tuple[str, int, int, Usage]] = {}
+
+
+def transcript_usage(session_id: str) -> Usage:
+    """What the end of the session's transcript says about usage. The answer is kept while the transcript stays the
+    same size and age; one that could not be read is read again on the next ask."""
+    try:
+        found = [(path, path.stat()) for path in PROJECTS_DIR.glob(f"*/{session_id}.jsonl")]
+    except OSError as exc:
+        log.error("could not read the transcript of session %s: %s", session_id, exc)
+        return Usage(stop=None, answer=None, model="")
+    if not found:
+        return Usage(stop=None, answer=None, model="")
+    path, stat = max(found, key=lambda pair: pair[1].st_mtime_ns)
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    kept = _usages.get(session_id)
+    if kept is not None and kept[:3] == key:
+        return kept[3]
+    entries = _read_tail(path, TRANSCRIPT_TAIL_BYTES)
+    if entries is None:
+        return Usage(stop=None, answer=None, model="")
+    stop = _limit_stop_of(entries)
+    # A long user prompt can push earlier cooldown errors outside the initial tail. Read far enough to
+    # establish the consecutive failures, or reach the cap, so a restart preserves the retry interval.
+    size = TRANSCRIPT_TAIL_BYTES
+    while stop is not None and 0 < stop.cooldown_stops < COOLDOWN_STREAK_CAP and size < stat.st_size:
+        if _cooldown_streak(entries)[1]:
+            break
+        size *= 4
+        entries = _read_tail(path, size)
+        if entries is None:
+            return Usage(stop=None, answer=None, model="")
+        stop = _limit_stop_of(entries)
+    found_usage = Usage(stop=stop, answer=_answer_of(entries), model=_model_of(entries))
+    _usages[session_id] = (*key, found_usage)
+    return found_usage
 
 
 def limit_stop(session_id: str) -> LimitStop | None:
     """The session's last turn when it ended on Claude's usage limit, else None.
 
     Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
-    the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
+    the terminal shows: "You've hit your weekly limit · resets Jan 15, 10am (UTC)".
     """
-    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
+    return transcript_usage(session_id).stop
+
+
+def last_answer(session_id: str, since: datetime) -> tuple[datetime, bool] | None:
+    """When Claude last answered the session and whether that answer went through (an answer that ended on an error,
+    such as the usage limit, did not), when it came after `since`; None otherwise."""
+    answer = transcript_usage(session_id).answer
+    return answer if answer is not None and answer[0] > since else None
+
+
+def _limit_stop_of(entries: list[Any]) -> LimitStop | None:
+    for entry in entries:
         if isinstance(entry, dict) and entry.get("type") == "assistant":
             if entry.get("error") != "rate_limit":
                 return None
@@ -471,7 +859,107 @@ def limit_stop(session_id: str) -> LimitStop | None:
                 content, list
             ) else ""
             stopped = _parse_iso(at)
-            return LimitStop(at=at, resets=limit_resets(words, stopped) if stopped else None)
+            retried = COOLDOWN.search(words) or RATE_LIMITED.search(words)
+            cooldown_stops = _cooldown_streak(entries)[0] if retried else 0
+            return LimitStop(at=at, resets=limit_resets(words, stopped) if stopped else None,
+                             cooldown_stops=cooldown_stops)
+    return None
+
+
+def _cooldown_streak(entries: list[Any]) -> tuple[int, bool]:
+    """Distinct failures of the latest cooling model, and of the account's plain rate limit, which names no model;
+    and whether a success or the cap ends the search. Before any cooldown names a model, any model's success ends
+    it."""
+    stops: set[str] = set()
+    model = ""
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("type") != "assistant":
+            continue
+        words = _assistant_text(entry)[1]
+        cooldown = COOLDOWN.search(words)
+        if entry.get("error") == "rate_limit" and (cooldown is not None or RATE_LIMITED.search(words)):
+            if cooldown is not None and not model:
+                model = cooldown["model"]
+            if cooldown is None or cooldown["model"] == model:
+                stops.add(_text(entry.get("timestamp")))
+                if len(stops) == COOLDOWN_STREAK_CAP:
+                    return len(stops), True
+        message = entry.get("message")
+        answered = _text(message.get("model")) if entry.get("error") is None and isinstance(message, dict) else ""
+        if answered and (answered == model or not model and answered != SYNTHETIC_MODEL):
+            return len(stops), True
+    return len(stops), False
+
+
+def _answer_of(entries: list[Any]) -> tuple[datetime, bool] | None:
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("type") != "assistant":
+            continue
+        message = entry.get("message")
+        # Claude Code writes some notes itself, with no call ("No response requested."): they say nothing of usage.
+        if entry.get("error") is None and isinstance(message, dict) and message.get("model") == SYNTHETIC_MODEL:
+            continue
+        at = _parse_iso(_text(entry.get("timestamp")))
+        return (at, entry.get("error") is None) if at is not None else None
+    return None
+
+
+# The turn a sign-out ended is the transcript's last assistant entry, a short one; a few entries can follow it.
+LOGIN_STOP_TAIL_BYTES = 32 * 1024
+
+
+def login_stop(session_id: str) -> datetime | None:
+    """When the session's last turn ended on "Login expired", else None (SPEC UI-40).
+
+    With the account signed out, Claude Code ends the turn with an assistant entry marked
+    `"error": "authentication_failed"`, its text "Login expired · Please run /login". A key refused by an
+    API server, such as "Please run /login · API Error: 401 {"error":"Invalid API key"}", carries the same
+    mark; a new sign-in cannot fix it, so it is no login stop.
+    """
+    for entry in _tail_entries(session_id, LOGIN_STOP_TAIL_BYTES):
+        if isinstance(entry, dict) and entry.get("type") == "assistant":
+            if entry.get("error") != "authentication_failed" or "Login expired" not in _assistant_text(entry)[1]:
+                return None
+            return _parse_iso(_text(entry.get("timestamp")))
+    return None
+
+
+@dataclass(frozen=True)
+class ErrorStop:
+    """A turn that ended on an API error other than the usage limit or a sign-out (SPEC SWEEP-30)."""
+    at: datetime  # when Claude Code wrote the error
+    kind: str  # Claude Code's name for it, such as "unknown" or "invalid_request"
+    text: str  # the error as the terminal shows it
+    answered: datetime | None  # the session's last answer that went through before the error, if the tail has one
+
+
+def error_stop(session_id: str) -> ErrorStop | None:
+    """The session's last turn when it ended on an API error that limit_stop and login_stop leave to others, else None.
+
+    Claude Code ends such a turn with an assistant entry of its own, marked `"isApiErrorMessage": true`, model
+    "<synthetic>", its text the error: "API Error: 400 Claude Code 2.1.280 does not support this model; …".
+    """
+    # The newest assistant entry is near the end; the answer before an error can sit behind long tool results.
+    for size in (LOGIN_STOP_TAIL_BYTES, TRANSCRIPT_TAIL_BYTES):
+        entries = [entry for entry in _tail_entries(session_id, size)
+                   if isinstance(entry, dict) and entry.get("type") == "assistant"]
+        if not entries:
+            continue
+        last = entries[0]
+        text = _assistant_text(last)[1]
+        if last.get("isApiErrorMessage") is not True or last.get("error") == "rate_limit" or (
+                last.get("error") == "authentication_failed" and "Login expired" in text):
+            return None
+        # Claude Code writes UTC times; one without a zone cannot be compared with them.
+        at = _parse_iso(_text(last.get("timestamp")))
+        if at is None or at.tzinfo is None:
+            return None
+        answered = next((when for entry in entries[1:] if entry.get("error") is None
+                         and isinstance(entry.get("message"), dict) and entry["message"].get("model") != SYNTHETIC_MODEL
+                         and (when := _parse_iso(_text(entry.get("timestamp")))) is not None
+                         and when.tzinfo is not None), None)
+        if answered is not None or size == TRANSCRIPT_TAIL_BYTES:
+            return ErrorStop(at=at, kind=_text(last.get("error")), text=text, answered=answered)
     return None
 
 
@@ -481,7 +969,10 @@ _unread_stops: set[str] = set()
 
 def limit_resets(words: str, stopped: datetime) -> datetime | None:
     """When the limit in a stop's text ends: its day and time, or its time on the first day after `stopped` that
-    has it. None, logged, when the text names no time Cockpit can read."""
+    has it. None for a model cooldown or the account's plain rate limit, which are retried; otherwise None, logged,
+    when the text names no time Cockpit can read."""
+    if COOLDOWN.search(words) or RATE_LIMITED.search(words):
+        return None
     found = RESETS.search(words)
     if found is None:
         # Every poll reads the stop again; one line per text is enough.
@@ -496,21 +987,25 @@ def limit_resets(words: str, stopped: datetime) -> datetime | None:
         return None
     hour = int(found["hour"]) % 12 + (12 if found["half"] == "pm" else 0)
     local = stopped.astimezone(zone)
-    if found["month"]:
-        when = local.replace(
-            month=MONTHS.index(found["month"]) + 1, day=int(found["day"]), hour=hour,
-            minute=int(found["minute"] or 0), second=0, microsecond=0,
-        )
-        if when < local - timedelta(days=1):
-            when = when.replace(year=when.year + 1)
-        return when
-    when = local.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+    try:
+        if found["month"]:
+            when = local.replace(
+                month=MONTHS.index(found["month"]) + 1, day=int(found["day"]), hour=hour,
+                minute=int(found["minute"] or 0), second=0, microsecond=0,
+            )
+            if when < local - timedelta(days=1):
+                when = when.replace(year=when.year + 1)
+            return when
+        when = local.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+    except ValueError:
+        log.error("a usage-limit stop names a reset time that does not exist: %r", words)
+        return None
     return when if when > local else when + timedelta(days=1)
 
 
 def _parse_iso(value: str) -> datetime | None:
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return datetime.fromisoformat(value)
     except ValueError:
         return None
 
@@ -577,8 +1072,8 @@ def list_account(account: Account, warnings: list[str]) -> list[Session]:
     if result.returncode != 0:
         # systemd-run says here when it cannot find `claude`, as in a shell without the user's login PATH.
         raise subprocess.SubprocessError(
-            f"`claude agents --json --all` exited with {result.returncode}"
-            f"{'' if account.default else f' on the {account.name} account'}: {result.stderr.strip() or 'no output'}"
+            f"`claude agents --json --all` exited with code {result.returncode}"
+            f"{'' if account.default else f' on the {account.name} account'}. Its output: {result.stderr.strip() or 'none'}"
         )
     rows = json.loads(result.stdout)
     if not isinstance(rows, list):
@@ -596,16 +1091,26 @@ class Move:
     at: str  # ISO time of the move
 
 
+class LookupFailed(subprocess.SubprocessError):
+    """A lookup cannot say whether the session runs, because an account's `claude agents` listing failed;
+    list_sessions logged why."""
+
+
 def list_sessions(
     all_accounts: tuple[Account, ...], moved: dict[str, Move], warnings: list[str]
 ) -> tuple[list[Session], list[str]]:
     """The sessions of every account in use (accounts.in_use), each tagged with its account (merge), and why each
     failed listing failed. A failed listing is logged and named in `warnings`; the other accounts' sessions still
-    list."""
+    list. A listing that timed out is a warning: on a loaded host `claude agents` can take its full 30 s, and the
+    next listing tries again. Any other failure is an error."""
     lists, failed = [], []
-    for account in accounts.in_use(all_accounts, warnings):
+    for account in accounts.listed(all_accounts, warnings):
         try:
             lists.append(list_account(account, warnings))
+        except subprocess.TimeoutExpired as exc:
+            log.warning("listing the %s account's Claude sessions timed out: %s", account.name, exc)
+            warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
+            failed.append(str(exc))
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
             warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
@@ -617,7 +1122,8 @@ def merge(lists: list[list[Session]], moved: dict[str, Move], warnings: list[str
     """One entry per session from the accounts' lists. A session the user moved shows in the lists of both
     accounts once it has run on the new one; it belongs to the account it ran on last: the one whose process
     runs, else the one that saw its latest change. A move newer than that puts it on the account it was moved
-    to, where its next resume runs. Two live processes of one session are a problem the page shows."""
+    to, where its next resume runs. A stopped session on a retired account resumes on the default one
+    (accounts.current_name). Two live processes of one session are a problem the page shows."""
     by_id: dict[str, list[Session]] = {}
     for listed in lists:
         for session in listed:
@@ -633,20 +1139,43 @@ def merge(lists: list[list[Session]], moved: dict[str, Move], warnings: list[str
         move = moved.get(session_id)
         if move is not None and move.account != session.account and move.at > session.updated_at:
             session = replace(session, account=move.account)
+        if not session.alive:
+            session = replace(session, account=accounts.current_name(session.account))
         merged.append(session)
     return merged
 
 
-def find_session(all_accounts: tuple[Account, ...], moved: dict[str, Move], session_id: str) -> Session | None:
+def find_session(
+    all_accounts: tuple[Account, ...], moved: dict[str, Move], removed: list[Session], session_id: str
+) -> Session | None:
     """A fresh lookup that skips the cache: delivery must know whether the process runs now. Raises when a
     listing failed and the session may run on that account: it is in no list, or it was moved, so another
-    account may hold the copy that runs."""
+    account may hold the copy that runs. A session Cockpit removed from `claude agents` (`removed`) is found
+    stopped, as it was, unless a list has it again."""
     warnings: list[str] = []
     listed, failed = list_sessions(all_accounts, moved, warnings)
     found = next((session for session in listed if session.session_id == session_id), None)
     if failed and (found is None or session_id in moved):
-        raise subprocess.SubprocessError("; ".join(failed))
-    return found
+        raise LookupFailed("; ".join(failed))
+    return next((session for session in with_removed(listed, removed, moved) if session.session_id == session_id), None)
+
+
+def with_removed(listed: list[Session], removed: list[Session], moved: dict[str, Move]) -> list[Session]:
+    """`listed` merged with the sessions Cockpit removed from `claude agents` (removals.py), as merge merges the
+    accounts' lists: a removed session that was resumed since is listed as it runs now, its record wins over an older
+    copy another account still lists, and a move since its removal puts it on the account it was moved to. On a tie
+    the listed copy wins, as for a removal whose answer was lost that did not happen."""
+    return merge([listed, removed], moved, [])
+
+
+def running(listed: list[Session]) -> dict[str, int]:
+    """How many sessions run on each Claude account, by account name: those alive whose turn is not over (busy_with),
+    which go on using the account's week (SPEC SESSION-17)."""
+    counts: dict[str, int] = {}
+    for session in listed:
+        if session.account and session.busy_with:
+            counts[session.account] = counts.get(session.account, 0) + 1
+    return counts
 
 
 def as_dict(session: Session) -> dict[str, Any]:
@@ -656,48 +1185,131 @@ def as_dict(session: Session) -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class Listing:
+    """One listing of every account: its sessions with the warnings, account problems and failed accounts of that
+    same listing."""
+
+    sessions: list[Session]
+    warnings: list[str]
+    account_problems: list[accounts.Problem]
+    failed: frozenset[str]
+
+
 class SessionCache:
-    """One listing shared by all requests for CACHE_SECONDS; problems surface as `warnings`.
+    """One listing shared by all requests; problems surface as the listing's `warnings` and `account_problems`.
+
+    `snapshot(wait=False)` answers at once: with a listing older than CACHE_SECONDS it starts the next one in the
+    background (SPEC UI-39). `snapshot(wait=True)`, for decisions on whether a session exists, waits for a listing
+    that is at most CACHE_SECONDS old. Both wait for the first listing and for the first after `invalidate`.
 
     When an account's listing fails, its last good list stays and `failed` names the account: right after a
-    start that list is empty. Each listing also checks that the accounts still share what they share (accounts.link_problems); a
-    broken link shows on the page and is logged as an error each time the problems change.
+    start that list is empty. Each listing also checks that the accounts still share what they share
+    (accounts.link_problems): the problems are `account_problems`, which the page shows with their paths collapsed,
+    and are logged as an error each time they change.
     """
 
-    def __init__(self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]]) -> None:
+    def __init__(
+        self, all_accounts: tuple[Account, ...], moved: Callable[[], dict[str, Move]], removed: Callable[[], list[Session]]
+    ) -> None:
         self._accounts = all_accounts
         self._moved = moved
+        self._removed = removed
         self._lock = threading.Lock()
-        self._at = float("-inf")
+        # One listing at a time; `_lock` guards the fields and is never held while listing.
+        self._listing = threading.Lock()
+        # When the last finished listing started and finished, and when the list was last invalidated
+        # (time.monotonic()). Age counts from the finish, so a slow listing is still reused for CACHE_SECONDS;
+        # invalidation compares with the start, so a listing under way when it came does not count.
+        self._started = float("-inf")
+        self._finished = float("-inf")
+        self._invalidated_at = float("-inf")
+        self._refreshing = False
         self._lists: dict[str, list[Session]] = {}
-        self._sessions: list[Session] = []
-        self._link_problems: list[str] = []
-        self.warnings: list[str] = []
-        self.failed: set[str] = set()
+        self._account_problems: list[accounts.Problem] = []
+        self._last = Listing([], [], [], frozenset())
 
     def get(self) -> list[Session]:
+        return self.snapshot(wait=False).sessions
+
+    def last(self) -> list[Session]:
+        """The last finished listing's sessions, however old, without starting a listing: for a loop that runs more
+        often than sessions should be listed. The sweeper's wake loop lists every WAKE_POLL_SECONDS. Before the first
+        listing has finished, at Cockpit's start, it waits for one, so that no caller takes "none yet" for "none"."""
         with self._lock:
-            if time.monotonic() - self._at > CACHE_SECONDS:
-                warnings: list[str] = []
-                problems = accounts.link_problems(self._accounts)
-                if problems and problems != self._link_problems:
-                    log.error("Claude accounts no longer share what they should: %s", "; ".join(problems))
-                self._link_problems = problems
-                warnings += problems
-                self.failed = set()
-                for account in accounts.in_use(self._accounts, warnings):
-                    try:
-                        self._lists[account.name] = list_account(account, warnings)
-                    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                        log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
-                        warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
-                        self.failed.add(account.name)
-                warnings += accounts.sign_in_warnings(self._accounts, datetime.now(UTC))
-                self._sessions = merge(list(self._lists.values()), self._moved(), warnings)
-                self.warnings = warnings
-                self._at = time.monotonic()
-            return self._sessions
+            if self._finished != float("-inf"):
+                return self._last.sessions
+        return self.snapshot(wait=True).sessions
+
+    def snapshot(self, wait: bool) -> Listing:
+        with self._lock:
+            if self._usable(wait):
+                return self._last
+        with self._listing:
+            # A listing that finished while this call waited for its turn may already do.
+            with self._lock:
+                usable = self._usable(wait)
+            if not usable:
+                self._list()
+        with self._lock:
+            return self._last
+
+    def _usable(self, wait: bool) -> bool:
+        """Whether the last listing answers a call now; the caller holds `_lock`. A call that need not wait gets
+        an expired listing and starts the next one in the background."""
+        if self._started <= self._invalidated_at:
+            return False
+        if time.monotonic() - self._finished <= CACHE_SECONDS:
+            return True
+        if wait:
+            return False
+        if not self._refreshing:
+            self._refreshing = True
+            threading.Thread(target=self._refresh, name="session-listing", daemon=True).start()
+        return True
 
     def invalidate(self) -> None:
         with self._lock:
-            self._at = float("-inf")
+            self._invalidated_at = time.monotonic()
+
+    def _refresh(self) -> None:
+        try:
+            with self._listing:
+                # A waiting call may have listed while this one waited for its turn.
+                with self._lock:
+                    usable = self._usable(wait=True)
+                if not usable:
+                    self._list()
+        except Exception:
+            log.exception("listing Claude sessions in the background failed")
+        finally:
+            with self._lock:
+                self._refreshing = False
+
+    def _list(self) -> None:
+        """One listing of every account; the caller holds `_listing`."""
+        started = time.monotonic()
+        warnings: list[str] = []
+        problems = accounts.link_problems(self._accounts)
+        if problems and problems != self._account_problems:
+            log.error("Claude accounts no longer share what they should: %s",
+                      "; ".join(f"{problem.text} ({problem.detail})" for problem in problems))
+        self._account_problems = problems
+        failed: set[str] = set()
+        used = accounts.listed(self._accounts, warnings)
+        # A failed listing keeps the account's last list; an account no longer in use (its sign-in gone) has none.
+        lists = {name: listed for name, listed in self._lists.items() if name in {account.name for account in used}}
+        for account in used:
+            try:
+                lists[account.name] = list_account(account, warnings)
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
+                warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
+                failed.add(account.name)
+        moved = self._moved()
+        merged = with_removed(merge(list(lists.values()), moved, warnings), self._removed(), moved)
+        with self._lock:
+            self._lists = lists
+            self._last = Listing(merged, warnings, problems, frozenset(failed))
+            self._started = started
+            self._finished = time.monotonic()

@@ -4,7 +4,7 @@
 .briefing-layout {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 32px 24px 64px;
+  padding: 24px var(--page-gutter) 48px;
   display: grid;
   grid-template-columns: minmax(0, 720px) 180px;
   gap: 48px;
@@ -26,7 +26,7 @@
 .briefing-status.fail { color: var(--fail); }
 
 /* Earlier days: a column beside the briefing; under it on narrow screens. */
-.briefing-days { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: calc(var(--header-h) + 32px); }
+.briefing-days { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: calc(var(--header-h) + 24px); }
 .briefing-days h2 { margin: 0 0 8px; font: 400 11px/16px var(--sans); font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; color: var(--sepia); }
 .briefing-days ul { margin: 0; padding: 0; list-style: none; }
 .briefing-days a { display: flex; align-items: center; gap: 6px; padding: 3px 0; color: var(--text-2); font-size: var(--fs-meta); text-decoration: none; }
@@ -41,6 +41,12 @@
 .briefing-team-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .briefing-team-actions .note { margin: 0; }
 
+/* In the layer over Cockpit's main page (briefing.js, page-overlay.js): the briefing alone, under the layer's X
+   in the top right corner, without the page's header and tabs. */
+.briefing-overlay-mode .top { display: none; }
+.briefing-overlay-mode .briefing-layout { padding-top: 56px; }
+.briefing-overlay-mode .briefing-days { top: 56px; }
+
 @media (max-width: 900px) {
   .briefing-layout { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 24px; }
   .briefing-days { grid-column: 1; grid-row: auto; position: static; }
@@ -49,6 +55,7 @@
 
 @media (max-width: 640px) {
   .briefing-layout { padding: 20px 16px 48px; }
+  .briefing-overlay-mode .briefing-layout { padding-top: 56px; }
   .briefing-doc h1 { font-size: 24px; }
   .briefing-days a { min-height: 32px; }
 }

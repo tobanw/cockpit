@@ -27,24 +27,27 @@ def age_launches(world: World, minutes: int) -> None:
         sweep = db.kv_get(conn, "last_sweep")
         if sweep is not None:
             db.kv_set(conn, "last_sweep", sweep | {"started_at": past, "finished_at": past})
+        if db.kv_get(conn, "sweep_launched_at") is not None:
+            db.kv_set(conn, "sweep_launched_at", past)
     finally:
         conn.close()
 
 
-def test_an_empty_queue_the_user_looks_at_gets_a_quick_sweep_every_fill_interval(world: World) -> None:
+def test_a_queue_about_to_run_dry_the_user_looks_at_gets_a_quick_sweep_every_fill_interval(world: World) -> None:
     assert fill(world, lambda session_id: False) is None  # The user has not opened the page
 
     world.client.get("/api/state")
     message = fill(world, lambda session_id: False)
     assert message is not None
     assert (message["author"], message["new_name"]) == ("cockpit", "Cockpit sweep")
-    assert message["text"].startswith("Cockpit fill: nothing waits for Sam: their queue is empty")
+    assert message["text"].startswith("Cockpit fill: Sam's queue is about to run dry: it holds at most one step besides early looks")
+    assert "prepare new work as a step when little else is coming" in message["text"]
     assert 'run a full sweep (section "Sweep"; none finished in the last 3 hours)' in message["text"]
     assert fill(world, lambda session_id: False) is None  # the session is still starting
 
     world.deliverer.send(message["id"])
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "Fill: nothing new", "error": ""}, headers=world.agent("sweep"))
     assert fill(world, lambda session_id: True) is None  # a sweep started within the interval
 
@@ -54,10 +57,10 @@ def test_an_empty_queue_the_user_looks_at_gets_a_quick_sweep_every_fill_interval
     world.deliverer.send(again["id"])
 
     age_launches(world, sweeper.FILL_EVERY_MINUTES + 1)
-    step = put_steps(world, 1)[0]
-    assert fill(world, lambda session_id: True) is None  # a step waits for the user
-    world.client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.user())
-    assert fill(world, lambda session_id: True) is not None
+    steps = put_steps(world, 2)
+    assert fill(world, lambda session_id: True) is None  # two steps wait for the user
+    world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.user())
+    assert fill(world, lambda session_id: True) is not None  # one step left: the queue is about to run dry
 
     age_launches(world, sweeper.FILL_EVERY_MINUTES + 1)
     conn = db.connect(world.db_path)
@@ -70,10 +73,10 @@ def test_an_empty_queue_the_user_looks_at_gets_a_quick_sweep_every_fill_interval
 
 def test_sweep_times_show_the_median_and_slowest_per_kind_for_the_last_week(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    assert world.client.get("/api/state").json()["sweep_times"] == {"full": None, "light": None, "fill": None}
+    assert world.client.get("/api/state").json()["sweep_times"] == {"full": None, "light": None, "fill": None, "reorder": None}
     sweeps = (("Full: ranked 9", ""), ("Light: one step", ""), ("Light: two steps", ""), ("Light: three", ""), ("", "gh is down"), ("Fill: GitHub 1", ""))
     for summary, error in sweeps:
-        sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+        sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
         agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": summary, "error": error}, headers=world.agent("sweep"))
     # The sweeps take 10, 20, 30, 40, 50 and 60 s.
     now = datetime.now(UTC)
@@ -95,6 +98,23 @@ def test_sweep_times_show_the_median_and_slowest_per_kind_for_the_last_week(worl
         "full": {"count": 1, "median_seconds": 10, "slowest_seconds": 10},
         "light": {"count": 2, "median_seconds": 25, "slowest_seconds": 30},
         "fill": {"count": 1, "median_seconds": 60, "slowest_seconds": 60},
+        "reorder": None,
     }
     report = world.client.get("/api/patterns", params={"days": 7}).json()
     assert "Light sweeps: 2, median 25 s, slowest 30 s" in cli.patterns_text(report)
+
+
+def test_a_check_that_gives_no_verdict_does_not_put_off_a_fill(world: World) -> None:
+    world.client.get("/api/state")
+    step = put_steps(world, 1)[0]
+    conn = db.connect(world.db_path)
+    try:
+        check = sweeper.launch(conn, "cockpit", "Cockpit check", world.checkout, lambda session_id: False, "check", [step["id"]])
+    finally:
+        conn.close()
+    world.deliverer.send(check["id"])
+    assert fill(world, lambda session_id: True) is None  # the check is under way
+    # The check gave no verdict and timed out; a check is retried every few minutes, which must not hold off the fill.
+    past = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_MINUTES + 1))
+    run_sql(world, "UPDATE messages SET created_at = ?, sent_at = ? WHERE id = ?", (past, past, check["id"]))
+    assert fill(world, lambda session_id: True) is not None

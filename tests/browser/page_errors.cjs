@@ -7,7 +7,7 @@
 // logged once. A poll whose
 // answer breaks off mid-body tries again with no error, and a success that is not JSON shows and is logged.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about five minutes: the repeats of an error go a minute after the first report, and the
 // offline, hidden and outage checks wait 40 s each.
@@ -18,12 +18,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -35,7 +35,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-errors-"));
+  const work = workFolder("cockpit-errors-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -64,12 +64,12 @@ async function main() {
       await page.waitForLoadState("networkidle");
       await sleep(1500);
     }
-    // The copied database holds the live errors; only the ones this run adds count.
+    // Only errors produced after this check starts count toward its assertions.
     const added = (await logged()).errors.filter((error) => (before.get(error.id) ?? 0) < error.count);
     check("the pages load without an error", added.length === 0 && reports.length === 0,
       JSON.stringify(added.map((error) => [error.page, error.place, error.message])));
 
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     await page.waitForLoadState("networkidle");
     reports = [];
     await page.evaluate(() => {
@@ -79,7 +79,7 @@ async function main() {
     await sleep(1000);
     let errors = (await logged()).errors;
     check("an uncaught error reaches the log",
-      errors.some((error) => error.message === "probe: uncaught" && error.place.startsWith("uncaught in") && error.page === "/"),
+      errors.some((error) => error.message === "probe: uncaught" && error.place.startsWith("uncaught in") && error.page === "/classic"),
       JSON.stringify(errors));
     check("an unhandled rejection reaches the log",
       errors.some((error) => error.message === "probe: rejected" && error.place === "unhandled rejection" && error.stack.includes("Error")),
@@ -120,8 +120,8 @@ async function main() {
         JSON.stringify({ refused, reports, state }));
     }
     // Cockpit answers, then the connection breaks off while the page reads the body (a reload, a laptop
-    // waking): the poll tries again with no error. It once read such a body as {} and threw on the
-    // missing permission_requests (page error 3).
+    // waking): the poll tries again with no error. Read as {}, such a body would throw on the
+    // missing permission_requests.
     reports = [];
     await page.evaluate(() => {
       const real = window.fetch;
@@ -150,11 +150,21 @@ async function main() {
       JSON.stringify({ brokeOff, reports }));
 
     // A success that is not JSON is Cockpit's failure: it shows and is logged, never read as an empty state.
+    // One poll gets it: a second one's report would wait out the repeat limit and land in a later check.
     reports = [];
-    await page.route("**/api/state", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<html>not Cockpit</html>" }));
-    await sleep(7e3);
-    const notJson = await page.evaluate(() => ui.error);
+    let served = 0;
+    await page.route("**/api/state", (route) => {
+      served += 1;
+      return route.fulfill({ status: 200, contentType: "text/html", body: "<html>not Cockpit</html>" });
+    });
+    const pollBy = Date.now() + 15e3;
+    while (served === 0) {
+      if (Date.now() > pollBy) throw new Error("the page sent no /api/state poll within 15 s");
+      await sleep(100);
+    }
     await page.unroute("**/api/state");
+    await sleep(1e3);
+    const notJson = await page.evaluate(() => ui.error);
     check("a success with no JSON shows and is logged",
       notJson.startsWith("Cockpit answered 200 with no JSON") && reports.length === 1 && reports[0].place === "refreshing the page",
       JSON.stringify({ notJson, reports }));

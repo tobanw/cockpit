@@ -1,16 +1,18 @@
-// Only the user closes a task (SPEC CONTROL-17; feedback 261). On a copy of the live data, per width (1440 and
-// 390 px), on a new item:
-// - an agent's put of stage done leaves the item open and puts a finish step, "Is this task done?";
-// - the user hands another step of the item to the agent, whose done closes it: the Closed group shows that
-//   close as handled, in grey, not with the user's plum check;
+// Only the user closes a task (SPEC CONTROL-17). On a synthetic database, per width (1440 and 390 px), on a new
+// item:
+// - an agent's put of stage done is refused while the item has no finish step open (CONTROL-19); with the finish step
+//   its session wrote, the put leaves the item open and points at that step;
+// - before the finish step is put, the user hands another step of the item to the agent, whose done closes it: the
+//   closed steps folded in Finished this week (VIEW-20) show that close as handled, in grey, not with the user's plum
+//   check;
 // - an agent's done on the handed finish step returns it to the user's queue instead of closing it;
-// - the user's Done on the finish step opens the finish panel, also while another step of the item is open,
-//   and Task done closes the task (stage done);
+// - the user's Done on the finish step opens the finish panel, also while a permission ask on the item is open, and
+//   Task done closes the task (stage done);
 // - no page errors.
-// Saves a screenshot of the Closed group per width in the work dir.
+// Saves a screenshot of the closed steps per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/only_user_closes.cjs
 
@@ -18,12 +20,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -31,12 +33,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The harness's agent token (tests/conftest.py TOKEN).
 const AGENT_TOKEN = "t".repeat(40);
-const AGENT = "check-261";
+const AGENT = "finish-answer";
 // The harness's fake session that reports its work done (tests/conftest.py SESSION_A).
 const SESSION = "11111111-1111-4111-8111-111111111111";
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-only-user-closes-"));
+  const work = workFolder("cockpit-only-user-closes-");
   const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
     { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
@@ -58,21 +60,32 @@ async function main() {
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const width of [1440, 390]) {
-      const key = `note:check-261-${width}`;
+      const key = `note:finish-answer-${width}`;
       const item = await call("PUT", "/api/items", agent, { key, title: `Check closes ${width}`, stage: "review", sessions: [SESSION] });
-      const asked = await call("PUT", "/api/items", agent, { key, stage: "done", note: "merged and released" });
-      check(`${width} px: an agent's stage done leaves the item open`, asked.stage === "review" && !asked.archived, JSON.stringify(asked.stage));
-      const finish = (await call("GET", `/api/items?key=${encodeURIComponent(key)}`, agent)).steps.find((step) => step.id === asked.finish_step);
-      check(`${width} px: and puts a finish step`, finish && finish.need === "complete" && finish.ask === "Is this task done?", JSON.stringify(finish));
-
+      const bare = await call("PUT", "/api/items", agent, { key, stage: "done", note: "merged and released" }).then(() => "taken", (error) => error.message);
+      check(`${width} px: an agent's stage done without a finish step is refused`, bare.includes("HTTP 400") && bare.includes("finish step"), bare);
+      // An item shows one card at a time (SPEC NEXT-55), so the memo step is handed off and closed before the finish
+      // step is put.
       const memo = (await call("POST", "/api/steps", agent, { item_key: key, need: "decide:memo", ask: "Write the memo?" })).step;
       await call("POST", `/api/steps/${memo.id}/hand-off`, user, { text: "I will write it myself tomorrow" });
       await call("POST", `/api/steps/${memo.id}/done`, agent, { note: "the user writes it" });
+      const own = (await call("POST", "/api/steps", agent, { item_key: key, need: "complete", ask: "Merged and released: close it?", session_id: SESSION })).step;
+      const asked = await call("PUT", "/api/items", agent, { key, stage: "done", note: "merged and released" });
+      check(`${width} px: an agent's stage done leaves the item open`, asked.stage === "review" && !asked.archived, JSON.stringify(asked.stage));
+      const finish = (await call("GET", `/api/items?key=${encodeURIComponent(key)}`, agent)).steps.find((step) => step.id === asked.finish_step);
+      check(`${width} px: and asks on the finish step its session wrote`, finish && finish.id === own.id && finish.status === "open", JSON.stringify(finish));
+
       await call("POST", `/api/steps/${finish.id}/hand-off`, user, { text: "Looks good" });
       const returned = await call("POST", `/api/steps/${finish.id}/done`, agent, { note: "the user confirmed it" });
       check(`${width} px: an agent's done on the handed finish step returns it`, returned.status === "open" && Boolean(returned.returned), JSON.stringify(returned.status));
-      // Another open step on the item: the finish step still has Task done, which closes both.
-      await call("POST", "/api/steps", agent, { item_key: key, need: "review", ask: "Review the follow-up?" });
+      // The returned step takes a place by its score (SPEC RANK-18): the sweep's score for it.
+      await call("POST", "/api/steps", agent, { item_key: key, need: "complete", score: 100 });
+      // Another open step on the item, a permission ask, which is not a card of its own (SPEC NEXT-55): the finish step
+      // still has Task done, which closes both.
+      await call("POST", "/api/steps", agent, {
+        item_key: key, need: "allow:git-log", ask: "Let the session read the git log", session_id: SESSION,
+        permission: { list: "allow", rule: "Bash(git log *)" },
+      });
 
       const context = await browser.newContext({ viewport: { width, height: 1000 } });
       await context.setExtraHTTPHeaders({ cookie: user.cookie });
@@ -80,11 +93,13 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
 
-      const closed = page.locator("details.closed:visible").first();
-      await closed.waitFor({ timeout: 20000 });
-      if (!(await closed.evaluate((el) => el.open))) await closed.locator("summary").click();
+      const finishedGroup = page.locator("#work details.group.done").first();
+      await finishedGroup.waitFor({ timeout: 20000 });
+      if (!(await finishedGroup.evaluate((el) => el.open))) await finishedGroup.locator(":scope > summary").click();
+      const closed = finishedGroup.locator("details.closed-steps").first();
+      if (!(await closed.evaluate((el) => el.open))) await closed.locator(":scope > summary").click();
       const row = closed.locator("li").filter({ hasText: "Write the memo?" }).first();
       await row.waitFor();
       const look = await row.locator(".closed-icon").evaluate((el) => ({
@@ -105,7 +120,8 @@ async function main() {
       await closed.screenshot({ path: shot }).catch(() => closed.screenshot({ path: shot }));
       console.error(`  screenshot ${shot}`);
 
-      // The returned finish step leads the queue; the user's one press on Task done closes the task (feedback 265).
+      // The returned finish step, scored 100, has a place in the queue; the user's one press on Task done closes the
+      // task.
       const card = page.locator(`[data-step="${finish.id}"]:visible`).first();
       await card.waitFor();
       // The close animation draws in software here, so the press can take a few seconds to return.

@@ -1,7 +1,7 @@
 "use strict";
 
-// How Cockpit's pages move, for the board and the spec page. Loaded before
-// app.js and spec.js. It gives every `title` one custom tooltip (with the exact
+// How Cockpit's pages move: the board, Briefing, Pages, Spec and Usage load it
+// before their own script. It gives every `title` one custom tooltip (with the exact
 // local time for elements that carry `data-time`, and keycaps for a control's
 // `data-key` shortcut), presses buttons, opens menus, toasts, the Add box and the
 // lightbox with a short entrance, fades images in as they load, animates steps and
@@ -24,6 +24,9 @@
   // Within this long after a tooltip closes, the next one opens at once and without animation.
   const TIP_SKIP_MS = 1000;
   const TIP_TOUCH_MS = 5000;
+  // A card with controls (the Claude usage's, SESSION-17) stays this long after the pointer leaves its element or
+  // the card, so the pointer can cross the gap between them; entering either keeps it open.
+  const CARD_LEAVE_MS = 300;
   // A touch held this long on a control shows its tooltip; moving more than PRESS_SLOP px cancels it.
   const LONG_PRESS_MS = 500;
   const PRESS_SLOP = 10;
@@ -41,6 +44,9 @@
   // Tooltip
 
   const TIPPED = "[data-tip], [data-time], [data-tip-card]";
+  // The most a hover text shows: lines, and characters per line.
+  const TIP_LINES = 6;
+  const TIP_LINE = 120;
   // On a touch screen a tap on a tipped element outside these shows its tooltip.
   // Controls act instead; a row head opens its row, whose body repeats the rank
   // and times with their own tooltips.
@@ -57,6 +63,7 @@
   let tipFor = null;
   let tipVia = "";
   let tipTimer = 0;
+  let leaveTimer = 0;
   let tipPending = null;
   let tipHiddenAt = -Infinity;
   let pointerAt = null;
@@ -79,7 +86,8 @@
   }
 
   function tipTarget(node) {
-    if (!(node instanceof Element)) return null;
+    // The controls on a card answer the pointer themselves and show no tooltip over the card.
+    if (!(node instanceof Element) || tip.contains(node)) return null;
     const titled = node.closest("[title]");
     if (titled) moveTitle(titled);
     return node.closest(TIPPED);
@@ -88,7 +96,7 @@
   function exactTime(iso) {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return "";
-    const options = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+    const options = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
     if (date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
     return date.toLocaleString([], options);
   }
@@ -113,15 +121,27 @@
   // message; each later line is a muted detail under it.
   function fillTip(el) {
     // An element with a card of its own (the Claude usage's, UI-37) builds the tooltip's content.
+    // A card can hold controls, so it takes the pointer and screen readers read it (CARD_LEAVE_MS).
     const card = el.dataset.tipCard !== undefined && typeof el.tipCard === "function";
     tip.classList.toggle("tip-card", card);
+    if (card) tip.removeAttribute("aria-hidden");
+    else tip.setAttribute("aria-hidden", "true");
     if (card) {
+      // Focus on one of its controls moves to the new control with the same `data-focus` (a control whose name
+      // changes as it is pressed carries one), else of the same name, or to the card's element.
+      const at = tip.contains(document.activeElement) ? document.activeElement : null;
+      const same = at?.dataset.focus ? `[data-focus="${CSS.escape(at.dataset.focus)}"]`
+        : at?.hasAttribute("aria-label") ? `[aria-label="${CSS.escape(at.getAttribute("aria-label"))}"]` : null;
       tip.replaceChildren(el.tipCard());
+      if (at) ((same && tip.querySelector(same)) ?? el).focus();
       return true;
     }
     const parts = [];
     if (el.dataset.tip) {
-      const [head, ...details] = el.dataset.tip.split("\n").filter((line) => line.trim());
+      // A hover text is a name or a short result (SPEC UI-46); a value that runs long, such as a to-do's whole
+      // message, shows its start, and the card or page it opens holds the rest. An exact time takes one of the lines.
+      const [head, ...details] = el.dataset.tip.split("\n").filter((line) => line.trim()).slice(0, el.dataset.time ? TIP_LINES - 1 : TIP_LINES)
+        .map((line) => (line.length > TIP_LINE ? `${line.slice(0, TIP_LINE - 1)}…` : line));
       const text = Object.assign(document.createElement("span"), { className: details.length ? "tip-text tip-head" : "tip-text", textContent: head || "" });
       const caps = keycaps(el);
       if (caps) text.append(caps);
@@ -154,11 +174,22 @@
     return below;
   }
 
+  // uses.js counts the hover texts the user stops on (SPEC UI-45).
+  function tipEvent(el, open) {
+    document.dispatchEvent(new CustomEvent("cockpit:tip", { detail: { el, open } }));
+  }
+
   function showTip(el, via, quick) {
     clearTimeout(tipTimer);
+    clearTimeout(leaveTimer);
+    leaveTimer = 0;
     tipPending = null;
     const instant = quick || tipFor !== null || performance.now() - tipHiddenAt < TIP_SKIP_MS;
     if (!fillTip(el)) { hideTip(); return; }
+    if (tipFor !== el) {
+      if (tipFor) tipEvent(tipFor, false);
+      tipEvent(el, true);
+    }
     tipFor = el;
     tipVia = via;
     for (const animation of tip.getAnimations()) animation.cancel();
@@ -175,25 +206,59 @@
 
   function hideTip() {
     clearTimeout(tipTimer);
+    clearTimeout(leaveTimer);
+    leaveTimer = 0;
     tipPending = null;
     if (!tipFor) return;
+    tipEvent(tipFor, false);
     tipFor = null;
     tipVia = "";
     tip.hidden = true;
     tipHiddenAt = performance.now();
   }
 
-  // A redraw replaced the element under the tooltip: follow its replacement under the pointer.
+  // A redraw replaced the element under the tooltip. A card, however it opened, follows its element's replacement,
+  // which carries the same data-tip-card name; a plain tooltip follows the element now under the pointer.
   function reanchorTip() {
-    const under = tipVia === "hover" && pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
-    const el = under && tipTarget(under);
-    if (el) showTip(el, "hover", true);
-    else hideTip();
+    const name = tipFor.dataset.tipCard;
+    if (name === undefined) {
+      const under = tipVia === "hover" && pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
+      const el = under && tipTarget(under);
+      if (el) showTip(el, "hover", true);
+      else hideTip();
+      return;
+    }
+    const el = document.querySelector(`[data-tip-card="${CSS.escape(name)}"]`);
+    if (!el) { hideTip(); return; }
+    tipFor = el;
+    // A control held down keeps its card as it is, so the press ends on the control it started on.
+    if (tip.querySelector(":active")) return;
+    // The card is filled again with its timers left as they are: a card leaving stays leaving, a touch one keeps
+    // its TIP_TOUCH_MS. Focus that was on the replaced element goes to its replacement.
+    fillTip(el);
+    placeTip(el);
+    if (tipVia === "focus" && (document.activeElement === null || document.activeElement === document.body)) el.focus();
+  }
+
+  // A card waits CARD_LEAVE_MS before it closes, and the pointer back on it or its element keeps it (cardHover);
+  // a plain tooltip closes at once.
+  function leaveTip() {
+    if (!tip.classList.contains("tip-card")) { hideTip(); return; }
+    if (!leaveTimer) leaveTimer = setTimeout(hideTip, CARD_LEAVE_MS);
+  }
+
+  // Where the pointer went while a card shows by hover. Every element it enters counts, so a card closes even when
+  // its refill took the control under the pointer away, which leaves the card no pointerleave of its own.
+  function cardHover(target) {
+    if (tipVia !== "hover" || !tip.classList.contains("tip-card") || !(target instanceof Node)) return;
+    if (tip.contains(target) || tipFor?.contains(target)) { clearTimeout(leaveTimer); leaveTimer = 0; } else leaveTip();
   }
 
   function hoverTip(target) {
     const el = tipTarget(target);
     if (!el || el === tipFor || el === tipPending) return;
+    // A card with focus on one of its controls stays: the pointer passing over the page does not take it away.
+    if (tip.contains(document.activeElement)) return;
     clearTimeout(tipTimer);
     if (tipFor || performance.now() - tipHiddenAt < TIP_SKIP_MS) { showTip(el, "hover", false); return; }
     tipPending = el;
@@ -209,30 +274,37 @@
   document.addEventListener("pointerover", (event) => {
     if (event.pointerType === "touch") return;
     pointerAt = { x: event.clientX, y: event.clientY };
-    if (picking() || stillPressed(event)) return;
+    cardHover(event.target);
+    if (picking() || stillPressed(event) || event.buttons !== 0) return;
     hoverTip(event.target);
   });
 
   document.addEventListener("pointerout", (event) => {
     if (event.pointerType === "touch") return;
-    // Out of the window: the pointer no longer marks what the user looks at.
-    if (event.relatedTarget === null) pointerAt = null;
+    // Out of the window: the pointer no longer marks what the user looks at, and a card it leaves from starts closing.
+    if (event.relatedTarget === null) {
+      pointerAt = null;
+      if (tipVia === "hover" && tip.contains(event.target)) leaveTip();
+    }
     const el = tipTarget(event.target);
     if (!el || (event.relatedTarget instanceof Node && el.contains(event.relatedTarget))) return;
     if (el === tipPending) { clearTimeout(tipTimer); tipPending = null; }
-    if (el === tipFor && tipVia === "hover") hideTip();
+    if (el === tipFor && tipVia === "hover") leaveTip();
   });
 
   document.addEventListener("pointermove", (event) => {
     if (event.pointerType === "touch") return;
     pointerAt = { x: event.clientX, y: event.clientY };
-    if (pressedPoint === null || stillPressed(event)) return;
+    // A held button is a drag (a goal by its place, text being selected): tooltips wait until it is let go.
+    if (pressedPoint === null || stillPressed(event) || event.buttons !== 0) return;
     pressedPoint = null;
     if (!picking()) hoverTip(event.target);
   }, { passive: true });
 
   document.addEventListener("pointerdown", (event) => {
     pointerType = event.pointerType;
+    // A press on a card's control keeps the card open.
+    if (event.target instanceof Node && tip.contains(event.target)) return;
     tapHadTip = tipFor;
     hideTip();
     // A click is no quick move between tooltips: the next one waits its full delay.
@@ -297,17 +369,55 @@
     const el = event.target;
     if (!(el instanceof Element)) return;
     moveTitle(el);
+    // A card's controls show no tooltip of their own over the card.
+    if (tip.contains(el)) return;
     if (el.matches(TIPPED) && el.matches(":focus-visible")) showTip(el, "focus", false);
   });
 
+  // A card opened by focus stays while focus is on its element or one of its controls. Whether focus left is
+  // decided once it has settled: a redraw that removed the focused element or control moves focus to its replacement
+  // (reanchorTip, fillTip) first.
   document.addEventListener("focusout", (event) => {
-    if (tipVia === "focus" && event.target === tipFor) hideTip();
+    if (tipVia !== "focus" || !(event.target === tipFor || tip.contains(event.target))) return;
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (tipVia === "focus" && tipFor !== null && !(tipFor.contains(at) || tip.contains(at))) hideTip();
+    }, 0);
   });
 
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideTip(); });
-  window.addEventListener("scroll", hideTip, { capture: true, passive: true });
+  // A card's controls sit at the page's end, so Tab steps into them from the card's element: Tab on the element
+  // goes to the first control, Shift+Tab on the first control goes back, and Tab on the last control returns to
+  // the element, from where the default Tab goes on to the page's next control. Escape on a control returns to
+  // the element; Escape there closes the card.
+  function cardTab(event) {
+    if (tipFor === null || !tip.classList.contains("tip-card")) return;
+    const controls = [...tip.querySelectorAll("button:not(:disabled)")];
+    const at = document.activeElement;
+    if (at === tipFor && !event.shiftKey && controls.length > 0) {
+      event.preventDefault();
+      controls[0].focus();
+    } else if (at === controls[0] && event.shiftKey) {
+      event.preventDefault();
+      tipFor.focus();
+    } else if (at === controls.at(-1) && !event.shiftKey) {
+      tipFor.focus();
+    }
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") cardTab(event);
+    if (event.key !== "Escape") return;
+    if (tipFor !== null && tip.contains(document.activeElement)) tipFor.focus();
+    else hideTip();
+  });
+  // A scroll moves the tip's element away from it; the card's own scroll does not.
+  window.addEventListener("scroll", (event) => {
+    if (!(event.target instanceof Node && tip.contains(event.target))) hideTip();
+  }, { capture: true, passive: true });
   window.addEventListener("resize", hideTip);
   window.addEventListener("blur", hideTip);
+  // A page opening beside its step moves the card, and the link's tip would stay where the link was.
+  window.addEventListener("cockpit:layout-moved", hideTip);
 
   new MutationObserver((records) => {
     for (const record of records) {
@@ -404,12 +514,11 @@
     pop(box, rect.left + rect.width / 2 > innerWidth / 2 ? "right" : "left", rect.top + rect.height / 2 > innerHeight / 2 ? "bottom" : "top");
   });
 
-  // The Add box drops in from under the header.
+  // The Add dialog: the backdrop fades in and the panel settles into place under it.
   whenShown("add-box", (box) => {
-    box.animate(reduced()
-      ? [{ opacity: 0 }, { opacity: 1 }]
-      : [{ opacity: 0, translate: "0 -4px" }, { opacity: 1, translate: "0 0" }],
-    { duration: POP_MS, easing: EASE_OUT });
+    box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS, easing: EASE_OUT });
+    const panel = box.querySelector(".add-panel");
+    if (panel && !reduced()) panel.animate([{ translate: "0 -6px", scale: ".99" }, { translate: "0 0", scale: "1" }], { duration: POP_MS, easing: EASE_OUT });
   });
 
   // The lightbox: the backdrop fades in and the image grows out of it.
@@ -453,13 +562,17 @@
     }).observe(toastEl, { attributes: true, attributeFilter: ["hidden", "class"], childList: true });
   }
 
+  // A toast moves away from the screen's edge it sits at: one at the foot lifts up as it comes and sinks as it
+  // goes, one at the top (a phone's item screen) drops down and rises. 1 for the foot, -1 for the top.
+  const edgeSign = (el) => (el.getBoundingClientRect().top < innerHeight / 2 ? -1 : 1);
+
   // A new toast is opaque within the first third of its entrance, so the page under it does not
   // show through for long; its lift and scale run the whole time. A toast that replaces a shown
   // one stays opaque and only settles.
   function enterToast(again) {
     for (const animation of toastEl.getAnimations()) animation.cancel();
     if (reduced()) { if (!again) toastEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS }); return; }
-    const [from, to] = lifted(toastEl, again ? 0 : 8);
+    const [from, to] = lifted(toastEl, again ? 0 : 8 * edgeSign(toastEl));
     toastEl.animate(again
       ? [{ scale: ".985" }, { scale: "1" }]
       : [{ opacity: 0, scale: ".97", translate: from }, { opacity: 1, offset: 0.3 }, { opacity: 1, scale: "1", translate: to }],
@@ -478,7 +591,7 @@
     const [at, to] = lifted(ghost, 0);
     const fade = ghost.animate(reduced()
       ? [{ opacity: 1 }, { opacity: 0 }]
-      : [{ opacity: 1, translate: at }, { opacity: 0, translate: to.replace(/\S+$/, (y) => `calc(${y} + 6px)`) }],
+      : [{ opacity: 1, translate: at }, { opacity: 0, translate: to.replace(/\S+$/, (y) => `calc(${y} + ${6 * edgeSign(ghost)}px)`) }],
     { duration: EXIT_MS, easing: EASE_OUT, fill: "forwards" });
     fade.finished.catch(() => {}).then(() => ghost.remove());
   }
@@ -492,21 +605,29 @@
   // - New ones fade in a few px; removed ones fade out in their frame where they were.
   // - A row that closes shrinks its old body away, the reverse of a row that opens.
   // - Inside one that stays, a draft that unfolds or a detail that opens changes height in
-  //   one glide, and a new receipt or thumbnail fades in.
+  //   one glide, and a new thumbnail fades in.
   // - What the user added keeps its place when the server's answer gives it its real id.
   // - The scroll position holds still what the user was looking at.
   // A redraw that lands while these run carries them on from where they are.
 
-  const KEYED = "[data-step], [data-item], [data-session]";
-  const FRAMES = "main section, details.group, .list, .closed-list";
+  // `data-glide` keys an element that has no step, item or session of its own but moves with them: a heading of the
+  // sidebar's groups.
+  const KEYED = "[data-step], [data-item], [data-request], [data-session], [data-glide]";
+  // The sidebar's groups are one frame, so a row glides from one group to another.
+  const FRAMES = "main section, details.group, .list, .closed-list, .sidebar-groups";
+  const ACROSS = ".sidebar-groups";
   const FIELDS = "input, textarea, select, [contenteditable]";
-  const LOOSE = ["id", "data-step", "data-item", "data-session", "data-key", "data-tip", "data-time"];
+  const LOOSE = ["id", "data-step", "data-item", "data-request", "data-session", "data-glide", "data-key", "data-tip", "data-time"];
   const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
   // A pointerdown this recent marks the element it hit as the one acted on.
   const ACTED_MS = 1500;
   // Longest the scroll position follows a redraw's motion.
   const HOLD_MS = 2000;
   let painted = false;
+  // Set by coverNext(): the next redraw the user's action brings swaps Next up's card in place, when it comes
+  // within COVER_MS of the call (an action that drew nothing leaves no cover behind for a later one).
+  let coveredAt = -Infinity;
+  const COVER_MS = 1000;
   let wasHidden = document.hidden;
   let keyAt = -Infinity;
   let pressed = null;
@@ -570,12 +691,19 @@
   const OWN_CLASS = /^(motion-|changed$)/;
 
   // One key per element: the section it is in, what it is (a card or a row) and its id.
+  // A data-glide name is the element's whole identity, so its classes stay out of the key: Busy's heading that
+  // lights up during an Add's Undo (`holding`) is the same heading, and stays in place rather than fading out
+  // while a copy slides in from below.
   function keyOf(el) {
     const section = el.closest("section");
+    const glide = el.dataset.step === undefined && el.dataset.item === undefined && el.dataset.request === undefined
+      && el.dataset.session === undefined;
     const id = el.dataset.step !== undefined ? `step ${el.dataset.step}`
       : el.dataset.item !== undefined ? `item ${el.dataset.item}`
-      : `session ${el.dataset.session}`;
-    const kind = [...el.classList].find((name) => !OWN_CLASS.test(name)) || "";
+      : el.dataset.request !== undefined ? `request ${el.dataset.request}`
+      : el.dataset.session !== undefined ? `session ${el.dataset.session}`
+      : `glide ${el.dataset.glide}`;
+    const kind = glide ? "" : [...el.classList].find((name) => !OWN_CLASS.test(name)) || "";
     return `${section ? section.id : ""} ${el.tagName}.${kind} ${id}`;
   }
 
@@ -913,14 +1041,14 @@
     }
   }
 
-  // Inside a step, item or session that stays, a receipt under its composer and image
-  // thumbnails beyond those it had fade in where they appear.
-  const PARTS = [".receipt", ".thumb"];
+  // Inside a step, item or session that stays, image thumbnails beyond those it had fade in
+  // where they appear.
+  const PARTS = [".thumb"];
 
-  // A draft that unfolds or folds, or a step's detail that opens, changes height inside a step
-  // that stays: it goes from the height it had to its new one, clipping its text, and what is
-  // below it follows. One that was not there grows open like a row's body.
-  const RESIZED = [".draft", ".detail-body"];
+  // A draft that unfolds or folds changes height inside a step that stays: it goes from the
+  // height it had to its new one, clipping its text, and what is below it follows. One that was
+  // not there grows open like a row's body.
+  const RESIZED = [".draft"];
 
   function resize(el, from, to) {
     const style = getComputedStyle(el);
@@ -943,9 +1071,17 @@
     { duration: POP_MS, easing: EASE_OUT, fill: "backwards" });
   }
 
-  function play(before, carried, ghosts) {
+  // Next up drops out of both snapshots when `covered`: the card that left and the card that came stay as drawn,
+  // with no fade, glide or change of height, since the action's own animation plays over them.
+  function uncover(snap) {
+    for (const [key, item] of snap.items) if (item.section && item.section.id === "next") snap.items.delete(key);
+    for (const [key, frame] of snap.frames) if (frame.el.closest("#next")) snap.frames.delete(key);
+  }
+
+  function play(before, carried, ghosts, covered) {
     const motion = !reduced();
     const after = snapshot(false);
+    if (covered) { uncover(before); uncover(after); }
     const started = [];
     adoptStandIns(before, after, carried);
 
@@ -1091,11 +1227,14 @@
       for (const old of carry) if (old.kind === "enter") started.push(resume(now.el, old));
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
       if (!near) continue;
+      // A row that passes others fades out and in where it lands, except in a frame whose rows glide past each other.
       const passed = Math.abs(placeAfter.get(key) - placeBefore.get(key));
-      if (passed > 1 || Math.abs(dy) > window.innerHeight * 0.75) { swaps.push([was, now]); continue; }
+      if ((passed > 1 && !nowFrame.el.matches(ACROSS)) || Math.abs(dy) > window.innerHeight * 0.75) { swaps.push([was, now]); continue; }
       const sliding = carry.find((old) => old.kind === "move");
       const same = sliding && Math.abs(sliding.data.x - x) < 1 && Math.abs(sliding.data.y - y) < 1;
-      moves.push({ el: now.el, dx, dy, x, y, sliding: same ? sliding : null, acted: Boolean(acted && was.el.contains(acted)) });
+      // A row that lands in another group of the sidebar lights up there, as a change a poll brought does.
+      const crossed = nowFrame.el.matches(ACROSS) && was.el.closest("details")?.className !== now.el.closest("details")?.className;
+      moves.push({ el: now.el, dx, dy, x, y, sliding: same ? sliding : null, acted: Boolean(acted && was.el.contains(acted)), crossed });
     }
     if (moves.length > MOVE_LIMIT) {
       for (const animation of started) animation.cancel();
@@ -1109,6 +1248,7 @@
             { duration: MOVE_MS, easing: EASE_OUT }, { x: move.x, y: move.y });
         holdClass(move.el, "motion-moving", [animation]);
         if (move.acted) holdClass(move.el, "motion-acted", [animation]);
+        if (move.crossed) move.el.classList.add("changed");
         const list = move.el.parentElement;
         if (list && list.matches(".list, .closed-list")) holdClass(list, "motion-frame", [animation]);
         started.push(animation);
@@ -1219,12 +1359,10 @@
     return header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
   }
 
-  const COLUMNS = ".layout > .primary, .layout > .side";
-
   // The board's column under the pointer, the element right under it, and the innermost keyed element there.
   function pointed() {
     const under = pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
-    const column = under && under.closest(COLUMNS);
+    const column = under && under.closest(COLUMN_ROOM);
     if (!column || under.closest(".motion-ghost")) return { column, at: null, el: null };
     return { column, at: under, el: under.closest(KEYED) };
   }
@@ -1365,14 +1503,12 @@
   }
 
   // What a poll changed. After a poll's redraw, each step, item and session whose words or
-  // state dots differ from before it, or that is new, and each header count whose number
-  // changed, gets the class `changed`: a grey wash that fades (motion.css). Next up is left
-  // out: nothing in it moves or flashes while the user reads it (UI-16), and its "Updated" mark
+  // state dots differ from before it, or that is new, gets the class `changed`: a grey wash that
+  // fades (motion.css). Next up is left out: nothing in it moves or flashes while the user reads it (UI-16), and its "Updated" mark
   // says what an agent changed. Times ("just now", "3 min ago", "08:15"), a running timer's
   // clock ("1:02:09"), the rank and the fields leave the comparison, so a clock ticking, a rank
   // drifting or the user's own typing tints nothing. It moves nothing, so it also runs with reduced
   // motion.
-  const COUNTS = "#counts > .count";
   const UNCOMPARED = "input, textarea, select, .prompt-field, [data-time], [data-timer-start], .rank";
   const COMPARED_MARKS = ".dot, .state-dot";
   const TIMES = /\bjust now\b|\b\d+\s?(?:s|sec|min|m|h|d|w)\b(?:\s?ago)?|\b\d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?/gi;
@@ -1392,7 +1528,7 @@
     return parts.join("").replace(TIMES, "#").replace(/\s+/g, " ").trim();
   }
 
-  // Each keyed element's and header count's words, by key; a key drawn twice is left out.
+  // Each keyed element's words, by key; a key drawn twice is left out.
   function contents() {
     const seen = new Map();
     const twice = new Set();
@@ -1403,14 +1539,6 @@
     for (const el of document.querySelectorAll(KEYED)) {
       if (el.parentElement.closest(KEYED) || el.closest(".motion-ghost, #next")) continue;
       add(keyOf(el), el, wordsOf(el));
-    }
-    // A count by its kind (you, allow, fail, minor) and its mark; its number alone counts.
-    for (const el of document.querySelectorAll(COUNTS)) {
-      const mark = el.firstElementChild;
-      const key = `count ${el.classList[1] || ""} ${mark ? mark.getAttribute("class") || mark.tagName : ""}`;
-      const number = el.querySelector("b");
-      if (seen.has(key)) twice.add(key);
-      else seen.set(key, { el, words: (number || el).textContent.trim() });
     }
     for (const key of twice) seen.delete(key);
     return seen;
@@ -1450,8 +1578,11 @@
   function redraw(draw, cause) {
     if (cause !== "poll" && cause !== "action") logError("motion", new Error(`Motion.redraw: cause must be "poll" or "action", got ${cause}`));
     const first = !painted;
-    const returned = wasHidden;
-    const still = first || wasHidden || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
+    // A page catching up after the tab came back (app.js, UI-60) draws what changed meanwhile as the tab's return does.
+    const returned = wasHidden || document.body.classList.contains("catching-up");
+    const covered = cause === "action" && performance.now() - coveredAt < COVER_MS;
+    if (cause === "action") coveredAt = -Infinity;
+    const still = first || returned || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
     painted = true;
     if (!document.hidden) wasHidden = false;
     stopHold();
@@ -1466,6 +1597,9 @@
       logError("motion: reading the page before the redraw failed", error);
     }
     try {
+      // A step's card sliding to or from its column beside a page (page-overlay.js) lands first: measured
+      // mid-slide, it would hold the page's scroll to a place the card is only passing through.
+      for (const animation of document.getAnimations()) if (animation.id === "beside-slide") animation.finish();
       if (!first) anchor = pickAnchor();
       if (still) settle();
       else {
@@ -1480,8 +1614,10 @@
     }
     draw();
     try {
-      const started = before ? play(before, carried, ghosts) : [];
-      if (anchor.length) holdAnchor(anchor, started, cause);
+      const started = before ? play(before, carried, ghosts, covered) : [];
+      // After a Send or close on the card, the next step shows from its top (SPEC UI-64), not where the old one was read.
+      const revealed = covered && revealNext();
+      if (anchor.length && !revealed) holdAnchor(anchor, started, cause);
     } catch (error) {
       logError("motion: the redraw animation failed", error);
     }
@@ -1492,5 +1628,135 @@
     }
   }
 
-  window.Motion = Object.freeze({ redraw });
+  // A close or a Send on Next up plays its own animation over a copy of the card (app.js's closeAnimation and
+  // sendAway), so the step after it is drawn under that copy at once: the next redraw the user's action
+  // brings shows the new card in place, with no fade out of the old card and no fade in of the new one.
+  function coverNext() {
+    coveredAt = performance.now();
+    dimNext();
+  }
+
+  // The page starts a shade darker under the leaving card and lightens into place as the next step comes in, so the
+  // close or the Send stands out against it. The shade covers the whole window, margins and header
+  // included: a fixed layer on the body (.arrive-shade in motion.css) under the leaving card's copies. It
+  // holds while the leaving card covers most of the step, starts to lift ARRIVE_LEAD_MS before the card is out of
+  // sight and is gone ARRIVE_TAIL_MS after. The card is taken to be out of sight ARRIVE_GONE_MS after the press (a
+  // Send, the GPU closes), unless the close says how to measure it (arrive): then every frame until the shade starts
+  // to lift, since some closes build their pieces a frame or more later. The shade lifts at once when Next up shows
+  // no card (the Inbox is empty) or the user presses anything (Undo, another item, the next step itself), since Next
+  // up may then show another thing.
+  const ARRIVE_GONE_MS = 600;
+  const ARRIVE_LEAD_MS = 200;
+  const ARRIVE_TAIL_MS = 500;
+  const ARRIVE_MAX_MS = 2000;
+  const ARRIVE_LIFT_MS = 150;
+  let arriving = null;
+
+  function arriveTiming(gone) {
+    const duration = gone + ARRIVE_TAIL_MS;
+    const hold = Math.max(0, gone - ARRIVE_LEAD_MS);
+    return {
+      keyframes: [{ opacity: 1 }, { opacity: 1, offset: hold / duration, easing: "cubic-bezier(0.45, 0, 0.55, 1)" }, { opacity: 0 }],
+      duration,
+      gone,
+      hold,
+    };
+  }
+
+  function dimNext() {
+    const next = document.getElementById("next");
+    if (!next || !next.querySelector(":scope > .next-card")) return;
+    if (arriving) arriving.stop();
+    const shade = document.createElement("div");
+    shade.className = "arrive-shade";
+    shade.setAttribute("aria-hidden", "true");
+    document.body.append(shade);
+    let timing = arriveTiming(ARRIVE_GONE_MS);
+    let animation = null;
+    let measure = null;
+    let frame = 0;
+    const pressed = () => lift();
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      removeEventListener("pointerdown", pressed, true);
+      removeEventListener("keydown", pressed, true);
+      if (animation) animation.cancel();
+      shade.remove();
+    };
+    const arrival = { measure: (how) => { measure = how; }, stop };
+    arriving = arrival;
+    const play = (keyframes, options) => {
+      const old = animation;
+      animation = shade.animate(keyframes, options);
+      if (old) old.cancel();
+      const mine = animation;
+      mine.finished.then(() => {
+        if (mine !== animation || arriving !== arrival) return;
+        stop();
+        arriving = null;
+      }, () => {});
+    };
+    // From where the shade stands, out in ARRIVE_LIFT_MS.
+    const lift = () => {
+      if (arriving !== arrival) return;
+      cancelAnimationFrame(frame);
+      timing = { hold: 0 };
+      play([{ opacity: Number(getComputedStyle(shade).opacity) || 0 }, { opacity: 0 }], { duration: ARRIVE_LIFT_MS, easing: "ease-out" });
+    };
+    // Lifts the shade when the section lost its card, and until the shade starts to lift, retimes it to the close's
+    // measure.
+    const follow = () => {
+      if (arriving !== arrival) return;
+      if (!next.querySelector(":scope > .next-card")) { lift(); return; }
+      const now = animation.currentTime || 0;
+      const left = measure && now < timing.hold ? measure() : NaN;
+      if (Number.isFinite(left)) {
+        const gone = Math.min(Math.max(now + left, now + ARRIVE_LEAD_MS), ARRIVE_MAX_MS);
+        if (Math.abs(gone - timing.gone) > 8) {
+          timing = arriveTiming(gone);
+          animation.effect.setKeyframes(timing.keyframes);
+          animation.effect.updateTiming({ duration: timing.duration });
+        }
+      }
+      frame = requestAnimationFrame(follow);
+    };
+    play(timing.keyframes, { duration: timing.duration });
+    addEventListener("pointerdown", pressed, true);
+    addEventListener("keydown", pressed, true);
+    frame = requestAnimationFrame(follow);
+  }
+
+  // The close that coverNext() announced says how long until its card is out of sight: `left()` gives the ms from
+  // now, or NaN while it cannot tell. The shade asks every frame until it starts to lift.
+  function arrive(left) {
+    if (arriving) arriving.measure(left);
+  }
+
+  // The height of the bar that stays at the window's top over the page: the header, or on a phone the phone bar.
+  function topBar() {
+    const bar = document.querySelector(".phone-bar");
+    const phone = bar && getComputedStyle(bar).position === "sticky" ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+    return Math.max(headerLine(), phone);
+  }
+
+  // The scroll position that shows the top of the card column: the page's top when the card is near it.
+  function nextTop() {
+    const next = document.getElementById("next");
+    if (!next || !next.firstElementChild) return null;
+    const column = next.closest(".layout > .primary") || next;
+    const y = window.scrollY + column.getBoundingClientRect().top - headerLine();
+    const at = window.scrollY + next.getBoundingClientRect().top - topBar() - 12;
+    return Math.max(0, at - y < 240 ? y : at);
+  }
+
+  // With the page scrolled down the card a Send or close took away, the page goes at once to the next step's top,
+  // under the leaving card's animation. Returns whether it moved the page, so the redraw does not also hold it still.
+  function revealNext() {
+    const y = nextTop();
+    if (y === null || window.scrollY <= y + 1) return false;
+    window.scrollTo({ top: y, behavior: "instant" });
+    return true;
+  }
+
+  window.Motion = Object.freeze({ redraw, coverNext, arrive });
 })();

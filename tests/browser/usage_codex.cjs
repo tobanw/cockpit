@@ -1,10 +1,10 @@
 // The Usage page with Codex beside Claude, compact (SPEC SESSION-10), at 1280 and 390 px in both themes: a meter
-// for each Codex account signed in on the devbox among the weekly limits, with their sum when there are several, its chart in the last 30 days, its tile among the totals, its card under "Where it
+// for each Codex account signed in on the host among the weekly limits, with their sum when there are several, its chart in the last 30 days, its tile among the totals, its card under "Where it
 // went" and the "Of its week" column in its table; thin bars and little padding; nothing wider than the window.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. The page waits for Cockpit's first count of the transcripts, which takes minutes
-// on the live data. Prints one line per check, saves the weekly limits at 1280 px in the light look as
+// on synthetic records. Prints one line per check, saves the weekly limits at 1280 px in the light look as
 // limits.png in the work folder, and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/usage_codex.cjs
@@ -13,19 +13,18 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
-// The Codex accounts signed in on the devbox (config.CODEX_HOMES), each with its own meter.
-const CODEX_ACCOUNTS = [".codex", ".codex-2"].filter((folder) => fs.existsSync(path.join(os.homedir(), folder, "auth.json"))).length;
-// Cockpit's first count of the live transcripts.
-const COUNTED_MS = 15 * 60e3;
+// Two synthetic accounts, each with its own weekly reading and session.
+const CODEX_ACCOUNTS = 2;
+const COUNTED_MS = 30e3;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -49,7 +48,23 @@ function pageNow() {
 }
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-usage-codex-"));
+  const work = workFolder("cockpit-usage-codex-");
+  const now = Date.now();
+  const entries = Array.from({ length: CODEX_ACCOUNTS }, (_, n) => {
+    const id = `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, "0")}`;
+    const counts = { input_tokens: 1000, cached_input_tokens: 100, output_tokens: 100, total_tokens: 1100 };
+    return [
+      { type: "session_meta", timestamp: new Date(now - 60000).toISOString(),
+        payload: { id, cwd: "/home/sam/dev/app", source: "exec" } },
+      { type: "event_msg", timestamp: new Date(now - 50000).toISOString(), payload: {
+        type: "token_count", info: { total_token_usage: counts, last_token_usage: counts },
+        rate_limits: { limit_id: "codex", plan_type: "pro", primary: {
+          used_percent: 20 + n * 10, window_minutes: 10080, resets_at: Math.round(now / 1000 + 4 * 86400),
+        }, secondary: null },
+      } },
+    ];
+  });
+  fs.writeFileSync(path.join(work, "codex-usage.json"), JSON.stringify(entries));
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
