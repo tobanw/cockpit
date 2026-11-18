@@ -8,9 +8,7 @@ The server is the one writer that both the page and every session can reach, so
 edits from either go through here. A part edit names the exact block it
 replaces; a whole edit names the version it started from. Either fails with a
 conflict when the file changed underneath it, and each edit is committed on its
-own and pushed, as the manage-skills skill does for skills. A spec edit that stayed
-unpushed left Cockpit's checkout out of step with GitHub after each code push from a
-worktree, so `cockpit deploy` would have installed older code (SPEC CODE-7). The user's
+own and pushed to the configured branch. Spec edits are pushed so a later deploy includes them (SPEC CODE-7). The user's
 edit of a requirement row replaces its "Last change" cell, which holds only the
 latest change (the repo's history holds the earlier ones); agents write that cell
 themselves, as the spec's rules ask.
@@ -241,6 +239,12 @@ def edit_part(doc: Doc, old: str, new: str, actor: str, now: datetime) -> dict[s
         current = read(doc)
         matches = [block for block in blocks(current, doc.key_prefix) if block["text"] == old]
         if not matches:
+            spans = old.strip("\n") and old.replace("\r\n", "\n").strip("\n") in current
+            if spans:
+                raise store.Conflict(
+                    f"this text covers more than one part of {doc.name}; edit one heading, paragraph, "
+                    "list item or table row at a time, or edit the whole file"
+                )
             raise store.Conflict(f"this part of {doc.name} changed since you opened it; reload and edit it again")
         if len(matches) > 1:
             raise store.Conflict(f"this text appears {len(matches)} times in {doc.name}; edit the whole file instead")

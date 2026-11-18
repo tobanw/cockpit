@@ -1,7 +1,7 @@
 "use strict";
 
-// The Briefing page (SPEC VIEW-8): the morning briefing on the user's team, which the briefing session
-// writes each morning, links to earlier days, and the team itself, which the user changes here. Opening
+// The Briefing page (SPEC VIEW-8): the morning briefing on the user's team, which a session writes each
+// morning on that day's task, links to earlier days, and the team itself, which the user changes here. Opening
 // a briefing marks it read, which takes the mark off the Briefing tab. While today's briefing is still
 // being written, the page says so and checks again every minute.
 
@@ -9,6 +9,31 @@ const POLL_MS = 60e3;
 const icon = (name) => Icons.icon(name);
 let shownListing = "";
 let loadNumber = 0;
+
+// Overlay (SPEC NEXT-47): `&overlay=1` is this view inside the layer that opens a briefing over Cockpit's main page
+// (page-overlay.js). It shows the briefing without the page's header and tabs; the layer's X, Escape and Back close
+// it, and the layer shows its loading sheet until this view says the briefing has drawn, or that it could not.
+const overlay = new URLSearchParams(location.search).get("overlay") === "1";
+if (overlay) document.body.classList.add("briefing-overlay-mode");
+let readySent = false;
+function overlayReady() {
+  if (!overlay || readySent) return;
+  readySent = true;
+  parent.postMessage({ cockpitOverlay: "ready" }, location.origin);
+}
+// The task a link names on Cockpit's page: a mention's `/#item/N`, or `/#home/item/N` (keyboard.js); else null.
+// pages.js has the same.
+function taskLinkId(link) {
+  let url;
+  try {
+    url = new URL(link.href, location.href);
+  } catch {
+    return null;
+  }
+  if (url.origin !== location.origin || !["/", "/classic"].includes(url.pathname)) return null;
+  const match = url.hash.match(/^#(?:(?:home|board)\/)?item\/(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
 
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
@@ -43,7 +68,6 @@ async function api(method, path, body) {
   return data;
 }
 
-// "Thursday 8 October" for a day such as 2026-10-08; the day is a date, so no timezone applies.
 function dayWords(day, weekday) {
   const [year, month, date] = day.split("-").map(Number);
   return new Date(year, month - 1, date).toLocaleDateString(undefined, { weekday, day: "numeric", month: "long" });
@@ -51,12 +75,12 @@ function dayWords(day, weekday) {
 
 // A moment in this browser's time: "Wed 07:00".
 function at(iso) {
-  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-// A time today in this browser's time: "14:37".
+// A time today in this browser's time: "10:00".
 function clock(iso) {
-  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
 function showError(text) {
@@ -79,7 +103,12 @@ function launchNote(launch) {
 // team only while the box holds the saved one, is not being typed in and no save is under way. A read that
 // started before a save ended may hold the team from before it, so `team.saves` counts each save's start
 // and end and such a read is dropped.
-const team = { saved: null, saving: false, saves: 0, field: null, save: null, said: null };
+// held: what the user was writing when they pressed Reload (UI-13), until the saved text has arrived under it.
+const team = { saved: null, saving: false, saves: 0, field: null, save: null, said: null, held: window.PageReload?.take()?.team ?? null };
+window.PageReload?.hold(() => {
+  if (team.held !== null) return { team: team.held };
+  return team.field && team.field.value !== team.saved ? { team: team.field.value } : null;
+});
 
 function renderTeam(text, savesAtRead) {
   if (!team.field) drawTeam();
@@ -88,12 +117,17 @@ function renderTeam(text, savesAtRead) {
   team.saved = text || "";
   field.value = team.saved;
   team.save.disabled = true;
+  if (team.held !== null) {
+    field.value = team.held;
+    team.held = null;
+    team.save.disabled = field.value.trim() === team.saved;
+  }
 }
 
 function drawTeam() {
   team.field = h("textarea", {
     id: "team-field", class: "field", rows: 5, "aria-label": "The people you work with most closely",
-    placeholder: "One person a line, with what they do: Ana Ruiz (GitHub ana-r), engineer on search",
+    placeholder: "One person a line, with what they do: Ana works on Tasks reminders",
   });
   team.save = h("button", { class: "button small primary", type: "button", disabled: true, text: "Save" });
   team.said = h("span", { class: "note", role: "status" });
@@ -144,7 +178,7 @@ function renderDays(listing, shownId) {
   nav.replaceChildren(
     h("h2", { text: "Earlier briefings" }),
     h("ul", null, listing.briefings.map((each) => h("li", null, h("a", {
-      href: `/briefing?id=${each.id}`,
+      href: `/briefing?id=${each.id}${overlay ? "&overlay=1" : ""}`,
       class: each.id > listing.read_id ? "unread" : null,
       "aria-current": each.id === shownId ? "page" : null,
       text: dayWords(each.day, "short"),
@@ -174,6 +208,7 @@ async function load() {
         ? `Your first briefing is due at ${hour} your time`
         : "Name your team below to start daily briefings" }));
     renderDays(listing, null);
+    overlayReady();
     shownListing = key;
     return;
   }
@@ -192,9 +227,10 @@ async function load() {
     h("div", { class: "prose briefing-body", html: shown.body_html }),
   );
   renderDays(listing, shown.id);
+  overlayReady();
   // The listing counts as shown once its briefing is marked read too, so a read mark that failed goes again. An
   // older briefing whose read step is still open is marked read again, which completes that step.
-  if (shown.id > listing.read_id || shown.to_read) await api("POST", `/api/briefings/${shown.id}/read`);
+  if (shown.id > listing.read_id) await api("POST", `/api/briefings/${shown.id}/read`);
   if (number !== loadNumber) return;
   shownListing = key;
 }
@@ -219,6 +255,8 @@ function refresh() {
     logError("loading the briefing", error);
     Loading.failed(document.getElementById("briefing"));
     showError(`Cockpit could not load the briefing: ${error.message}`);
+    // In the layer, the failure shows in the briefing's place, with the X to close it.
+    overlayReady();
   });
 }
 
@@ -234,3 +272,52 @@ document.addEventListener("visibilitychange", () => {
   refresh();
   markSeen();
 });
+
+if (overlay) {
+  // Escape closes the layer, unless the user is writing in the team box.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.target.closest && event.target.closest("textarea, input, select, [contenteditable]") && event.target.value) return;
+    parent.postMessage({ cockpitOverlay: "close" }, location.origin);
+  });
+  // Another day's briefing takes this one's place in the layer, without a history entry of the frame's own, so one
+  // Back still closes the layer.
+  document.getElementById("days").addEventListener("click", (event) => {
+    const link = event.target.closest && event.target.closest("a[href]");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    location.replace(link.href);
+  });
+  // A task the briefing mentions opens on Cockpit's page under the layer, which closes (page-overlay.js), rather
+  // than the whole of Cockpit loading inside the layer. The Pages view does the same with its links to a task.
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest && event.target.closest("a[href]");
+    const id = link && taskLinkId(link);
+    if (!id) return;
+    event.preventDefault();
+    parent.postMessage({ cockpitOverlay: "item", id }, location.origin);
+  });
+  // The user's input on the layer is activity for the timer of the step that opened it (SPEC TRACK-5), which
+  // Cockpit's page cannot hear: the layer passes it on, at most twice a second, as the Pages view does (pages.js).
+  let activitySent = 0;
+  const sendActivity = () => {
+    const now = Date.now();
+    if (now - activitySent < 500) return;
+    activitySent = now;
+    parent.postMessage({ cockpitOverlay: "activity" }, location.origin);
+  };
+  let pointerX = null;
+  let pointerY = null;
+  addEventListener("pointermove", (event) => {
+    if (!event.isTrusted || (event.screenX === pointerX && event.screenY === pointerY)) return;
+    pointerX = event.screenX;
+    pointerY = event.screenY;
+    sendActivity();
+  }, { capture: true, passive: true });
+  for (const type of ["wheel", "keydown", "pointerdown"]) {
+    addEventListener(type, (event) => {
+      if (event.isTrusted) sendActivity();
+    }, { capture: true, passive: true });
+  }
+}

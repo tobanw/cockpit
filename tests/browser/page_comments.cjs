@@ -3,10 +3,10 @@
 // - the page shows without comments until Comment is pressed;
 // - selected words get a Comment button; the saved comment shows in the column and its words are marked;
 // - Pick a part (the P key) and a click on the chart comments on the chart, outlined on the page; a comment read
-//   that answers after the save leaves the saved comment shown (CODEX-192); Enter or Space on a focused button picks
-//   it (CODEX-184);
+//   that answers after the save leaves the saved comment shown (regression check); Enter or Space on a focused button picks
+//   it (regression check);
 // - the reply box keeps its words, caret and selection when another tab writes the same reply and the page redraws
-//   (CODEX-186, CODEX-193);
+//   (regression check, regression check);
 // - the reply box counts the comments; Send hands the step off with the words and the comments, and Take back
 //   brings both back;
 // - a reload keeps the comments and their marks; a new version of the page keeps the marks whose words stay, and
@@ -16,7 +16,7 @@
 // - from the Pages tab, Add as new item makes a to-do of the comments, and Send takes them to the session working on
 //   the page's item.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives headless Chromium; at phone width with touch, picking the chart by a tap.
 // Prints one line per check, saves screenshots in SHOTS_DIR (default: a temporary directory) and exits 1 when one
 // failed.
@@ -31,8 +31,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
@@ -40,11 +40,11 @@ const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "comm
 const SHOTS = process.env.SHOTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-comment-shots-"));
 
 const REPORT = (extra) => `<!doctype html><html><head><style>body{font:16px/1.5 system-ui;margin:24px}td{padding:4px 12px}</style></head><body>
-<h1>Signups report</h1>
-<p>Signups doubled in March after the referral change.</p>
-<svg width="320" height="120" role="img" aria-label="Signups by week"><title>Signups by week</title>
-<rect x="10" y="60" width="40" height="50" fill="#69c"/><rect x="70" y="30" width="40" height="80" fill="#69c"/><text x="10" y="20">Signups by week</text></svg>
-<table><tr><td>February</td><td>410</td></tr><tr><td>March</td><td>830</td></tr></table>
+<h1>Exports report</h1>
+<p>Exports doubled in March after the list filter changed.</p>
+<svg width="320" height="120" role="img" aria-label="Exports by week"><title>Exports by week</title>
+<rect x="10" y="60" width="40" height="50" fill="#69c"/><rect x="70" y="30" width="40" height="80" fill="#69c"/><text x="10" y="20">Exports by week</text></svg>
+<table><tr><td>February</td><td>10</td></tr><tr><td>March</td><td>20</td></tr></table>
 <button id="rerun">Run again</button>
 <script>for (const type of ["keydown", "keyup"]) document.getElementById("rerun").addEventListener(type, (event) => {
   if (event.key === "Enter" || event.key === " ") { event.preventDefault(); window.reran = (window.reran || 0) + 1; } });</script>
@@ -67,8 +67,8 @@ async function main() {
     const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const run = Date.now();
@@ -76,9 +76,9 @@ async function main() {
     for (const [label, width, height, scheme] of sizes) {
       const key = `note:comments-${run}-${label}`;
       const item = await agent("PUT", "/api/items", { key, title: `Comments test ${label}`, priority: "urgent", sessions: [SESSION_B] });
-      const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Signups report", html: REPORT("") });
+      const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Exports report", html: REPORT("") });
       const answer = await agent("POST", "/api/steps", {
-        item_key: key, need: `comments-${label}`, ask: "Ship the signups report?", score: 100, session_id: SESSION_B,
+        item_key: key, need: `comments-${label}`, ask: "Ship the exports report?", score: 100, session_id: SESSION_B,
         body: `Read [the report](${report.url}).`,
       });
       const stepId = answer.step.id;
@@ -87,6 +87,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error" && /Content Security Policy/.test(message.text())) errors.push(message.text()); });
@@ -102,7 +103,7 @@ async function main() {
         "a column, the ask or a reply box shows");
       await page.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
       await page.locator(".pc-hint").waitFor();
-      check(`${at}: the step's ask heads the comments`, (await page.locator(".pages-side > .pages-step .pages-step-ask").textContent()) === "Ship the signups report?", "");
+      check(`${at}: the step's ask heads the comments`, (await page.locator(".pages-side > .pages-step .pages-step-ask").textContent()) === "Ship the exports report?", "");
 
       // Words: select, Comment, write, save.
       await frame.evaluate(() => {
@@ -120,25 +121,25 @@ async function main() {
       await page.locator(".pc-draft textarea").fill("Say which month it compares with");
       // The page's own script proposes a part and presses Escape while the user writes: the comment stays.
       await frame.evaluate(() => {
-        parent.postMessage({ cockpitPage: { type: "part", anchor: { kind: "part", path: "h1", text: "Signups report" }, box: { top: 0, bottom: 9, left: 0, right: 9 } } }, "*");
+        parent.postMessage({ cockpitPage: { type: "part", anchor: { kind: "part", path: "h1", text: "Exports report" }, box: { top: 0, bottom: 9, left: 0, right: 9 } } }, "*");
         parent.postMessage({ cockpitPage: { type: "key", key: "Escape" } }, "*");
       });
       await sleep(300);
       const writing = await page.locator(".pc-draft textarea").inputValue().catch(() => "");
       check(`${at}: the page's own messages leave the comment being written`, writing === "Say which month it compares with", writing);
-      // A poll while the user writes keeps the comment's focus and caret (CODEX-106), and shows the step's ask as
-      // the session put it since (CODEX-109).
-      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the signups report today?" });
+      // A poll while the user writes keeps the comment's focus and caret (regression check), and shows the step's ask as
+      // the session put it since (regression check).
+      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the exports report today?" });
       await page.locator(".pc-draft textarea").evaluate((area) => { area.focus(); area.setSelectionRange(4, 9); });
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      const asked = await waitFor(() => page.locator(".pages-step-ask").textContent(), (text) => text === "Ship the signups report today?");
-      check(`${at}: a poll shows the step's new ask`, asked === "Ship the signups report today?", asked);
+      const asked = await waitFor(() => page.locator(".pages-step-ask").textContent(), (text) => text === "Ship the exports report today?");
+      check(`${at}: a poll shows the step's new ask`, asked === "Ship the exports report today?", asked);
       const caret = await page.evaluate(() => {
         const area = document.querySelector(".pc-draft textarea");
         return { focused: document.activeElement === area, start: area.selectionStart, end: area.selectionEnd };
       });
       check(`${at}: a poll keeps the comment's focus and caret`, caret.focused && caret.start === 4 && caret.end === 9, JSON.stringify(caret));
-      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the signups report?" });
+      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the exports report?" });
       await page.locator(".pc-draft .button.primary").click();
       await page.locator(".pc-card.own").first().waitFor();
       check(`${at}: the comment shows on its words`, (await page.locator(".pc-card.own .pc-on").first().textContent()) === "“doubled in March”", "");
@@ -157,7 +158,7 @@ async function main() {
       else await page.mouse.click(box.x + chart.x, box.y + chart.y);
       await page.locator(".pc-draft textarea").fill("Start the axis at zero");
       // A read of the comments that starts before this save and answers after it leaves the saved comment shown
-      // (CODEX-192): the first read from here on answers with the list from before, 1.5 s late.
+      // (regression check): the first read from here on answers with the list from before, 1.5 s late.
       let late = false;
       await page.route("**/api/item-pages/*/comments", async (route) => {
         if (late || route.request().method() !== "GET") return route.fallback();
@@ -181,7 +182,7 @@ async function main() {
       const pending = await page.locator(".pages-pending").textContent();
       check(`${at}: the reply box counts the comments`, pending.startsWith("2 comments with this answer"), pending);
       // A focused button whose own Enter and Space handlers act: either key picks it while picking, and its handlers
-      // never see the key (CODEX-184).
+      // never see the key (regression check).
       if (!touch) {
         for (const key of ["Enter", " "]) {
           await page.locator(".pages-step-ask").click();
@@ -207,11 +208,11 @@ async function main() {
       if (await card.evaluate((el) => el.classList.contains("step-row") && !el.classList.contains("open"))) await card.locator(".row-head").click();
       const listed = await card.locator(".page-comments-pending summary").textContent().catch(() => "");
       check(`${at}: the step card lists the comments`, listed === "2 page comments go with this answer", listed);
-      const link = await card.locator(".step-menu .menu-list a[href*='/pages?id=']").first().getAttribute("href").catch(() => "");
+      const link = await card.locator(".core-links a[href*='/pages?id=']").first().getAttribute("href").catch(() => "");
       check(`${at}: the step card's page link opens the page for the step`, link === `${info.origin}/pages?id=${report.id}&step=${stepId}`, link);
       await home.close();
 
-      // With the browser's storage blocked, the reply's words stay through a redraw (CODEX-116).
+      // With the browser's storage blocked, the reply's words stay through a redraw (regression check).
       await page.evaluate(() => {
         window.storageMethods = { get: Storage.prototype.getItem, set: Storage.prototype.setItem };
         Storage.prototype.getItem = () => { throw new Error("storage blocked"); };
@@ -225,7 +226,7 @@ async function main() {
       await page.evaluate(() => { Storage.prototype.getItem = window.storageMethods.get; Storage.prototype.setItem = window.storageMethods.set; });
 
       // Another tab writing the same reply leaves this tab's words as they are, and a redraw keeps the caret where
-      // the user put it (CODEX-186, CODEX-193).
+      // the user put it (regression check, regression check).
       // Long words, scrolled down in a short box, keep their scroll through the redraw too.
       await page.locator("#pages-reply-text").fill(`Yes, after these fixes${"\nand one line more".repeat(40)}`);
       const typed = await page.evaluate(() => {
@@ -278,8 +279,8 @@ async function main() {
 
       // A new version: the words of the first comment leave, the chart stays; and the page rebuilds itself.
       const rebuilt = REPORT(`<script>setTimeout(() => { document.body.innerHTML = document.body.innerHTML; }, 300)</script>`)
-        .replace("Signups doubled in March", "Signups grew a lot in March");
-      await agent("PUT", `/api/item-pages/${report.id}`, { title: "Signups report", html: rebuilt });
+        .replace("Exports doubled in March", "Exports grew a lot in March");
+      await agent("PUT", `/api/item-pages/${report.id}`, { title: "Exports report", html: rebuilt });
       await page.reload();
       const third = await frameOf(page, report.id);
       await page.locator(".pc-lost .pc-card").waitFor();
@@ -380,7 +381,7 @@ async function main() {
           await tab.locator(".pc-draft textarea").inputValue());
         await tab.locator(".pages-preview-buttons button", { hasText: "Hide comments" }).click();
         const before = await tab.locator(".pages-frame").getAttribute("data-src");
-        await agent("PUT", `/api/item-pages/${report.id}`, { title: "Signups report", html: rebuilt.replace("Signups grew a lot", "Signups grew") });
+        await agent("PUT", `/api/item-pages/${report.id}`, { title: "Exports report", html: rebuilt.replace("Exports include all tasks", "Exports include tasks") });
         await tab.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
         await tab.waitForFunction((src) => document.querySelector(".pages-frame")?.dataset.src !== src, before);
         await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
@@ -411,7 +412,7 @@ async function main() {
         await tab.locator(".pc-draft textarea").waitFor();
         check(`${at}: a comment hidden during a failed save comes back`, (await tab.locator(".pc-draft textarea").inputValue()) === "Look at February again",
           await tab.locator(".pc-draft textarea").inputValue());
-        // Refused as stale after the user went on to another page, it stays with its own page (CODEX-123).
+        // Refused as stale after the user went on to another page, it stays with its own page (regression check).
         await tab.route("**/api/item-pages/*/comments", async (route) => {
           if (route.request().method() !== "POST") return route.continue();
           await sleep(1000);

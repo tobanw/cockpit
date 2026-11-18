@@ -1,49 +1,47 @@
-// One view (SPEC VIEW-18; feedback 263, 266, 275) with Matters most (SPEC VIEW-17; feedback 227, 262). Puts a
-// list of three items that wait on someone other than the user and hands one step to an agent, then checks, at
-// desktop and phone width:
+// One view (SPEC VIEW-18) with Matters most (SPEC VIEW-17). Puts a list of three items that wait on someone other than
+// the user and hands one step to an agent, then checks, at desktop and phone width:
 // - the queue holds only the user's own groups: no Agents on it and no In progress there;
-// - the work beyond the queue continues its list: no heading, no line about it, no rule, and its first group sits
-//   as close to the queue as the queue's own groups sit to each other;
-// - no group repeats the queue: there is no Waiting for you group, and no item with a step on Next up, in the
-//   queue, Ready next or Snoozed also has a row below, also when its step is a result to read;
-// - only the group whose name does not say what it holds (No one) has a line under its heading, and Finished this
-//   week is the last group, with no Closed group beside it (VIEW-20);
-// - Matters most is the first group below the queue, with each item's title and the sweep's line, in the order
-//   put; a long line wraps instead of being cut off;
-// - the handed step shows under You handed these at the top of its item's group, and its arrow key opens its item's row;
+// - the work beyond the queue continues its list: no heading, no line about it, no rule, and its first group sits as
+//   close to the queue as the queue's own groups sit to each other;
+// - no group repeats the queue: there is no Waiting for you group, and no item with a step on Next up, in the queue,
+//   Ready next or Snoozed also has a row below, also when its step is a result to read;
+// - only the group whose name does not say what it holds (No one) has a line under its heading, and Finished this week
+//   is the last group, with no Closed group beside it (VIEW-20);
+// - Matters most is the first group below the queue, with each item's title and the sweep's line, in the order put; a
+//   long line wraps instead of being cut off;
+// - You handed these shows the handed step at the top of its item's group; its arrow key opens the item's row;
 // - every item shows once, a handed step's item too;
 // - every group's heading count matches the tasks it shows when open;
 // - the Sessions tab scrolls down to the list of work on the same page, which holds the sessions too;
-// - opening an item from elsewhere (a status light, the Pinned list) opens its row under Matters most, and
-//   opening one that waits for the user opens its step, whose card folds in the task's controls and sessions;
+// - opening an item from elsewhere (a status light, the Pinned list) opens its row under Matters most, and opening one
+//   that waits for the user opens its step, whose card folds in the task's controls and sessions;
 // - an old item link (#board/item/N) opens the item on Cockpit too;
 // - an empty list hides Matters most, and its items go back to their groups.
 // Saves a screenshot of the work below the queue per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/one_view.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const LINES = [
-  "IG-11 reviews the scorer fix",
-  "Goes to prod with Tuesday's release, then comes back to you to check the numbers there",
-  "Cody decides the rollout date on Monday",
+  "review-bot checks the reminder change",
+  "Alex is checking whether shared lists keep their reminder dates when exported",
+  "Ana chooses a default reminder time for shared lists",
 ];
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "one-view", "content-type": "application/json" };
@@ -66,10 +64,10 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
       return response.json();
     };
-    // The copied database's open steps are snoozed, and five steps of this run's own fill the user's four places and
+    // The fixture database's open steps are snoozed, and five steps of this run's own fill the user's four places and
     // wait in Waiting next: the queue then has the groups Waiting next and Snoozed.
-    const copied = await call(headers, "GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(headers, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await call(headers, "GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call(headers, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     for (let n = 1; n <= 5; n += 1) {
       const key = `note:one-view-mine-${run}-${n}`;
@@ -78,9 +76,9 @@ async function main() {
     }
     // Three items in progress that wait on someone other than the user, for Matters most.
     const waiting = [];
-    for (const [n, who] of ["IG-11", "Cody", "Tony"].entries()) {
+    for (const [n, who] of ["review-bot", "Alex", "Alex"].entries()) {
       const key = `note:one-view-waiting-${run}-${n}`;
-      await call(AGENT, "PUT", "/api/items", { key, title: `One view: waits on ${who}`, stage: "building", waiting_on: [{ kind: who === "IG-11" ? "bot" : "person", who }] });
+      await call(AGENT, "PUT", "/api/items", { key, title: `One view: waits on ${who}`, stage: "building", waiting_on: [{ kind: who === "review-bot" ? "bot" : "person", who, until: "2099-01-01T08:00:00Z" }] });
       waiting.push(key);
     }
     const state = await call(headers, "GET", "/api/state");
@@ -159,7 +157,7 @@ async function main() {
       const wraps = await long.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1 }));
       check(`${width} px: a long line is not cut off`, !wraps.cut, JSON.stringify(wraps));
 
-      // Every group opened: its heading count is the rows under it (feedback 262: "says 7 ... and then nothing").
+      // Every group opened: its heading count is the rows under it.
       const counts = await page.evaluate(async () => {
         const groups = [...document.querySelectorAll("#queue details.group, #work details.group")];
         for (const each of groups) each.open = true;
@@ -205,7 +203,7 @@ async function main() {
         const step = [...ui.state.queue, ...ui.state.ready_next].find((one) => !ui.next || one.item_id !== ui.next.item_id);
         return step && { item: step.item_id, step: step.id };
       });
-      if (!mine) throw new Error("the copied database has no step past Next up; the check needs one");
+      if (!mine) throw new Error("the fixture database has no step past Next up; the check needs one");
       const stepShown = await page.evaluate(async (id) => {
         const shown = await window.openInWork(id, "you");
         return shown ? { step: Number(shown.dataset.step), open: shown.classList.contains("open") } : null;

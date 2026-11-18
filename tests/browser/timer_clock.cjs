@@ -1,24 +1,22 @@
-// The page has no timer chip; a step's own clock shows its time, and play when it is stopped (TRACK-8; feedback 370,
-// 31 Oct, on the chip: "not sure what this area is and for about, I would just remove it"; VIEW-29 took Pause away).
+// The page has no timer chip; a step's own clock shows its time, and play when it is stopped (TRACK-8, VIEW-29).
 // Checks, on the page at / and at /classic, at laptop and phone width:
-// - while a step's timer runs, the page has no timer chip, and the step's clock on Next up shows the time
-//   ("20:03"), ticks and holds no Pause;
+// - while a step's timer runs, the page has no timer chip, and the step's clock on Next up shows the time ("20:03"),
+//   ticks and holds no Pause;
 // - once the page stops the timer (as going idle does), Cockpit has no timer and the stopped clock shows the time
 //   beside play;
 // - the page has no sideways scroll;
-// - on the page at /, play on the stopped clock starts the timer again; showing another item (as a row, Search or
-//   the keyboard does, all through selectItem) stops it on that step with no notice (the shown item's step may
-//   start its own timer, on its own card, as opening a step does), and showing the timed item again runs its timer
-//   on its own, so no timer runs out of sight; on a phone, the browser's back gesture from the item screen to the
-//   list stops it the same way, and forward to the item screen runs it again; an ask for the
-//   list taken back before its slide lands leaves the item screen and its timer as they are; feedback that ends on
-//   the list leaves the step it held paused; Return on the question after a stretch without activity, asked while
-//   the list shows, brings the item screen back with the timer running; an opening that focuses shows the item screen at once during a slide,
-//   with one history entry for both; at laptop width,
-//   narrowing the window onto a list screen kept from before stops the timer too.
+// - on the page at /, play on the stopped clock starts the timer again; showing another item (as a row, Search or the
+//   keyboard does, all through selectItem) stops it on that step with no notice (the shown item's step may start its
+//   own timer, on its own card, as opening a step does), and showing the timed item again runs its timer on its own, so
+//   no timer runs out of sight; on a phone, the browser's back gesture from the item screen to the list stops it the
+//   same way, and forward to the item screen runs it again; an ask for the list taken back before its slide lands
+//   leaves the item screen and its timer as they are; feedback that ends on the list leaves the step it held paused;
+//   Return on the question after a stretch without activity, asked while the list shows, brings the item screen back
+//   with the timer running; an opening that focuses shows the item screen at once during a slide, with one history
+//   entry for both; at laptop width, narrowing the window onto a list screen kept from before stops the timer too.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
 // Usage, from the checkout: node tests/browser/timer_clock.cjs [screenshot folder]
@@ -27,13 +25,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -64,10 +61,10 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed and its timer paused, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed and its timer paused, so this run's step is Next up.
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const [where, width] of [["/", 1440], ["/", 390], ["/classic", 1440], ["/classic", 390]]) {
@@ -110,7 +107,7 @@ async function main() {
       const head = await page.evaluate((id) => [...document.querySelectorAll(`#next [data-step="${id}"] > .step-context .timer-clock`)]
         .filter((clock) => !clock.closest(".step-menu")).length, answer.step.id);
       check(`${name}: the card's head shows no clock; it is in the ⋯ menu`, head === 0, `${head} on the head`);
-      // The ⋯ key carries no dot, whether the timer runs or not (the user, 1 Nov: "that time is running shouldn't add a dot here").
+      // The ⋯ key carries no dot, whether the timer runs or not.
       const dotOn = (id) => page.evaluate((stepId) => {
         const key = document.querySelector(`#next [data-step="${stepId}"] .step-menu > summary`);
         return getComputedStyle(key, "::before").content !== "none";
@@ -163,7 +160,7 @@ async function main() {
         const shownClock = away.timer ? await page.locator(`#next [data-step="${second.step.id}"].on-clock`).count() : 1;
         check(`${name}: a running timer shows on the card in sight`, shownClock === 1, JSON.stringify(away.timer));
         const toastText = await page.locator("#toast .toast-text").textContent().catch(() => "");
-        check(`${name}: showing another item shows no "left the step" notice (to-do 485)`, !/left the step/.test(toastText || ""), toastText);
+        check(`${name}: showing another item shows no "left the step" notice `, !/left the step/.test(toastText || ""), toastText);
         // Back on the timed item, its step starts again on its own, as opening a step does: the stop was not the user's pause.
         await page.evaluate((id) => selectItem(id), answer.step.item_id);
         await running.waitFor({ state: "attached", timeout: 15000 });
@@ -171,14 +168,14 @@ async function main() {
         const back = await user("GET", "/api/state");
         check(`${name}: showing the timed item again runs its timer`,
           back.timer && back.timer.step_id === answer.step.id, JSON.stringify(back.timer));
-        // Away and back before the page's next check of the timer: the step still starts again (CODEX review, to-do 485).
+        // Away and back before the page's next check of the timer: the step still starts again.
         await page.evaluate(([away, home]) => { selectItem(away); selectItem(home); }, [second.step.item_id, answer.step.item_id]);
         await sleep(2500);
         const quick = await user("GET", "/api/state");
         check(`${name}: away and straight back runs the timer again`,
           quick.timer && quick.timer.step_id === answer.step.id, JSON.stringify(quick.timer));
         if (width >= 600) {
-          // A press on the list at the left that shows no other item leaves the card in sight and its timer running (to-do 469, the user on 2026-11-02: "just touching the side bar has a weird effect").
+          // A press on the list at the left that shows no other item leaves the card in sight and its timer running.
           await page.evaluate(() => { for (const el of document.querySelectorAll("#toast .toast-text")) el.textContent = ""; });
           const spots = await page.evaluate(() => {
             const plain = (x, y) => {
@@ -215,7 +212,7 @@ async function main() {
         await running.waitFor({ state: "attached", timeout: 15000 });
         if (width < 600) {
           // On a phone the browser's back gesture goes from the item screen to the list, which hides the card: that
-          // pauses its timer as the bar's key does, with no press on the page (CODEX-171). The last toast's words are
+          // pauses its timer as the bar's key does, with no press on the page (regression check). The last toast's words are
           // blanked first, so the words read below are the back gesture's.
           await page.evaluate(() => { for (const el of document.querySelectorAll("#toast .toast-text")) el.textContent = ""; });
           await page.goBack();
@@ -233,7 +230,7 @@ async function main() {
             resumed.timer && resumed.timer.step_id === answer.step.id && !(await page.evaluate(() => document.body.classList.contains("phone-list"))),
             JSON.stringify(resumed.timer));
           // An ask for the list that a second ask takes back before its slide lands changes nothing: the item screen
-          // stays and its timer runs (CODEX-173).
+          // stays and its timer runs (regression check).
           await page.evaluate(() => { setPhoneScreen(true, true); setPhoneScreen(false, true); });
           await sleep(1200);
           const kept = await user("GET", "/api/state");
@@ -276,7 +273,7 @@ async function main() {
           await running.waitFor({ state: "attached", timeout: 15000 });
         } else {
           // A list screen kept from a phone-width moment shows nothing at this width, so the timer runs on; narrowing
-          // the window then hides the card under the list, which pauses it (CODEX-171).
+          // the window then hides the card under the list, which pauses it (regression check).
           await page.evaluate(() => setPhoneScreen(true, false));
           await sleep(800);
           const wide = await user("GET", "/api/state");

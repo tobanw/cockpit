@@ -1,26 +1,20 @@
-// An open item row shows its history as compactly as a step card (message of 2026-10-29: "when clicking on a step
-// that is not ready, don't show all previous steps, make it at least as compact as a normal step"). Checks, on an
-// item of its own whose five steps the user closed one by one (four exchanges, no step waiting for the user):
-// - the open row shows Earlier folded, with at most two exchanges outside it;
-// - opening Earlier shows the rest;
-// - at phone width the row has no sideways scroll.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/item_history_compact.cjs [screenshot folder]
+// An open item row shows its history as compactly as a step card. Checks, on an item of its own whose five steps the
+// user closed one by one (four exchanges, no step waiting for the user): - the open row shows Earlier folded, with at
+// most two exchanges outside it; - opening Earlier shows the rest; - at phone width the row has no sideways scroll.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed. Screenshots go to the folder
+// given as the first argument, when one is given.  Usage, from the checkout: node
+// tests/browser/item_history_compact.cjs [screenshot folder]
 
 "use strict";
 
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { startPreview } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 // The harness's agent token (tests/conftest.py).
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "history-test", "content-type": "application/json" };

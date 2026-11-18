@@ -1,14 +1,13 @@
-// Add more (SPEC CONTROL-18; to-do 330, feedbacks 336 and 337). On 27 Oct the user sent an Add before they finished writing
-// and could not find the item again. Checks, on the main page at 1280 and 390 px:
+// Add more (SPEC CONTROL-18). Checks, on the main page at 1280 and 390 px:
 // - the notice after Add names the item and offers Undo and Add more;
 // - Add more opens the Add box on that item, and Enter adds the words to the end of its text;
-// - pressing Add later opens the bare box, without the to-do just added; only a to-do whose Add more words came
-//   back unsent shows there, with Open and Add more; Open shows its row, opened;
+// - pressing Add later opens the bare box, without the to-do just added; only a to-do whose Add more words came back
+//   unsent shows there, with Open and Add more; Open shows its row, opened;
 // - under Sessions on no item, a session whose task is done or closed goes by the task's title, marked so.
 // Saves screenshots in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md
-// says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database, fake sessions; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/add_more.cjs
 
@@ -16,22 +15,22 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The harness's agent token and its first fake session, which is stopped (tests/conftest.py).
-const SESSION_A = "11111111-1111-4111-8111-111111111111";
+// The harness's agent token (tests/conftest.py), and a session of the ended task alone: no open item of the
+// harness lists it, so the page shows it under Sessions on no item.
+const ENDED_SESSION = "44444444-4444-4444-8444-444444444444";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "add-more-test", "content-type": "application/json" };
-const ENDED_TITLE = "Dashboard review";
+const ENDED_TITLE = "Tasks export review";
 
 async function main() {
   const work = workFolder("cockpit-add-more-");
@@ -45,8 +44,8 @@ async function main() {
   };
   try {
     const info = await harnessUp(work, server);
-    // A task the user completed, whose session is the stopped fake one and on no open item. The session joins the item
-    // after the finish, which would archive a session it finished with (SESSION-4) and take it off the list.
+    // A task the user completed, whose session is on no open item. The session joins the item after the finish,
+    // which would archive a session it finished with (SESSION-4) and take it off the list.
     const call = async (method, url, auth, body) => {
       const response = await fetch(info.origin + url, { method, headers: auth, body: JSON.stringify(body) });
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${await response.text()}`);
@@ -55,16 +54,16 @@ async function main() {
     const user = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const endedKey = `note:add-more-ended-${Date.now()}`;
     await call("PUT", "/api/items", AGENT, { key: endedKey, title: ENDED_TITLE });
-    const { step: last } = await call("POST", "/api/steps", AGENT, { item_key: endedKey, need: "decide:keep", ask: "Keep the dashboard?" });
+    const { step: last } = await call("POST", "/api/steps", AGENT, { item_key: endedKey, need: "decide:keep", ask: "Keep the shared-list preview?" });
     await call("POST", `/api/items/${last.item_id}/finish`, user,
       { step_id: last.id, how: "complete", answer: null, note: "", reason: "", session_id: null });
-    await call("PUT", "/api/items", AGENT, { key: endedKey, sessions: [SESSION_A] });
+    await call("PUT", "/api/items", AGENT, { key: endedKey, sessions: [ENDED_SESSION] });
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const [width, scheme] of [[1280, "dark"], [390, "light"]]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // The fixture can open the "Back after" dialog over the page while the user's timer is idle; answer it
       // with Return whenever it shows, so it never takes the test's clicks.
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         // The test may close its page while an answer is under way.
@@ -75,12 +74,12 @@ async function main() {
       await page.goto(`${info.origin}/classic`);
       await page.locator(".layout > .primary").waitFor();
       const dialog = page.locator("#add-box");
-      const title = `Reranker trial ${width}`;
+      const title = `Tasks reminder trial ${width}`;
       const item = () => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.find((one) => one.title === title) || null, title);
 
       // The Add sent too soon.
       await page.locator("#add").click();
-      await page.locator('#add-box textarea[data-key="add:new"]').fill(`${title}\nwith summarized profiles and`);
+      await page.locator('#add-box textarea[data-key="add:new"]').fill(`${title}\nwith completed tasks and`);
       await page.keyboard.press("Enter");
       const notice = page.locator("#toast");
       const words = await notice.innerText();
@@ -101,14 +100,14 @@ async function main() {
       });
       check(`${width} px: the Add more box fits, no sideways scroll`, fits, "overflows");
       await page.screenshot({ path: path.join(work, `add-more-${width}-${scheme}.png`) });
-      await more.fill("a cheaper model than Luna");
+      await more.fill("a list selector");
       await more.press("Enter");
       check(`${width} px: Enter adds the words and closes the box`, await dialog.isHidden(), "still open");
-      const joined = await waitFor(item, (one) => one && one.summary.endsWith("\n\na cheaper model than Luna"));
-      check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith summarized profiles and\n\na cheaper model than Luna`,
+      const joined = await waitFor(item, (one) => one && one.summary.endsWith("\n\na list selector"));
+      check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith completed tasks and\n\na list selector`,
         joined && JSON.stringify(joined.summary));
 
-      // Later: the Add box opens bare; the to-do just added is not repeated above the text box (to-do 416).
+      // Later: the Add box opens bare; the to-do just added is not repeated above the text box.
       await page.locator("#add").click();
       await page.locator('#add-box textarea[data-key="add:new"]').waitFor();
       check(`${width} px: the Add box does not repeat the to-do just added`, (await page.locator("#add-box .add-recent").count()) === 0, "line shown");
@@ -136,34 +135,31 @@ async function main() {
       }, made.id), (value) => value && value.open && value.inView);
       check(`${width} px: Open shows the item's row, opened, on screen`, shown && shown.open && shown.inView, JSON.stringify(shown));
 
-      // Feedback 336: a session whose task ended goes by the task's title, marked done or closed.
-      // The stopped fake session is the closed task's; the page gets it as one the user started today, and the
-      // sweep's and the briefing's.
+      //: a session whose task ended goes by the task's title, marked done or closed.
+      // The page gets the ended task's session as a stopped one the user started today, and the sweep's.
       const ended = await page.evaluate(({ sessionId, endedTitle }) => {
         const done = [...ui.state.items, ...ui.state.ended_items].find((one) => one.title === endedTitle);
-        const base = { ...ui.state.sessions[0], alive: false, pid: null, is_sweep: false, is_briefing: false, started: null };
+        const base = { ...ui.state.sessions[0], alive: false, pid: null, is_sweep: false, started: null };
         ui.state = { ...ui.state, sessions: [...ui.state.sessions.filter((one) => one.session_id !== sessionId),
-          { ...base, session_id: sessionId, name: "No idea what happened with my review of the new dashboard bu",
-            started: { author: "user", new_name: "No idea", item_id: done.id, created_at: new Date().toISOString() } },
-          { ...base, session_id: "sweep-337", name: "cockpit check sweep", is_sweep: true },
-          { ...base, session_id: "briefing-337", name: "friday morning briefing", is_briefing: true }] };
+          { ...base, session_id: sessionId, name: "Please check whether Tasks exports preserve weekly reminders",
+            started: { author: "user", new_name: "Tasks export reminders", item_id: done.id, created_at: new Date().toISOString() } },
+          { ...base, session_id: "sweep-example", name: "cockpit check sweep", is_sweep: true }] };
         render(false);
         const rows = [...document.querySelectorAll("#work .session-row")].filter((row) => row.querySelector(".ended-chip"));
         const titles = new Set(ui.state.items.map((one) => one.title));
         return { done: done.title, count: rows.length, named: rows.every((row) => titles.has(row.querySelector(".row-title").textContent)),
           chips: [...new Set(rows.map((row) => row.querySelector(".ended-chip").textContent))] };
-      }, { sessionId: SESSION_A, endedTitle: ENDED_TITLE });
+      }, { sessionId: ENDED_SESSION, endedTitle: ENDED_TITLE });
       check(`${width} px: sessions of ended tasks show the task's title and a done or closed mark`,
         ended.count > 0 && ended.named && ended.chips.every((chip) => chip === "Task done" || chip === "Task closed"), JSON.stringify(ended));
-      // Feedback 337: each session on no item says who started it and what is left to do; the sweep and the briefing
-      // go by what they are.
+      //: each session on no item says who started it and what is left to do; the sweep goes by what it is.
       const origins = await page.evaluate(() => [...document.querySelectorAll("#work .group.loose .session-row")].map((row) => ({
         title: row.querySelector(".row-title").textContent, origin: (row.querySelector(".session-origin") || {}).textContent || "" })));
       const titled = (title) => origins.find((one) => one.title === title);
       check(`${width} px: every session on no item says where it came from`,
         origins.length > 0 && origins.every((one) => /^(Started|Cockpit's own session)/.test(one.origin)), JSON.stringify(origins));
-      check(`${width} px: the sweep and the briefing go by what they are`,
-        Boolean(titled("Cockpit sweep") && titled("Cockpit briefing")) && /need not make an item/.test(titled("Cockpit sweep").origin),
+      check(`${width} px: the sweep goes by what it is`,
+        Boolean(titled("Cockpit sweep")) && /need not make an item/.test(titled("Cockpit sweep").origin),
         JSON.stringify(origins));
       check(`${width} px: a stopped session of a done task says there is nothing to close`,
         /^Started by you today\. Stopped, with its task finished: nothing to close\.$/.test(titled(ended.done)?.origin || ""), JSON.stringify(titled(ended.done)));

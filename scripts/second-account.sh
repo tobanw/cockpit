@@ -1,12 +1,11 @@
 #!/bin/sh
-# Set up a secondary Claude account's config folder (SPEC SESSION-17).
-# Usage: sh scripts/second-account.sh "$HOME/.claude-2"
+# Set up the second Claude account's config folder, ~/.claude-work (SPEC SESSION-17).
 #
 # The folder gets one symlink per entry the two accounts share, each pointing at the same entry in
 # ~/.claude, and nothing else: Claude Code creates the rest (sign-in, .claude.json, daemon, jobs) on
 # first use. projects is the exception: it is a bind mount of ~/.claude/projects, written to /etc/fstab,
 # because Claude Code asks before every write through a symlink that leads outside a session's folders,
-# which stopped every auto-memory write on the work account (SPEC PERM-15). An earlier symlink there, or
+# which would stop every auto-memory write on the second account (SPEC PERM-15). An earlier symlink there, or
 # a plain folder a failed run or boot left, is replaced by the mount. Keep the lists the same as
 # SHARED_ENTRIES and MOUNTED_ENTRIES in src/cockpit/config.py; Cockpit checks these entries on every
 # session listing and shows a broken one on its page.
@@ -16,30 +15,12 @@
 # somewhere else, or when /etc/fstab already mounts something else there: fix that one by hand first.
 # The mount needs sudo.
 #
-# Afterwards sign the account in with the command printed below.
+# Afterwards sign the work account in: CLAUDE_CONFIG_DIR=~/.claude-work claude, then /login.
 set -eu
 [ "$(uname -s)" = Linux ] || { echo "second-account.sh sets up a bind mount in /etc/fstab and runs on Linux only." >&2; exit 1; }
 
-if [ "$#" -ne 1 ]; then
-  printf '%s\n' "usage: $0 CONFIG_FOLDER (a nondefault direct child of HOME)" >&2
-  exit 1
-fi
-target_folder="$1"
-case "$target_folder" in
-  "$HOME"/*) target_name=${target_folder#"$HOME"/} ;;
-  *) printf '%s\n' "config folder must be a nondefault direct child of HOME" >&2; exit 1 ;;
-esac
-case "$target_name" in
-  ""|.|..|.claude|*/*|*[[:space:]\\]*)
-    printf '%s\n' "config folder must be a nondefault direct child of HOME with no whitespace or backslashes" >&2
-    exit 1 ;;
-esac
-if [ -L "$target_folder" ]; then
-  printf '%s\n' "$target_folder is a symlink; use a plain folder directly under HOME" >&2
-  exit 1
-fi
-
 home_folder="$HOME/.claude"
+work_folder="$HOME/.claude-work"
 linked="settings.json skills plugins agents statusline-command.sh"
 mounted="projects"
 # nofail keeps a failed mount from stopping the boot; x-systemd.before keeps nofail from also dropping the
@@ -82,7 +63,7 @@ move_across() {
 }
 
 for name in $linked $mounted; do
-  entry="$target_folder/$name"
+  entry="$work_folder/$name"
   if [ -L "$entry" ]; then
     if [ "$(readlink "$entry")" != "$home_folder/$name" ]; then
       printf '%s\n' "$entry links to $(readlink "$entry"), not $home_folder/$name; fix it by hand" >&2
@@ -103,7 +84,7 @@ for name in $linked $mounted; do
   fi
 done
 for name in $mounted; do
-  entry="$target_folder/$name"
+  entry="$work_folder/$name"
   if [ -L "$home_folder" ] || [ -L "$home_folder/$name" ] || mountpoint -q "$home_folder/$name"; then
     printf '%s\n' "$home_folder/$name is a link or a mount; this script expects a plain folder there" >&2
     exit 1
@@ -115,10 +96,10 @@ for name in $mounted; do
   fi
 done
 
-mkdir -p "$target_folder"
-chmod 700 "$target_folder"
+mkdir -p "$work_folder"
+chmod 700 "$work_folder"
 for name in $linked; do
-  entry="$target_folder/$name"
+  entry="$work_folder/$name"
   if [ ! -L "$entry" ]; then
     ln -s "$home_folder/$name" "$entry"
     printf '%s\n' "linked $entry -> $home_folder/$name"
@@ -128,7 +109,7 @@ for name in $linked; do
   fi
 done
 for name in $mounted; do
-  entry="$target_folder/$name"
+  entry="$work_folder/$name"
   target="$home_folder/$name"
   mkdir -p "$target"
   if ! awk -v source="$target" -v dest="$entry" '$1 == source && $2 == dest { found = 1 } END { exit !found }' /etc/fstab; then
@@ -158,7 +139,7 @@ for name in $mounted; do
   # keeps writing to the moved one. This runs on every run, so a rerun finishes a move that stopped.
   peek=$(mktemp -d)
   sudo mount --bind "$HOME" "$peek"
-  under="$peek/$target_name/$name"
+  under="$peek/.claude-work/$name"
   shared="$peek/.claude/$name"
   # Both paths on the bind itself, or a link would lead out of it and mv would copy instead of renaming.
   if [ "$under" -ef "$target" ] || [ ! "$shared" -ef "$target" ] ||
@@ -172,4 +153,4 @@ for name in $mounted; do
   sudo umount "$peek"
   rmdir "$peek"
 done
-printf '%s\n' "done; sign the account in: CLAUDE_CONFIG_DIR=$target_folder claude, then /login"
+printf '%s\n' "done; sign the work account in: CLAUDE_CONFIG_DIR=$work_folder claude, then /login"

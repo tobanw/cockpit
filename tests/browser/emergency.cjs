@@ -1,32 +1,27 @@
 // The emergency session (SPEC SESSION-21): one option in the menu at the top left opens a minimal page that keeps
-// working when the main page breaks. Checks:
-// - the top-left menu on the Cockpit page offers "Emergency session", which opens /emergency;
-// - with the main page's script failing to load, the menu still opens and the option still leads there;
-// - the page lists both accounts with their letters (N, K), draws the effort as lit bars, sends a message on the
-//   account picked, and shows Claude's reply, its call and the refused call; the account picked stays picked
-//   after a reload;
-// - the list at the left of the Cockpit page then shows the session, and its row opens /emergency;
-// - the × on that row closes the session and takes it out of the list, and so does Close on the page; when Cockpit
-//   answers that Claude is still answering after all, the × asks before it ends that answer;
-// - at 1440 px light and 390 px dark there is no sideways scroll, and there are no page errors.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// with a fake `claude` first on PATH, and drives a headless Chromium. Prints one line per check and exits 1 when
-// one failed. Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/emergency.cjs [screenshot folder]
+// working when the main page breaks. Checks: - the top-left menu on the Cockpit page offers "Emergency session",
+// which opens /emergency; - with the main page's script failing to load, the menu still opens and the option still
+// leads there; - the page lists both accounts with their letters (P, W), draws the effort as lit bars, sends a
+// message on the   account picked, and shows Claude's reply, its call and the refused call; the account picked stays
+// picked   after a reload; - the list at the left of the Cockpit page then shows the session, and its row opens
+// /emergency; - the × on that row closes the session and takes it out of the list, and so does Close on the page;
+// when Cockpit   answers that Claude is still answering after all, the × asks before it ends that answer; - at 1440
+// px light and 390 px dark there is no sideways scroll, and there are no page errors.  Starts serve_preview.py (this
+// checkout's Cockpit on a synthetic database; README.md says what it needs) with a fake `claude` first on
+// PATH, and drives a headless Chromium. Prints one line per check and exits 1 when one failed. Screenshots go to the
+// folder given as the first argument, when one is given.  Usage, from the checkout: node tests/browser/emergency.cjs
+// [screenshot folder]
 
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -124,7 +119,7 @@ async function main() {
       models[0] === "Opus 5.5 (default)" && models.includes("Sonnet 5.5"), JSON.stringify(models));
     await page.selectOption("#model", "claude-sonnet-5-5");
     const letters = await page.$$eval("#accounts label", (labels) => labels.map((label) => label.querySelector(".account-letter")?.textContent));
-    check("each account shows its letter, N for personal and K for work", JSON.stringify(letters) === '["N","K"]', JSON.stringify(letters));
+    check("each account shows its letter, P for personal and W for work", JSON.stringify(letters) === '["P","W"]', JSON.stringify(letters));
     const lit = () => page.$$eval("#effort-bars rect:not([opacity])", (bars) => bars.length);
     check("the effort's bars show high, the default, as three lit", await lit() === 3, String(await lit()));
     await page.selectOption("#effort", "low");
@@ -174,7 +169,7 @@ async function main() {
     const row = page.locator("#sidebar .sidebar-group.emergency a.side-row[href='/emergency']");
     await row.waitFor({ timeout: 15000 }).catch(() => {});
     check("the list at the left shows the emergency session", await row.isVisible(), "no row");
-    // The row shows only its name, as every row in the list does (feedback 355); its account is in its title.
+    // The row shows only its name, as every row in the list does; its account is in its title.
     const rowText = await row.innerText().catch(() => "");
     const rowTitle = (await row.getAttribute("data-tip").catch(() => "")) || "";
     check("its row shows the last message, and its title names its account",

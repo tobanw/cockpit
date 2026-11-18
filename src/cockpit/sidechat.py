@@ -52,8 +52,7 @@ SECRET_FILES = [
 
 def denied_reads(home: Path) -> list[str]:
     """SECRET_FILES, and where the credential places lead, as absolute paths (`//`): each place as it resolves and
-    every link target inside one, so a credential linked into the session's folder stays closed too (from the fix
-    review of CODEX-88)."""
+    every link target inside one, so a credential linked into the session's folder stays closed too."""
     places = [home / place for place in permissions.SECRET_PLACES]
     targets = {place.resolve() for place in places}
     targets |= {target for place in places for target in permissions.place_contents(place, home)[0]}
@@ -104,9 +103,8 @@ def recent(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     message that takes the question and answer to the session (`sent_state`, `sent_at`): those of the last
     RECENT_DAYS, until the answer is in or the ask failed and the user sent from the same box to the same session
     since (a message newer than `after_message_id`): that Send takes the question and answer along
-    (`delivery._ask_answering`). A Send set
-    aside by Take back counts for nothing. An answer from before Ask sent answers on (2026-10-30) has no message and
-    shows no more."""
+    (`delivery._ask_answering`). A Send set aside by Take back counts for nothing. An answer from before Ask sent
+    answers on has no message and shows no more."""
     since = (now - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     chats = db.rows(
         conn.execute(
@@ -165,7 +163,8 @@ def ask_copy(session: Session, text: str) -> tuple[str, dict[str, Any]]:
     """The answer of a read-only copy of `session` to `text`, and the copy's own token use."""
     args = [
         "claude", "-p", "--resume", session.session_id, "--fork-session", "--no-session-persistence",
-        "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
+        "--setting-sources", "", *accounts.api_server_flags(config.CLAUDE_SETTINGS), "--strict-mcp-config",
+        "--permission-mode", "dontAsk",
         "--disallowedTools", ",".join(f"Read({path})" for path in denied_reads(config.HOME)),
         "--output-format", "json",
     ]
@@ -183,6 +182,7 @@ def ask_copy(session: Session, text: str) -> tuple[str, dict[str, Any]]:
         done = subprocess.run(
             sessions.claude_command(account, [*limit, *args]), input=text, capture_output=True, text=True,
             timeout=TIMEOUT_SECONDS, cwd=session.cwd, check=False,
+            env=accounts.api_server_env(config.CLAUDE_SETTINGS),
         )
     except subprocess.TimeoutExpired as exc:
         raise SideChatError(f"the copy gave no answer within {TIMEOUT_SECONDS // 60} minutes") from exc

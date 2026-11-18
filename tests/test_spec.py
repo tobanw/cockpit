@@ -9,7 +9,27 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import spec, store
-from tests.conftest import ORIGIN, SPEC_TEXT, World
+from tests.conftest import GIT_REDIRECTS, ORIGIN, SPEC_TEXT, World, make_spec_template
+
+
+def test_the_spec_template_is_built_in_its_own_repos_under_an_inherited_git_dir(tmp_path, monkeypatch) -> None:
+    outer = tmp_path / "outer"
+    subprocess.run(["git", "init", "-q", "--template=", str(outer)], check=True, capture_output=True)
+    monkeypatch.setenv("GIT_DIR", str(outer / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(outer))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(outer / ".git" / "index"))
+    template = tmp_path / "template"
+    template.mkdir()
+    make_spec_template(template)
+    for name in GIT_REDIRECTS:
+        monkeypatch.delenv(name)
+    outer_log = subprocess.run(["git", "-C", str(outer), "log", "--oneline"], check=False, capture_output=True,
+                               text=True)
+    assert outer_log.returncode != 0 and "does not have any commits" in outer_log.stderr
+    pushed = subprocess.run(["git", "-C", str(template / "spec-remote.git"), "log", "--format=%s", "main"],
+                            check=True, capture_output=True, text=True)
+    assert pushed.stdout == "spec\n"
+    assert (template / "spec-repo" / ".git").is_dir()
 
 
 @pytest.mark.parametrize("clean", [True, False])
@@ -119,20 +139,20 @@ def test_numbered_steps_are_items_of_their_own_with_their_number() -> None:
 def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
     posted = world.client.post(
         "/api/feedback",
-        json={"text": "Should be Must", "target": "spec:ONE-1", "quote": "| ONE-1 | ...", "step_id": None, "item_id": None, "seconds": 40},
+        json={"text": "Should be Must", "target": "spec:ONE-1", "quote": "| ONE-1 | ...", "detail": "", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.user(),
     )
     assert posted.status_code == 200
     world.client.post(
         "/api/feedback",
-        json={"text": "gone", "target": "spec:OLD-9", "quote": "old row", "step_id": None, "item_id": None, "seconds": 40},
+        json={"text": "gone", "target": "spec:OLD-9", "quote": "old row", "detail": "", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.user(),
     )
     page = world.client.get("/api/spec").json()
     assert page["version"] == spec.version(SPEC_TEXT)
     row = next(entry for entry in page["blocks"] if entry["key"] == "spec:ONE-1")
     assert [comment["text"] for comment in row["comments"]] == ["Should be Must"]
-    assert row["cells_html"][5] == "2026-10-04 09:00:00 &quot;one thing&quot;"
+    assert row["cells_html"][5] == "2026-01-04 09:00:00 &quot;one thing&quot;"
     assert [comment["text"] for comment in page["unplaced_comments"]] == ["gone"]
     assert world.client.get("/spec").status_code == 200
 
@@ -140,7 +160,7 @@ def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
 def test_feedback_target_must_name_the_spec_or_the_page(world: World) -> None:
     response = world.client.post(
         "/api/feedback",
-        json={"text": "x", "target": "elsewhere", "quote": "", "step_id": None, "item_id": None, "seconds": 40},
+        json={"text": "x", "target": "elsewhere", "quote": "", "detail": "", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.user(),
     )
     assert response.status_code == 400
@@ -191,8 +211,8 @@ def test_a_spec_edit_lands_on_top_of_code_pushed_elsewhere_and_is_pushed(world: 
 
 
 def test_a_spec_edit_refuses_uncommitted_work_in_the_deploy_checkout_and_leaves_it_there(world: World) -> None:
-    """CODE-8: on 29 Oct a spec edit's pull set another session's uncommitted migration aside in git's stash."""
-    # Sol's reviews of CODE-8: a name that is not UTF-8, and a rename only the work tree knows of.
+    """CODE-8: spec edits preserve uncommitted changes in their checkout."""
+    # A name that is not UTF-8, and a rename only the work tree knows of.
     odd = os.fsdecode(b"caf\xff.md")
     (world.spec_repo / odd).write_text("one\n")
     (world.spec_repo / "Rold.py").write_text("print('a file long enough to be seen as renamed')\n")
@@ -202,11 +222,11 @@ def test_a_spec_edit_refuses_uncommitted_work_in_the_deploy_checkout_and_leaves_
     (world.spec_repo / odd).write_text("two\n")
     os.rename(world.spec_repo / "Rold.py", world.spec_repo / "anew.py")
     git(world.spec_repo, "add", "-N", "anew.py")
-    # Sol's review of CODE-8: git's own setting must not bring the stash back.
+    # Git's own setting must not bring the stash back.
     git(world.spec_repo, "config", "rebase.autoStash", "true")
     (world.spec_repo / "code.py").write_text("print('half done')\n")
     git(world.spec_repo, "add", "code.py")
-    # A change staged and then put back in the file still counts (Sol's review of CODE-8).
+    # A change staged and then put back in the file still counts.
     (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT + "\nA note.\n")
     git(world.spec_repo, "add", "docs/SPEC.md")
     (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT)
@@ -244,19 +264,29 @@ def test_part_edit_conflicts_when_the_text_moved(world: World) -> None:
     stale = "| ONE-1 | An older wording. | User | Should | Live | x | y |  |"
     response = world.client.post("/api/spec/part", json={"old": stale, "new": "anything"}, headers=world.user())
     assert response.status_code == 409
+    assert "changed since you opened it" in response.json()["detail"]
+    assert spec_text(world) == SPEC_TEXT
+
+
+def test_part_edit_of_several_parts_says_so_instead_of_claiming_a_change(world: World) -> None:
+    two_rows = block(world, "spec:ONE-1")["text"] + "\n" + block(world, "spec:ONE-2")["text"]
+    assert two_rows in spec_text(world)
+    response = world.client.post("/api/spec/part", json={"old": two_rows, "new": two_rows}, headers=world.user())
+    assert response.status_code == 409
+    assert "covers more than one part" in response.json()["detail"]
     assert spec_text(world) == SPEC_TEXT
 
 
 def test_removing_a_list_item_and_an_agent_edit_without_stamps(world: World) -> None:
     client = TestClient(world.client.app, base_url=ORIGIN)
     response = client.post(
-        "/api/spec/part", json={"old": "- First note.", "new": ""}, headers=world.agent("spec-keeper")
+        "/api/spec/part", json={"old": "- First note.", "new": ""}, headers=world.agent("spec-example")
     )
     assert response.status_code == 200
     text = spec_text(world)
     assert "First note" not in text and "- Second note." in text
     assert "Sam edited" not in text
-    assert commits(world)[0] == "Spec: agent:spec-keeper edited a list item under Notes (removed) on Cockpit"
+    assert commits(world)[0] == "Spec: agent:spec-example edited a list item under Notes (removed) on Cockpit"
 
 
 def test_whole_edit_checks_the_version_and_names_what_changed(world: World) -> None:

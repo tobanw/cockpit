@@ -14,7 +14,7 @@ from tests.conftest import COOKIE_KEY, EMAIL, ORIGIN, TOKEN, World
 GOOD_CLAIMS = {
     "iss": "https://accounts.google.com",
     "aud": "client-id",
-    "exp": time.time() + 600,
+    "exp": 4102444800,  # 2100-01-01, so the token outlives any test run
     "email_verified": True,
     "hd": "example.com",
     "email": "sam@example.com",
@@ -64,7 +64,7 @@ def test_admitted_only_for_the_setup_account() -> None:
     assert auth.admitted(GOOD_CLAIMS, "client-id", now, EMAIL)
     assert auth.admitted(GOOD_CLAIMS | {"email": "Sam@Example.com"}, "client-id", now, EMAIL)
     for change in (
-        {"email": "ben@example.com"},
+        {"email": "alex@example.com"},
         {"email_verified": False},
         {"aud": "someone-else"},
         {"exp": now - 1},
@@ -159,7 +159,7 @@ def test_callback_rejects_other_account(anonymous: TestClient, world: World) -> 
 def test_browser_writes_need_cockpit_origin(world: World) -> None:
     body = {"key": "note:a", "title": "A"}
     assert world.client.put("/api/items", json=body).status_code == 403
-    assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.sslip.io"}).status_code == 403
+    assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.example.test"}).status_code == 403
     assert world.client.put("/api/items", json=body, headers=world.user()).status_code == 200
     assert world.client.post("/auth/sign-out").status_code == 403
 

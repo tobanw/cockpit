@@ -1,25 +1,22 @@
 // The account problems on the main page (SPEC SESSION-19), at 1280 px in the light look and 390 px in the dark: each
 // says in plain words what is wrong, what it breaks and what to do, with no paths in its words; the paths sit under a
 // closed Details that opens on a click and stays open through a poll's redraw; nothing is wider than the window.
-//
 // Makes the problems with accounts.link_problems on scratch account folders (work: its own transcripts folder and
-// settings file; lab: transcripts reached through a link), hands them to serve_preview.py in
-// <work>/account-problems.json, and drives a headless Chromium. Prints one line per check, saves each width's
-// banners as banners-<width>.png in the work folder, and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/account_problems.cjs
+// settings file; spare: transcripts reached through a link), hands them to serve_preview.py in <work>/account-
+// problems.json, and drives a headless Chromium. Prints one line per check, saves each width's banners as
+// banners-<width>.png in the work folder, and exits 1 when one failed.  Usage, from the checkout: node
+// tests/browser/account_problems.cjs
 
 "use strict";
 
 const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const { chromium } = require(PLAYWRIGHT);
@@ -30,23 +27,26 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const MAKE_PROBLEMS = `
 import json, sys
 from pathlib import Path
-from cockpit import accounts
+from cockpit import accounts, config
 from cockpit.config import SHARED_ENTRIES, Account
+config.SETUP_PATH = Path(sys.argv[2])
 base = Path(sys.argv[1])
 home = base / "claude"
 for name in SHARED_ENTRIES:
     (home / name).mkdir(parents=True)
-folders = [Account(name="personal", letter="N", folder=home, state=base / "p.json", default=True)]
-for name in ("work", "lab"):
+folders = [Account(name="personal", letter="P", folder=home, state=base / "p.json", default=True)]
+for name in ("work", "spare"):
     folder = base / f"claude-{name}"
     folder.mkdir()
     for entry in SHARED_ENTRIES:
         (folder / entry).symlink_to(home / entry)
-    folders.append(Account(name=name, letter={"work": "K", "lab": "L"}[name], folder=folder, state=base / f"{name}.json", default=False))
+    folders.append(Account(name=name, letter={"work": "W", "spare": "S"}[name], folder=folder, state=base / f"{name}.json", default=False))
 (base / "claude-work" / "projects").unlink()
 (base / "claude-work" / "projects").mkdir()
 (base / "claude-work" / "settings.json").unlink()
 (base / "claude-work" / "settings.json").write_text("{}")
+# The warning fixture exercises Linux sharing diagnostics on every host.
+sys.platform = "linux"
 problems = accounts.link_problems(tuple(folders))
 print(json.dumps([{"text": problem.text, "detail": problem.detail} for problem in problems]))
 `;
@@ -60,12 +60,13 @@ function check(ok, words) {
 async function main() {
   const work = workFolder("cockpit-account-problems-");
   const scratch = workFolder("cockpit-account-folders-");
-  const problems = execFileSync(PYTHON, ["-c", MAKE_PROBLEMS, scratch], { env: { ...process.env, PYTHONPATH: path.join(ROOT, "src") } }).toString();
+  const problems = execFileSync(PYTHON, ["-c", MAKE_PROBLEMS, scratch, path.join(ROOT, "tests", "setup.toml")], { env: { ...process.env, PYTHONPATH: path.join(ROOT, "src") }, timeout: 15e3 }).toString();
   check(JSON.parse(problems).length === 2, "the account check finds the two problems");
   fs.writeFileSync(path.join(work, "account-problems.json"), problems);
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
-  const browser = await chromium.launch({ executablePath: CHROMIUM });
+  let browser;
   try {
+    browser = await chromium.launch({ executablePath: CHROMIUM });
     const info = await harnessUp(work, server);
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
@@ -99,8 +100,12 @@ async function main() {
       await context.close();
     }
   } finally {
-    await browser.close();
-    server.kill();
+    try {
+      if (browser) await browser.close();
+    } finally {
+      server.kill();
+      await new Promise((resolve) => (server.exitCode !== null || server.signalCode !== null ? resolve() : server.once("exit", resolve)));
+    }
   }
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;

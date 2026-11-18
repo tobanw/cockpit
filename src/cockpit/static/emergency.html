@@ -4,8 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8f7f4">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141210">
   <title>Cockpit emergency session</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Cockpit">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- SPEC SESSION-21: this page loads only its own stylesheet and script, none of the main page's. -->
   <link rel="stylesheet" href="/static/emergency.css">
   <script src="/static/local-auth.js"></script>
@@ -25,6 +33,7 @@
       <div class="picks">
         <label>Model <select id="model"></select></label>
         <label>Effort <span id="effort-bars"></span><select id="effort"></select></label>
+        <label id="speed-pick" hidden>Speed <select id="speed"></select></label>
       </div>
       <fieldset id="accounts"><legend>Run this message on</legend></fieldset>
       <label for="text" class="hidden">Message</label>

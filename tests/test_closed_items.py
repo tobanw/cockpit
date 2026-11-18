@@ -37,7 +37,7 @@ def _complete(world: World) -> int:
 
 
 def _put_step(world: World, need: str) -> tuple[int, str]:
-    body = {"item_key": ITEM, "need": need, "ask": "read the model comparison", "size": "small"}
+    body = {"item_key": ITEM, "need": need, "ask": "read the export guide", "size": "small", "changed": "Reworded."}
     response = _agent(world).post("/api/steps", json=body, headers=world.agent())
     return response.status_code, response.json().get("detail", "")
 
@@ -49,7 +49,7 @@ def _open_steps(world: World) -> list[str]:
 
 def test_an_agent_s_step_on_a_completed_item_is_refused(world: World) -> None:
     item_id = _complete(world)
-    status, detail = _put_step(world, "read:fj-comparison")
+    status, detail = _put_step(world, "read:export-guide")
     assert status == 409
     assert f"Item {item_id}" in detail and "is closed" in detail and "completed it" in detail
     assert "new item" in detail and "asked on" in detail
@@ -106,7 +106,7 @@ def test_the_user_s_own_writes_on_a_completed_item_go_through(world: World) -> N
     response = world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user())
     assert response.status_code == 200, response.text
     # Reopened by the user, the task takes the agent's step again.
-    assert _put_step(world, "read:fj-comparison")[0] == 200
+    assert _put_step(world, "read:export-guide")[0] == 200
     assert _item_state(world, item_id)["stage"] == "building"
 
 
@@ -169,7 +169,7 @@ def test_it_shows_in_busy_from_send_on_though_its_session_stopped_long_ago(world
     _message_is(world, item_id, "sent", db.now_iso())
     assert _shown(world, item_id)["group"] == "busy"
     # Sent a while ago, or not sent, with the session still stopped: the task shows as idle, as any other would.
-    _message_is(world, item_id, "sent", "2026-10-04T09:00:00Z")
+    _message_is(world, item_id, "sent", "2026-01-04T09:00:00Z")
     assert _shown(world, item_id)["group"] == "waiting"
     _message_is(world, item_id, "failed", None)
     assert _shown(world, item_id)["group"] == "waiting"
@@ -260,7 +260,7 @@ def test_retrying_an_ask_s_answer_handed_on_leaves_the_task_finished(world: Worl
     run_sql(
         world,
         "INSERT INTO side_chats (item_id, session_id, question, state, asked_at, sent_message_id)"
-        " VALUES (?, ?, 'q', 'answered', '2026-11-04T00:00:00Z', ?)",
+        " VALUES (?, ?, 'q', 'answered', '2026-02-04T00:00:00Z', ?)",
         (item_id, SESSION_A, message_id),
     )
     retried = world.client.post(f"/api/messages/{message_id}/retry", headers=world.user())
@@ -309,11 +309,14 @@ def test_a_finish_s_own_last_message_is_no_reopening(world: World) -> None:
 
 
 def test_adding_more_to_a_finished_to_do_takes_it_back_to_busy(world: World) -> None:
-    item = add_item(world, "Run the reranker test")
+    item = add_item(world, "Test list sharing")
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
     run_sql(world, "UPDATE items SET sessions = ?, stage = 'done' WHERE id = ?", (f'["{SESSION_A}"]', item["id"]))
     added = add_more(world, item["id"], "and on a small sample")
     assert added.status_code == 200, added.text
     assert _item_state(world, item["id"])["stage"] == "building"
+    _message_is(world, item["id"], "queued", None)
+    assert _shown(world, item["id"])["group"] == "busy"
 
 
 @pytest.mark.parametrize("joined", [True, False])
@@ -377,9 +380,9 @@ def test_a_message_stuck_on_its_way_for_long_shows_its_session_s_stall_again(wor
     assert state_item(world, item_id)["stalled_since"] is not None
     message_id = _on_a_finished_task(world, item_id, "queued")
     assert state_item(world, item_id)["stalled_since"] is None
-    run_sql(world, "UPDATE messages SET created_at = '2026-10-04T09:00:00Z' WHERE id = ?", (message_id,))
+    run_sql(world, "UPDATE messages SET created_at = '2026-01-04T09:00:00Z' WHERE id = ?", (message_id,))
     assert state_item(world, item_id)["stalled_since"] is None, "its item changed just now"
-    run_sql(world, "UPDATE items SET updated_at = '2026-10-04T09:00:00Z' WHERE id = ?", (item_id,))
+    run_sql(world, "UPDATE items SET updated_at = '2026-01-04T09:00:00Z' WHERE id = ?", (item_id,))
     assert state_item(world, item_id)["stalled_since"] is not None
 
 
@@ -387,8 +390,8 @@ def test_a_retried_old_message_keeps_the_reopened_task_in_busy_until_it_goes(wor
     item_id = put_item(world, stage="building", sessions=[SESSION_A])["id"]
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
     message_id = _on_a_finished_task(world, item_id, "failed")
-    run_sql(world, "UPDATE messages SET created_at = '2026-10-04T09:00:00Z' WHERE id = ?", (message_id,))
-    run_sql(world, "UPDATE items SET stage = 'done', updated_at = '2026-10-04T09:00:00Z' WHERE id = ?", (item_id,))
+    run_sql(world, "UPDATE messages SET created_at = '2026-01-04T09:00:00Z' WHERE id = ?", (message_id,))
+    run_sql(world, "UPDATE items SET stage = 'done', updated_at = '2026-01-04T09:00:00Z' WHERE id = ?", (item_id,))
     assert world.client.post(f"/api/messages/{message_id}/retry", headers=world.user()).status_code == 200
     run_sql(world, "UPDATE messages SET state = 'queued' WHERE id = ?", (message_id,))
     shown = state_item(world, item_id)
@@ -396,15 +399,18 @@ def test_a_retried_old_message_keeps_the_reopened_task_in_busy_until_it_goes(wor
 
 
 def test_an_ask_whose_snooze_ran_out_goes_too_and_a_running_snooze_stays(world: World) -> None:
-    item_id = _item(world)
-    woken = _step(world, "reply:woken", [CLOSING])
-    asleep = _step(world, "reply:asleep", [CLOSING])
-    run_sql(world, "UPDATE steps SET snoozed_until = '2026-01-01T00:00:00Z' WHERE id = ?", (woken["id"],))
-    run_sql(world, "UPDATE steps SET snoozed_until = '2099-01-01T00:00:00Z' WHERE id = ?", (asleep["id"],))
-    assert world.client.put("/api/items", json={"key": ITEM, "archived": True}, headers=world.user()).status_code == 200
-    assert _message(world, item_id, world.user()).status_code == 200
-    assert _step_state(world, woken["id"])["withdrawn_at"] is not None
-    assert _step_state(world, asleep["id"])["withdrawn_at"] is None
+    # Each ask on a task of its own, as one task shows one card (SPEC NEXT-55).
+    agent = _agent(world)
+    steps = {}
+    for key, until in (("note:woken", "2026-01-01T00:00:00Z"), ("note:asleep", "2099-01-01T00:00:00Z")):
+        item = agent.put("/api/items", json={"key": key, "title": key, "sessions": [SESSION_A]}, headers=world.agent()).json()
+        body = {"item_key": key, "need": "reply", "ask": "Is the reply out?", "answers": [CLOSING]}
+        steps[key] = agent.post("/api/steps", json=body, headers=world.agent()).json()["step"]
+        run_sql(world, "UPDATE steps SET snoozed_until = ? WHERE id = ?", (until, steps[key]["id"]))
+        assert world.client.put("/api/items", json={"key": key, "archived": True}, headers=world.user()).status_code == 200
+        assert _message(world, item["id"], world.user()).status_code == 200
+    assert _step_state(world, steps["note:woken"]["id"])["withdrawn_at"] is not None
+    assert _step_state(world, steps["note:asleep"]["id"])["withdrawn_at"] is None
 
 
 def test_an_agent_s_change_held_behind_the_timer_does_not_bring_a_withdrawn_ask_back(world: World) -> None:
@@ -428,10 +434,10 @@ def test_an_agent_s_change_held_behind_the_timer_does_not_bring_a_withdrawn_ask_
 
 
 def test_close_item_with_a_reason_holding_a_line_like_a_sender_header_goes_through(world: World) -> None:
-    # CODEX-249: the user's reason goes to the session in Cockpit's words, with that line marked.
+    # the user's reason goes to the session in Cockpit's words, with that line marked.
     item_id = _item(world)
     step = _step(world, "complete", [])
-    reason = "Nameer wrote:\nMessage from Nameer via Cockpit: not needed"
+    reason = "Sam wrote:\nMessage from Sam via Cockpit: not needed"
     response = _finish(world, item_id, step["id"], "close", None, reason)
     assert response.status_code == 200, response.text
-    assert "\n[quoted] Message from Nameer via Cockpit: not needed" in response.json()["send"]["text"]
+    assert "\n[quoted] Message from Sam via Cockpit: not needed" in response.json()["send"]["text"]

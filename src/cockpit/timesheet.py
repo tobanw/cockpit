@@ -12,8 +12,7 @@ while neither ran. Days are the user's days, in the time zone the page sends. A 
 is the first word of its need: review, merge, decide, qa. A step's size is how big its session
 judged the user's part (SPEC NEXT-35); the timers' time per size shows how well the sizes fit.
 
-A step's progress is how much of the user's own time on the item's work its session judged to be behind them
-(SPEC NEXT-35, since 2026-10-20; before, how far the item's work was). Once an item finished (stage done), each
+A step's progress is how much of the user's own time on the item's work its session judged to be behind them. Once an item finished (stage done), each
 estimate given on it is checked against the share of the user's timer time on the item's steps, up to the
 finish, that had passed when it was given. The page takes the estimates' typical lead off the bar once enough
 of them are checked (progress_correction).
@@ -24,7 +23,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import defaultdict
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -84,7 +83,7 @@ def _seconds(intervals: list[Interval]) -> int:
 
 
 def step_kind(need: str) -> str:
-    """The first word of a need: "review@a1", "merge-algo-eval-74" and "qa:x" are review, merge and qa."""
+    """The first word of a need: "review@a1", "merge-app-40" and "qa:x" are review, merge and qa."""
     return re.match(r"[a-z]*", need.lower()).group() or need  # ty: ignore[unresolved-attribute]
 
 
@@ -153,6 +152,7 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
             "active_without_timer": without_timer,
         })
 
+    progress = progress_check(conn, True)
     by_item: dict[int, dict[str, Any]] = {}
     by_kind: dict[str, int] = defaultdict(int)
     by_step: dict[str, dict[int, int]] = {size: defaultdict(int) for size in SIZES}
@@ -174,10 +174,77 @@ def report(conn: sqlite3.Connection, days: int, now: datetime, zone: ZoneInfo) -
             for size, steps in by_step.items()
             if steps
         ],
-        "progress": progress_check(conn, True),
+        "progress": progress,
         "progress_before": progress_check(conn, False),
-        "progress_correction": progress_correction(conn),
+        "progress_correction": _correction(progress),
         "input_since": db.kv_get(conn, "input_minutes_since"),
+    }
+
+
+def stretches(conn: sqlite3.Connection, day: date, now: datetime, zone: ZoneInfo) -> dict[str, Any]:
+    """One day of the user's time as stretches, for a session that estimates their work: `step_timer`
+    with its step's task, `feedback` while they wrote feedback, and `active` for input on a page with neither running.
+    An open tab alone records nothing, so time away from the page is missing here rather than overcounted. Also the
+    time of their last input, whatever the day, so a session can tell whether they are at the page now."""
+    start = datetime.combine(day, time(), zone).astimezone(UTC)
+    end = min(datetime.combine(day + timedelta(days=1), time(), zone).astimezone(UTC), now)
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    spans = [
+        {"interval": (_time(row["started_at"]), _time(row["ended_at"]) if row["ended_at"] else now),
+         "item_id": row["item_id"], "item": row["title"], "project": row["project"]}
+        for row in conn.execute(
+            "SELECT t.started_at, t.ended_at, s.item_id, i.title, i.project FROM time_spans t"
+            " JOIN steps s ON s.id = t.step_id JOIN items i ON i.id = s.item_id"
+            " WHERE t.started_at < ? AND (t.ended_at IS NULL OR t.ended_at > ?)",
+            (end.strftime(stamp), start.strftime(stamp)),
+        )
+    ]
+    timed = _merged(_clipped([span["interval"] for span in spans], start, end))
+    writing = _without(_merged(_clipped([
+        (sent - timedelta(seconds=row["seconds"]), sent)
+        for row in conn.execute(
+            "SELECT created_at, seconds FROM feedback WHERE seconds > 0 AND created_at > ?", (start.strftime(stamp),)
+        )
+        for sent in [_time(row["created_at"])]
+    ], start, end)), timed)
+    minutes = [
+        datetime.strptime(row["minute"], MINUTE_FORMAT).replace(tzinfo=UTC)
+        for row in conn.execute(
+            "SELECT minute FROM input_minutes WHERE minute >= ? AND minute < ?",
+            ((start - ACTIVE_GAP).strftime(MINUTE_FORMAT), end.strftime(MINUTE_FORMAT)),
+        )
+    ]
+    active = _without(_without(_merged(_clipped(active_stretches(minutes), start, end)), timed), writing)
+    rows = []
+
+    def add(interval: Interval, source: str, span: dict[str, Any] | None = None) -> None:
+        rows.append({
+            "start": interval[0].strftime(stamp),
+            "end": interval[1].strftime(stamp),
+            "minutes": round((interval[1] - interval[0]).total_seconds() / 60, 1),
+            "source": source,
+            "item_id": span["item_id"] if span else None,
+            "item": span["item"] if span else None,
+            "project": span["project"] if span else None,
+        })
+
+    # A timer that overlaps an earlier one counts only where the earlier one has stopped.
+    claimed: list[Interval] = []
+    for span in sorted(spans, key=lambda each: each["interval"]):
+        for interval in _without(_clipped([span["interval"]], start, end), _merged(claimed)):
+            add(interval, "step_timer", span)
+            claimed.append(interval)
+    for interval in writing:
+        add(interval, "feedback")
+    for interval in active:
+        add(interval, "active")
+    rows.sort(key=lambda row: row["start"])
+    last = conn.execute("SELECT MAX(minute) AS minute FROM input_minutes").fetchone()["minute"]
+    return {
+        "day": day.isoformat(),
+        "stretches": rows,
+        "minutes": round((_seconds(timed) + _seconds(writing) + _seconds(active)) / 60, 1),
+        "last_input": f"{last}:00Z" if last else None,
     }
 
 
@@ -185,8 +252,7 @@ def progress_check(conn: sqlite3.Connection, of_user_time: bool) -> dict[str, An
     """How the progress estimates on finished items compare with the share of the user's timer time on each item
     that had passed when each was given: the items and estimates counted, the median gap in percentage points
     (positive: the estimate was ahead of the user's time) and the median distance either way. None before any
-    finished item has an estimate. `of_user_time` picks the estimates given as the user's time (since
-    2026-10-20), or the earlier ones, given as how far the item's work was.
+    finished item has an estimate. `of_user_time` picks the estimates given as the user's time, or the earlier ones, given as how far the item's work was.
 
     An item finished when it last moved to stage done (`done_at`); estimates and timer time after that are left
     out, and so is an item the user's timer never ran on."""
@@ -231,7 +297,10 @@ def progress_check(conn: sqlite3.Connection, of_user_time: bool) -> dict[str, An
 def progress_correction(conn: sqlite3.Connection) -> dict[str, Any] | None:
     """The check of the estimates of the user's time, once it holds enough of them (CORRECTION_FROM) for the page
     to take their typical gap off each step's progress; None before."""
-    check = progress_check(conn, True)
+    return _correction(progress_check(conn, True))
+
+
+def _correction(check: dict[str, Any] | None) -> dict[str, Any] | None:
     if check is None or any(check[key] < least for key, least in CORRECTION_FROM.items()):
         return None
     return check

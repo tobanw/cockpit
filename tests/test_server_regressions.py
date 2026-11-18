@@ -128,10 +128,10 @@ def test_restart_does_not_reassign_an_old_accounts_meter(tmp_path: Path, monkeyp
     assert restarted.week(NOW) is None
     restarted.refresh(NOW)
     assert restarted.week(NOW) is None
-    monkeypatch.setattr(codex, "ask_limits", lambda _home, _command: _answer(12, NOW + timedelta(days=5)))
+    monkeypatch.setattr(codex, "ask_limits", lambda _home, _command: _answer(10, NOW + timedelta(days=5)))
     restarted.ask("unused", NOW)
-    assert restarted.week(NOW)["used"] == 12
-    assert codex.AccountIndex(tmp_path).week(NOW)["used"] == 12
+    assert restarted.week(NOW)["used"] == 10
+    assert codex.AccountIndex(tmp_path).week(NOW)["used"] == 10
     address = "ana@example.test"
     assert codex.AccountIndex(tmp_path).week(NOW)["used"] == 70
 

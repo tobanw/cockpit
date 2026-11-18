@@ -1,5 +1,4 @@
-// Only rows that came into Busy in the last minute are lit (to-do 479, 2 Nov: "the highlighted ones in this section
-// should be ones that recently moved here (again) like within hte last 1 minute max"). On the page with the list at
+// Only rows that came into Busy in the last minute are lit. On the page with the list at
 // its left, checks:
 // - when the page opens, no Busy row is lit except one whose item was made in the last minute;
 // - a Busy item moved to Waiting and back comes in lit, first in Busy, and no other row is lit;
@@ -7,7 +6,7 @@
 // - once its minute is over, the page draws it plain again by itself.
 // Saves a screenshot of the lit row in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/busy_arrivals.cjs
@@ -16,12 +15,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "busy-arrivals-test", "content-type": "application/json" };
 
 const { chromium } = require(PLAYWRIGHT);
@@ -47,7 +45,7 @@ async function main() {
     const target = state.items.find((item) => item.group === "busy" && !item.archived && !item.open_steps
       && (!/^todo-/.test(item.key) || Date.now() - Date.parse(item.created_at) > 31 * 60e3)
       && !handedItems.has(item.id) && item.waiting_on.some((entry) => entry.kind === "agent"));
-    if (!target) throw new Error("no Busy item without steps that waits on an agent in the copy");
+    if (!target) throw new Error("no Busy item without steps that waits on an agent in the fixture");
     const put = (waiting_on) => fetch(`${info.origin}/api/items`, { method: "PUT", headers: AGENT,
       body: JSON.stringify({ key: target.key, waiting_on }) }).then(async (response) => {
       if (!response.ok) throw new Error(`put ${response.status}: ${await response.text()}`);
@@ -74,7 +72,7 @@ async function main() {
     check("at open only items made in the last minute are lit", litAtOpen.every((id) => Date.now() - made.get(id) < 70e3),
       litAtOpen.join(", "));
 
-    await put([{ kind: "person", who: "Tony", what: "review", until: "2026-11-05T00:00:00Z" }]);
+    await put([{ kind: "person", who: "Alex", what: "review", until: "2026-01-15T10:00:00Z" }]);
     await waitFor(() => row.count(), (count) => count === 0, 20e3);
     check("moved to Waiting, it leaves Busy", (await row.count()) === 0, "still in Busy");
     await put(target.waiting_on);

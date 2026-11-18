@@ -1,4 +1,4 @@
-"""How loaded the devbox is, for the header's rack beside the weekly limits (SPEC UI-69, UI-73).
+"""How loaded the host is, for the header's rack beside the weekly limits (SPEC UI-69, UI-73).
 
 Three readings, each green, orange or red in the pace words the usage bars use (`under`, `near`, `over`), or dark
 yellow (`busy`) for the processor; the hover card colours each line by its level. The rack itself takes one colour
@@ -6,8 +6,8 @@ on a smooth green-to-orange scale from the raw figures (app.js machineStrain), s
 
 - Processor: the 1-minute load average (jobs running or waiting for a core) against the machine's cores. Below
   two jobs per core it is green; from two dark yellow, as each job waits about as long as it runs. A busy
-  processor only slows work down, and the devbox runs that busy most of the day, so it stops at dark yellow;
-  orange and red are left for memory and disk, which stop work when they run out.
+  processor only slows work down, and a machine running several sessions is often that busy, so it stops at dark
+  yellow; orange and red are left for memory and disk, which stop work when they run out.
 - Memory: the share in use, from the kernel's estimate of what new work can still get (`MemAvailable`). Orange
   from 80 %, red from 90 %.
 - Disk: the share of the root disk in use. Orange from 85 %, red from 95 %.
@@ -63,7 +63,7 @@ def measure(loadavg: str, meminfo: str, cores: int, disk_total: int, disk_free: 
 
 
 def read() -> dict[str, Any]:
-    """The devbox now. A reading that fails shows its error on the rack, and the rest of the page still loads."""
+    """The host now. A reading that fails shows its error on the rack, and the rest of the page still loads."""
     if not Path("/proc/loadavg").exists():
         return {"unavailable": "Load readings are not available on this system"}
     try:
@@ -73,5 +73,5 @@ def read() -> dict[str, Any]:
             disk.f_blocks * disk.f_frsize, disk.f_bavail * disk.f_frsize,
         )
     except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError) as error:
-        log.error("reading the devbox's load failed: %s", error)
+        log.error("reading the host's load failed: %s", error)
         return {"error": str(error)}

@@ -380,7 +380,7 @@ def test_the_session_resumes_from_a_transcript_only_the_work_account_holds(world
     assert f"--resume {session_id}" in Path(f"{fake_claude}.args").read_text()
 
 
-TURN = {"at": "2026-10-29T00:00:00Z", "account": "work", "text": "hi", "pid": None, "started": None, "output": "/x"}
+TURN = {"at": "2026-01-29T00:00:00Z", "account": "work", "text": "hi", "pid": None, "started": None, "output": "/x"}
 
 
 @pytest.mark.parametrize("damaged", [
@@ -517,9 +517,15 @@ def test_an_unknown_account_is_refused(world: World, fake_claude: Path) -> None:
     assert "no Claude account 'other'" in refused.json()["detail"]
 
 
-def test_the_page_lists_each_account_and_whether_it_is_signed_in(world: World, fake_claude: Path) -> None:
+def test_the_page_lists_each_account_and_whether_it_is_signed_in(
+    world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(emergency.accounts, "signed_in", lambda account: account.name == "personal")
+    monkeypatch.setattr(emergency.accounts, "signed_out", lambda account, now: False)
     view = world.client.get("/api/emergency", headers=world.user()).json()
-    assert [(account["name"], account["letter"]) for account in view["accounts"]] == [("personal", "N"), ("work", "K")]
+    assert [(account["name"], account["letter"], account["signed_in"]) for account in view["accounts"]] == [
+        ("personal", "P", True), ("work", "W", False)
+    ]
     assert view["session_id"] is None
     page = world.client.get("/emergency")
     assert page.status_code == 200
@@ -585,7 +591,7 @@ def test_a_codex_session_starts_a_thread_and_resumes_it(world: World, fake_claud
     ]
     args = Path(f"{fake_claude}.codex-args").read_text()
     assert args.startswith("exec --json") and "-m gpt-6-luna" in args and 'model_reasoning_effort="medium"' in args
-    assert 'sandbox_mode="workspace-write"' in args
+    assert 'sandbox_mode="workspace-write"' in args and "sandbox_workspace_write.network_access=true" in args
     # The thread's first message carries the note about this page, as Codex takes no system prompt.
     prompt = Path(f"{fake_claude}.codex-prompt").read_text()
     assert "emergency page" in prompt and prompt.endswith("first")
@@ -601,6 +607,32 @@ def test_a_codex_session_starts_a_thread_and_resumes_it(world: World, fake_claud
     assert summary is not None and (summary["provider"], summary["account"]) == ("codex", None)
 
 
+@pytest.mark.parametrize("speed", ["standard", "fast", "ultrafast"])
+def test_codex_emergency_turns_pass_speed_on_start_and_resume(world, fake_claude, codex_on, speed):
+    codex = {"account": None, "provider": "codex", "model": "gpt-6.1-sol", "effort": "high", "speed": speed}
+    for text in ("first", "second"):
+        sent = world.client.post("/api/emergency/send", json={**seen(world), "text": text, **codex}, headers=world.user())
+        assert sent.status_code == 200, sent.text
+        view = wait_until_answered(world)
+        assert view["turns"][-1]["speed"] == speed
+        args = Path(f"{fake_claude}.codex-args").read_text()
+        tier = "default" if speed == "standard" else speed
+        assert f'service_tier="{tier}"' in args
+        assert '-m gpt-6.1-sol' in args
+        assert view["turns"][-1]["model"] == "gpt-6.1-sol"
+        if speed != "standard":
+            assert "features.fast_mode=true" in args
+        if speed == "ultrafast":
+            assert "features.ultrafast_mode=true" in args
+    assert args.startswith("exec resume --json")
+
+
+def test_emergency_rejects_an_unsupported_model_speed(world, fake_claude, codex_on):
+    sent = world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": None,
+        "provider": "codex", "model": "gpt-6-luna", "effort": "high", "speed": "ultrafast"}, headers=world.user())
+    assert sent.status_code == 400 and "offers no speed ultrafast" in sent.json()["detail"]
+
+
 def test_a_codex_turn_names_no_account_and_a_claude_turn_one(world: World, fake_claude: Path, codex_on: None) -> None:
     for body in ({"account": "work", "provider": "codex", "model": "gpt-6.1-sol", "effort": "high"},
                  {"account": None, **CLAUDE}):
@@ -613,7 +645,7 @@ def test_a_session_from_before_agents_and_models_reads_as_claude(world: World, f
     output.parent.mkdir(parents=True)
     output.write_text('{"type":"result","subtype":"success","is_error":false,"result":"ok"}\n')
     emergency.STATE_PATH.write_text(json.dumps({"session_id": "old", "cwd": "/", "turns": [
-        {"at": "2026-10-28T10:00:00Z", "account": "work", "text": "hi", "unit": None, "pid": None, "started": None,
+        {"at": "2026-01-28T10:00:00Z", "account": "work", "text": "hi", "unit": None, "pid": None, "started": None,
          "output": str(output)}]}))
     view = world.client.get("/api/emergency", headers=world.user()).json()
     assert view["provider"] == "claude"

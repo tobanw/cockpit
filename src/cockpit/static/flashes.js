@@ -1,14 +1,16 @@
 "use strict";
 
-// Cards that leave the page within a minute of showing (SPEC PERM-24). The user saw cards in Blocked and waiting,
-// and steps, show and go again before they could read them (item 379). After each drawing, this reads which cards
-// the page shows: each request, waiting session and Codex question in Blocked and waiting, and each step of the
-// user's queue (Next up and the queue's rows, or the sidebar's queue group). A card is in view from when it is drawn
-// while the page is in view and not folded away, or from when the page comes into view or its group opens; one that
-// goes within a minute goes to Cockpit, which adds what took it away. Left out here: a card in Blocked and waiting the
-// user pressed or typed in, and any card that went within a few seconds of a press elsewhere on the page ("Show
-// fewer", folding a group, picking another item, switching a phone's screen), since the user took it away. Cockpit leaves out a step the user's
-// own press took away.
+// Cards that leave the page within a minute of showing (SPEC PERM-24). A card in Blocked and waiting, or a
+// step, can show and go again before the user can read it. After each drawing, this reads which cards the page shows:
+// each request, waiting session and Codex question in Blocked and waiting, and each step of the user's queue (Next up
+// and the queue's rows, or the sidebar's queue group). A card is in view from when it is drawn while the page is in
+// view and not folded away, or from when the page comes into view or its group opens; one that goes within a minute
+// goes to Cockpit, which adds what took it away. Left out here: a card in Blocked and waiting the user pressed or
+// typed in, and any card that went within a few seconds of a press elsewhere on the page ("Show fewer", folding a
+// group, picking another item, switching a phone's screen), since the user took it away; and a step the user's press
+// took out of the queue (Send, Done, Snooze, Task done and the like, `ui.tookAway`), which may leave before Cockpit has
+// heard of the press: a report sent then would find the step still queued and say only that the page stopped
+// showing it. Cockpit leaves out a step the user's own press took away.
 
 (() => {
   const BRIEF_MS = 60e3;
@@ -17,7 +19,7 @@
   // On the page with the rail they are red rows in Inbox (BLOCKED_ROWS), and the one opened is the card on Next up.
   const BLOCKED = ":is(#blocked, #next) :is([data-request], .waiting-card[data-session], [data-codex])";
   const BLOCKED_ROWS = "#sidebar li.warn-row:is([data-request], [data-session], [data-codex])";
-  // Cards in view, by key ("step:12"): which card it is, what it said, when it came into view (performance.now()),
+  // Cards in view, by key ("step:10"): which card it is, what it said, when it came into view (performance.now()),
   // and whether the user pressed in it since.
   let shown = new Map();
   let pressedAt = -Infinity;
@@ -46,6 +48,14 @@
     return found;
   }
 
+  // A step the user's press took out of the queue while its card showed. One the press took away before, such as
+  // a hand-off taken back, came into view again after it.
+  function tookAway(card) {
+    if (card.kind !== "step") return false;
+    const at = ui.tookAway.get(Number(card.ref));
+    return at !== undefined && at >= card.at;
+  }
+
   function send(card, goneAt) {
     // Both times from one reading of the server's clock, so a new reading cannot stretch or shrink the span.
     const gone = Date.now() + ui.clockOffset;
@@ -58,6 +68,7 @@
       body: JSON.stringify({ kind: card.kind, ref: card.ref, label: card.label, page: location.pathname,
         shown_at: new Date(shownAt).toISOString(), gone_at: new Date(gone).toISOString() }),
     }).then((response) => {
+      window.drainAnswer(response);
       if (!response.ok) console.warn(`Cockpit did not note a card that went at once: it answered ${response.status}`);
     }, (failure) => console.warn("Cockpit did not note a card that went at once:", failure));
   }
@@ -70,8 +81,9 @@
     for (const [key, card] of shown) {
       if (present.has(key)) continue;
       shown.delete(key);
-      if (now - card.at < BRIEF_MS && !card.pressed && now - pressedAt > PRESS_MS) send(card, now);
+      if (now - card.at < BRIEF_MS && !card.pressed && now - pressedAt > PRESS_MS && !tookAway(card)) send(card, now);
     }
+    for (const [id, at] of ui.tookAway) if (now - at > BRIEF_MS) ui.tookAway.delete(id);
     for (const [key, card] of present) {
       const known = shown.get(key);
       // A row that switched steps says what it shows now; any other card keeps the words it had when it came into view.

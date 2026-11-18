@@ -77,16 +77,7 @@ window.PageComments = (() => {
       headers: body === undefined ? {} : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     };
-    return answer(await sendAction(path, options, TRY_MS, null));
-  }
-
-  function answer({ response, data }) {
-    if (response.status === 401) {
-      location.href = "/auth/google";
-      throw Object.assign(new Error("Signed out"), { status: 401 });
-    }
-    if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
-    return data;
+    return replyData(await sendAction(path, options, TRY_MS, null));
   }
 
   // The column for one frame. `frame`: the page's iframe, loaded with `?comments=1`. `page`: {id, revision, title}.
@@ -113,6 +104,7 @@ window.PageComments = (() => {
     let activeId = null;
     let picking = false;
     let error = carried ? `The page has a new version, so your comment was not saved. Select its words or part again on this version, and your comment comes back to place: “${carried}”` : "";
+    let loadError = "";
     // The refused comment's text, until a new comment takes it up; another new version carries it on again.
     let waiting = carried || "";
     let saving = false;
@@ -180,23 +172,28 @@ window.PageComments = (() => {
     async function save() {
       const text = draft && draft.text.trim();
       if (!text || saving) return;
+      const submitted = draft;
       saving = true;
       error = "";
       draw(false);
       try {
-        const saved = await write("POST", `/api/item-pages/${page.id}/comments`, { revision: page.revision, step_id: stepId, anchor: draft.anchor, text });
+        const saved = await write("POST", `/api/item-pages/${page.id}/comments`, { revision: page.revision, step_id: stepId, anchor: submitted.anchor, text });
         writes += 1;
         comments = [...comments, saved];
-        draft = null;
-        activeId = null;
+        if (draft === submitted) {
+          draft = null;
+          activeId = null;
+        }
         onChange(comments);
       } catch (failure) {
-        error = `Not saved: ${failure.message}`;
         logError("saving a page comment", failure);
         // A column that went keeps the comment for its own page, which brings it back there (stale or not); only
         // the column on view loads the new version with it.
-        if (detached) onUnsaved({ anchor: draft.anchor, text: draft.text });
-        else if (failure.status === 409 && /changed since/.test(failure.message)) onStale(text);
+        if (draft === submitted) {
+          error = `Not saved: ${failure.message}`;
+          if (detached) onUnsaved({ anchor: submitted.anchor, text: submitted.text });
+          else if (failure.status === 409 && /changed since/.test(failure.message)) onStale(text);
+        }
       } finally {
         saving = false;
         draw(false);
@@ -276,6 +273,7 @@ window.PageComments = (() => {
 
     function draw(focusDraft) {
       if (detached) return;
+      const message = error || loadError;
       sendMarks();
       placeFloat();
       // A comment found on the page shows in page order; the user's own ones that are not found go in a list of
@@ -295,8 +293,8 @@ window.PageComments = (() => {
       const kept = typing && document.activeElement === typing
         ? { start: typing.selectionStart, end: typing.selectionEnd, direction: typing.selectionDirection, scroll: typing.scrollTop } : null;
       if (onPlace) {
-        column.hidden = !error;
-        column.replaceChildren(...[error && h("p", { class: "pc-error", role: "alert", text: error })].filter(Boolean));
+        column.hidden = !message;
+        column.replaceChildren(...[message && h("p", { class: "pc-error", role: "alert", text: message })].filter(Boolean));
       } else column.replaceChildren(...[
         h("header", { class: "pc-head" }, h("h2", { text: "Comments" }), pick),
         empty && h("p", { class: "pc-hint", text: "Select words or pick a part to comment" }),
@@ -305,7 +303,7 @@ window.PageComments = (() => {
           h("h3", { text: "Their words are no longer on the page" }),
           lost.map(card)),
         placed.map(card),
-        error && h("p", { class: "pc-error", role: "alert", text: error }),
+        message && h("p", { class: "pc-error", role: "alert", text: message }),
       ].flat().filter(Boolean));
       const area = column.querySelector(".pc-draft textarea");
       if (area && kept && !area.disabled) {
@@ -363,16 +361,17 @@ window.PageComments = (() => {
       }
     }
 
-    // A read that a save or delete overtook holds the list from before it, so it reads again (CODEX-192).
+    // A read that a save or delete overtook holds the list from before it, so it reads again.
     async function refresh() {
       try {
         const from = writes;
         const { response, data } = await readThroughRestart(`/api/item-pages/${page.id}/comments`, { credentials: "same-origin" });
         if (from !== writes) return refresh();
-        comments = answer({ response, data }).comments.filter((comment) => !deletedComments.has(comment.id));
+        comments = replyData({ response, data }).comments.filter((comment) => !deletedComments.has(comment.id));
+        loadError = "";
         onChange(comments);
       } catch (failure) {
-        error = `Comments not loaded: ${failure.message}`;
+        loadError = `Comments not loaded: ${failure.message}`;
         logError("loading page comments", failure);
       }
       draw(false);

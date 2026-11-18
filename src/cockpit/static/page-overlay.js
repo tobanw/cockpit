@@ -8,8 +8,11 @@
 // The layer takes its place at once on the click; until the Pages view in it says its page has drawn, it shows a
 // loading sheet in the page's place, with the page's name, and the X, Escape and Back close it as they close a page.
 // The pages linked from the first two step cards load ahead in hidden layers, so a click on one shows it at once.
+// A link to a briefing (`/briefing?id=N`) opens the same way, with the Briefing view in its overlay form
+// (`&overlay=1`, briefing.js) in the layer: the briefing alone, without the Briefing page's header and tabs. It
+// never loads ahead, as opening a briefing marks it read on the Briefing tab.
 //
-// Beside the step (to-do 452): on a wide screen, a page opened from a step's card slides in from the right and the
+// Beside the step: on a wide screen, a page opened from a step's card slides in from the right and the
 // card moves to a column at the left, with the rest of Cockpit's page out of view. The card stays live: the user
 // reads the page beside the question it answers, and the comments they leave on the page show in the card's reply
 // box, whose Send takes them with the answer (`&beside=1` leaves the Pages view's own reply box out). When the card
@@ -25,7 +28,7 @@
   const PRELOAD_MS = 1500;
   // The comments the Pages view kept as its layer closed (pages.js), as [page id, comment] pairs: the next layer
   // takes them as it starts, so none loads ahead while one waits. They live in this page, which outlives the layer's
-  // frame; the tab's sessionStorage carries them across a reload where the browser lets it (CODEX-187).
+  // frame; the tab's sessionStorage carries them across a reload where the browser lets it.
   const UNFINISHED_KEY = "cockpit-unfinished-comments";
   let unfinished = [];
   try {
@@ -72,6 +75,8 @@
   let unwinding = false;
   let unwindTimer = 0;
   let queued = null;
+  // What waits for that Back too: a task to open on the main page (whenUnwound).
+  const afterUnwind = [];
   // The step the shown or opening page sits beside, {stepId, home}, or null for a page over the whole window.
   let beside = null;
   // Whether Cockpit's page is laid out with the step's card at the left (html.page-beside).
@@ -82,7 +87,8 @@
   let columnTop = 0;
   let observer = null;
 
-  // The overlay's address for a link, or null when the link is not to a shared page.
+  // The overlay's address for a link, or null when the link is not to a shared page or a briefing. A briefing's is
+  // `briefing=N`, apart from the pages' ids, which name what the layer has shown (shownPages).
   function overlaySrc(link) {
     let url;
     try {
@@ -93,7 +99,8 @@
     if (url.origin !== location.origin) return null;
     const own = /^\/pages\/(\d+)$/.exec(url.pathname);
     const params = new URLSearchParams();
-    if (own && !url.search && !url.hash) params.set("id", own[1]);
+    if (url.pathname === "/briefing" && /^\d+$/.test(url.searchParams.get("id") || "")) params.set("briefing", url.searchParams.get("id"));
+    else if (own && !url.search && !url.hash) params.set("id", own[1]);
     else if (url.pathname === "/pages" && /^\d+$/.test(url.searchParams.get("id") || "")) {
       params.set("id", url.searchParams.get("id"));
       for (const name of ["step", "comment"]) if (url.searchParams.has(name)) params.set(name, url.searchParams.get(name));
@@ -196,7 +203,9 @@
   function makeFrame(params, title) {
     const frame = document.createElement("iframe");
     frame.className = "page-overlay-frame";
-    frame.src = `/pages?${params}`;
+    // The page inside may go full screen (NEXT-56); each frame around it has to allow that.
+    frame.allow = "fullscreen";
+    frame.src = params.has("briefing") ? `/briefing?id=${params.get("briefing")}&overlay=1` : `/pages?${params}`;
     // The frame's name for screen readers; a title would show as a hover label over the whole page (motion.js).
     frame.setAttribute("aria-label", title || "Shared page");
     return frame;
@@ -253,10 +262,11 @@
 
   // A page from the same card that loaded ahead takes the shown page's place at once: the layer loading ahead shows
   // where the shown one was, which goes, and the history entry and the card's column stay as they are.
-  function promote(layer, params, href) {
+  function promote(layer, params, title, href) {
     const old = dialog;
     old.timers?.forEach(clearTimeout);
     shownPages.add(params.get("id"));
+    nameLayer(layer, title);
     layer.classList.remove("page-overlay-preload");
     layer.inert = false;
     for (const frame of layer.querySelectorAll("iframe")) frame.contentWindow?.postMessage({ cockpitOverlay: "shown" }, location.origin);
@@ -272,6 +282,16 @@
       startWaiting(layer, href);
     } else if (focus) shownFrame().focus();
     animate(layer, [{ opacity: 0 }, { opacity: 1 }], OUT_MS);
+  }
+
+  // A layer loaded ahead was named by the first link to its page on the card; the link clicked names it as it shows.
+  // The loading sheet, with its own line for the name, is gone once the page has drawn.
+  function nameLayer(layer, title) {
+    const name = title || "Shared page";
+    layer.setAttribute("aria-label", name);
+    layer.querySelector("iframe.page-overlay-frame").setAttribute("aria-label", name);
+    const sheetName = layer.querySelector(".page-overlay-name");
+    if (sheetName) sheetName.textContent = name;
   }
 
   function el(tag, className, text) {
@@ -369,7 +389,7 @@
       const key = params.toString();
       const ahead = preloads.get(key);
       preloads.delete(key);
-      if (ahead && ahead.isConnected && !keptComment()) promote(ahead, params, href);
+      if (ahead && ahead.isConnected && !keptComment()) promote(ahead, params, title, href);
       else {
         ahead?.remove();
         swapTo(params, title, href);
@@ -396,6 +416,7 @@
       layer = null;
     }
     if (layer) {
+      nameLayer(layer, title);
       layer.classList.remove("page-overlay-preload");
       layer.inert = false;
       for (const frame of layer.querySelectorAll("iframe")) frame.contentWindow?.postMessage({ cockpitOverlay: "shown" }, location.origin);
@@ -423,6 +444,11 @@
     }
   }
 
+  // A link names the layer it opens by its words, or by the page's caption when its words are an action.
+  function linkName(link) {
+    return link.dataset.pageName || link.textContent.trim();
+  }
+
   function keptComment() {
     return unfinished.length > 0;
   }
@@ -436,12 +462,12 @@
       for (const home of CARD_HOMES) {
         for (const link of document.querySelectorAll(`#${home} [data-step] a[href]`)) {
           if (wanted.size >= PRELOADS) break;
-          if (link.hasAttribute("download") || link.closest(".motion-ghost, .close-copy")) continue;
+          if (link.hasAttribute("download") || link.closest(".motion-ghost, .close-copy") || link.matches(".figure-comment")) continue;
           const params = overlaySrc(link);
-          if (!params) continue;
+          if (!params || params.has("briefing")) continue;
           if (besideFor(link, params)) params.set("beside", "1");
           const key = params.toString();
-          if (!wanted.has(key)) wanted.set(key, [params, link.textContent.trim()]);
+          if (!wanted.has(key)) wanted.set(key, [params, linkName(link)]);
         }
       }
     }
@@ -535,13 +561,17 @@
     const link = event.target.closest && event.target.closest("a[href]");
     // The loading sheet's own link, once the page did not load, opens it in a tab of its own.
     if (!link || link.hasAttribute("download") || link.classList.contains("page-overlay-tab")) return;
+    // Links inside an element marked data-center-links open in the center layer (center.js), in the main area
+    // between the side columns. A part's side panel marks itself so.
+    if (link.closest("[data-center-links]")) return;
     const params = overlaySrc(link);
     if (!params) return;
     event.preventDefault();
     const card = link.closest("[data-step]");
     const home = card && CARD_HOMES.find((id) => card.closest(`#${id}`));
     const place = home ? { stepId: card.dataset.step, home, href: link.getAttribute("href") } : null;
-    open(params, link.textContent.trim(), link.href, besideFor(link, params), place);
+    // A briefing's layer is named for what it holds, not for its link's words.
+    open(params, params.has("briefing") ? "Morning briefing" : linkName(link), link.href, besideFor(link, params), place);
   }, true);
 
   addEventListener("popstate", () => {
@@ -563,9 +593,16 @@
     } else unwound();
   }
 
+  // Runs `then` once the history is as before the layer opened: at once, or when the close's Back has come.
+  function whenUnwound(then) {
+    if (unwinding) afterUnwind.push(then);
+    else then();
+  }
+
   function unwound() {
     unwinding = false;
     clearTimeout(unwindTimer);
+    for (const then of afterUnwind.splice(0)) then();
     if (queued) {
       const [params, title, href, nextBeside, place] = queued;
       queued = null;
@@ -591,7 +628,15 @@
       if (next) swapped(frame);
       else loaded(dialog);
     } else if (event.data.cockpitOverlay === "close") close(true);
-    else if (event.data.cockpitOverlay === "changed") dispatchEvent(new CustomEvent("cockpit:page-changed"));
+    // A link to a task in the layer, a briefing's mention of it or a step's task above its page: the layer closes
+    // and Cockpit's page opens the task (app.js) once the close's Back has come, so the task's address goes on
+    // the main page's own history entry, not on the layer's. It opens after every listener on that Back has run,
+    // sidebar.js's among them, so none of them redraws the page from the address the task's opening replaced.
+    else if (event.data.cockpitOverlay === "item" && !next && Number.isInteger(event.data.id) && event.data.id > 0) {
+      const id = event.data.id;
+      close(true);
+      whenUnwound(() => setTimeout(() => dispatchEvent(new CustomEvent("cockpit:open-item", { detail: id })), 0));
+    } else if (event.data.cockpitOverlay === "changed") dispatchEvent(new CustomEvent("cockpit:page-changed"));
     // Words selected or a part picked on the page beside the step, quoted into the card's reply box (app.js).
     else if (event.data.cockpitOverlay === "quote" && !next && beside && typeof event.data.text === "string") {
       dispatchEvent(new CustomEvent("cockpit:page-quote", { detail: { stepId: Number(beside.stepId), text: event.data.text } }));

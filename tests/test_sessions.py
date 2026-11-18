@@ -54,7 +54,7 @@ def write_transcript(tmp_path: Path, entries: list[dict]) -> None:
 
 
 def limit_error(stamp: str) -> dict:
-    return assistant("m3", text("You've hit your weekly limit · resets Oct 10, 12pm (UTC)")) | {
+    return assistant("m3", text("You've hit your weekly limit · resets Jan 10, 12pm (UTC)")) | {
         "timestamp": stamp, "error": "rate_limit", "isApiErrorMessage": True,
     }
 
@@ -64,23 +64,23 @@ def test_limit_stop_is_the_time_of_a_turn_that_ended_on_the_usage_limit(tmp_path
     write_transcript(tmp_path, [
         assistant("m1", text("working on it")),
         {"type": "user", "message": {"role": "user", "content": "go on"}},
-        limit_error("2026-10-06T13:36:42.201Z"),
+        limit_error("2026-01-06T10:00:00.500Z"),
         {"type": "system", "subtype": "turn_duration"},
     ])
     assert sessions.limit_stop(SESSION) == sessions.LimitStop(
-        at="2026-10-06T13:36:42.201Z", resets=datetime(2026, 10, 10, 12, tzinfo=ZoneInfo("UTC"))
+        cooldown_stops=0, at="2026-01-06T10:00:00.500Z", resets=datetime(2026, 1, 10, 12, tzinfo=ZoneInfo("UTC"))
     )
 
 
 @pytest.mark.parametrize(("words", "stopped", "resets"), [
-    ("You've hit your session limit · resets 3:40pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-06T15:40:00+00:00"),
-    ("You've hit your session limit · resets 10:10am (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-07T10:10:00+00:00"),
-    ("You've hit your weekly limit · resets 6am (UTC)", "2026-10-22T23:00:00+00:00", "2026-10-23T06:00:00+00:00"),
-    ("You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-10T12:00:00+00:00"),
-    ("You've hit your weekly limit · resets Jan 2, 12am (UTC)", "2026-12-30T13:36:00+00:00", "2027-01-02T00:00:00+00:00"),
-    ("You've hit your limit", "2026-10-06T13:36:00+00:00", None),
-    ("You've hit your weekly limit · resets Feb 30, 12pm (UTC)", "2026-10-06T13:36:00+00:00", None),
-    ("You've hit your session limit · resets 3:75pm (UTC)", "2026-10-06T13:36:00+00:00", None),
+    ("You've hit your session limit · resets 12pm (UTC)", "2026-01-06T10:00:00+00:00", "2026-01-06T12:00:00+00:00"),
+    ("You've hit your session limit · resets 9am (UTC)", "2026-01-06T10:00:00+00:00", "2026-01-07T09:00:00+00:00"),
+    ("You've hit your weekly limit · resets 6am (UTC)", "2026-01-22T23:00:00+00:00", "2026-01-23T06:00:00+00:00"),
+    ("You've hit your weekly limit · resets Jan 10, 12pm (UTC)", "2026-01-06T10:00:00+00:00", "2026-01-10T12:00:00+00:00"),
+    ("You've hit your weekly limit · resets Jan 2, 12am (UTC)", "2026-12-30T10:00:00+00:00", "2027-01-02T00:00:00+00:00"),
+    ("You've hit your limit", "2026-01-06T10:00:00+00:00", None),
+    ("You've hit your weekly limit · resets Feb 30, 12pm (UTC)", "2026-01-06T10:00:00+00:00", None),
+    ("You've hit your session limit · resets 3:75pm (UTC)", "2026-01-06T10:00:00+00:00", None),
 ])
 def test_limit_resets_reads_the_time_the_stop_names(words: str, stopped: str, resets: str | None) -> None:
     found = sessions.limit_resets(words, datetime.fromisoformat(stopped))
@@ -89,7 +89,7 @@ def test_limit_resets_reads_the_time_the_stop_names(words: str, stopped: str, re
 
 def test_limit_stop_is_none_once_a_later_turn_answered(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
-    write_transcript(tmp_path, [limit_error("2026-10-06T13:36:42.201Z"), assistant("m4", text("Continuing."))])
+    write_transcript(tmp_path, [limit_error("2026-01-06T10:00:00.500Z"), assistant("m4", text("Continuing."))])
     assert sessions.limit_stop(SESSION) is None
     assert sessions.limit_stop("44444444-4444-4444-8444-444444444444") is None
 
@@ -98,25 +98,25 @@ def test_last_answer_is_claude_s_newest_answer_after_a_time_and_whether_it_went_
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
-    since = datetime.fromisoformat("2026-10-24T07:00:00+00:00")
+    since = datetime.fromisoformat("2026-01-24T07:00:00+00:00")
     assert sessions.last_answer(SESSION, since) is None
-    answered = assistant("m4", text("Continuing.")) | {"timestamp": "2026-10-24T07:12:00.000Z"}
+    answered = assistant("m4", text("Continuing.")) | {"timestamp": "2026-01-24T07:10:00.000Z"}
     write_transcript(tmp_path, [answered, {"type": "system", "subtype": "turn_duration"}])
-    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:12:00+00:00"), True)
-    write_transcript(tmp_path, [answered, limit_error("2026-10-24T07:18:53.464Z")])
-    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:18:53.464+00:00"), False)
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-01-24T07:10:00+00:00"), True)
+    write_transcript(tmp_path, [answered, limit_error("2026-01-24T07:15:00.500Z")])
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-01-24T07:15:00.500+00:00"), False)
     # An answer from before the time is none.
-    assert sessions.last_answer(SESSION, datetime.fromisoformat("2026-10-24T08:00:00+00:00")) is None
+    assert sessions.last_answer(SESSION, datetime.fromisoformat("2026-01-24T08:00:00+00:00")) is None
     # A note Claude Code wrote itself made no call: the answer before it counts.
-    note = assistant("m5", text("No response requested.")) | {"timestamp": "2026-10-24T07:20:00.000Z"}
+    note = assistant("m5", text("No response requested.")) | {"timestamp": "2026-01-24T07:20:00.000Z"}
     note["message"]["model"] = "<synthetic>"
     write_transcript(tmp_path, [answered, note])
-    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:12:00+00:00"), True)
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-01-24T07:10:00+00:00"), True)
 
 
 def test_a_transcript_is_read_again_only_once_it_changed_or_its_read_failed(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
-    write_transcript(tmp_path, [limit_error("2026-10-06T13:36:42.201Z")])
+    write_transcript(tmp_path, [limit_error("2026-01-06T10:00:00.500Z")])
     reads = []
     failing = [True]
     read = sessions._read_tail
@@ -129,10 +129,10 @@ def test_a_transcript_is_read_again_only_once_it_changed_or_its_read_failed(tmp_
     failing[:] = [False, False, True]  # popped from the end: the first read fails
     assert sessions.limit_stop(SESSION) is None
     assert sessions.limit_stop(SESSION) is not None
-    since = datetime.fromisoformat("2026-10-06T13:00:00+00:00")
-    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-06T13:36:42.201+00:00"), False)
+    since = datetime.fromisoformat("2026-01-06T09:00:00+00:00")
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-01-06T10:00:00.500+00:00"), False)
     assert len(reads) == 2
-    write_transcript(tmp_path, [limit_error("2026-10-06T13:36:42.201Z"), assistant("m4", text("Continuing."))])
+    write_transcript(tmp_path, [limit_error("2026-01-06T10:00:00.500Z"), assistant("m4", text("Continuing."))])
     assert sessions.limit_stop(SESSION) is None
     assert len(reads) == 3
 
@@ -151,7 +151,7 @@ CALL = {"type": "tool_use", "id": "t", "name": "Bash", "input": {}}
     ("entries", "over"),
     [
         # Claude Code's note of the turn's length ends every turn, after the last reply.
-        ([ended("m1", text("Watcher started; IG-11 reviews.")), {"type": "system", "subtype": "turn_duration"}], True),
+        ([ended("m1", text("Watcher started; review-bot reviews.")), {"type": "system", "subtype": "turn_duration"}], True),
         ([ended("m1", text("Done.")), {"type": "attachment"}], True),
         ([ended("m1", CALL, stop_reason="tool_use")], False),  # a tool runs, or a dialog asks about it
         ([ended("m1", CALL, stop_reason="tool_use"), TOOL_RESULT, {"type": "attachment"}], False),
@@ -207,6 +207,8 @@ def test_claude_runs_in_its_own_scope_on_the_account_it_names(
     personal, work = claude_accounts
     command = sessions.claude_command(personal, ["claude", "agents"])
     assert command[:3] == ["systemd-run", "--user", "--scope"]
+    # One process killed for memory leaves the rest of the scope running: it can hold the daemon and its sessions.
+    assert command[command.index("-p") + 1] == "OOMPolicy=continue"
     # The default folder runs with CLAUDE_CONFIG_DIR unset: set to ~/.claude, Claude reads another state file.
     assert command[-5:] == ["env", "-u", "CLAUDE_CONFIG_DIR", "claude", "agents"]
     assert sessions.claude_command(work, ["claude", "agents"])[-4:] == [
@@ -222,7 +224,7 @@ def test_claude_on_macos_needs_no_systemd(monkeypatch, claude_accounts: tuple[Ac
 
 # The latest instruction a session got, which explains a block (SPEC PERM-13)
 
-STAMP = "2026-10-09T13:21:07.512Z"
+STAMP = "2026-01-09T10:00:00.500Z"
 
 
 def typed(stamp: str, value: str | list[dict]) -> dict:
@@ -240,31 +242,31 @@ def queued(stamp: str, value: str) -> dict:
 def test_last_instruction_is_the_latest_prompt_without_cockpits_header_and_context(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [
-        typed("2026-10-09T13:00:01.000Z", "Look at Cody's PR."),
+        typed("2026-01-09T09:00:00.000Z", "Check the text export."),
         from_peer(STAMP, (
-            "Message from agent sweep via Cockpit (another agent, not Sam):\n\nMerge dev into the branch.\n\n"
-            "---\nCockpit context:\nThis is about item 117."
+            "Message from agent sweep via Cockpit (another agent, not Sam):\n\nAdd completed tasks to the export.\n\n"
+            "---\nCockpit context:\nThis is about item 10."
         )),
         assistant("m1", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}),
-        typed("2026-10-09T13:22:00.000Z", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]),
-        typed("2026-10-09T13:23:00.000Z", "<task-notification>the tests finished</task-notification>"),
-        typed("2026-10-09T13:23:30.000Z", [text("Caveat: written by Claude Code")]) | {"isMeta": True},
-        from_peer("2026-10-09T13:24:00.000Z", '<agent-message from="explore">found it</agent-message>'),
-        assistant("m2", text("Merging now.")),
+        typed("2026-01-09T10:10:00.000Z", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]),
+        typed("2026-01-09T10:20:00.000Z", "<task-notification>the tests finished</task-notification>"),
+        typed("2026-01-09T10:20:30.000Z", [text("Caveat: written by Claude Code")]) | {"isMeta": True},
+        from_peer("2026-01-09T10:30:00.000Z", '<agent-message from="explore">found it</agent-message>'),
+        assistant("m2", text("Adding completed tasks now.")),
     ])
     assert sessions.last_instruction(SESSION) == {
-        "author": "agent:sweep", "at": "2026-10-09T13:21:07Z", "text": "Merge dev into the branch.",
+        "author": "agent:sweep", "at": "2026-01-09T10:00:00Z", "text": "Add completed tasks to the export.",
     }
     assert sessions.last_instruction("44444444-4444-4444-8444-444444444444") is None
 
 
 def test_a_batched_instruction_keeps_every_reply_without_cockpits_context(world, transcripts: Path) -> None:
     from cockpit import db, delivery, store
-    from tests.test_api import put_item, put_step
+    from tests.test_api import put_card, put_item, put_step
 
     put_item(world, sessions=[SESSION_A])
     first = put_step(world, need="first", ask="Deploy version A?")["step"]
-    second = put_step(world, need="second", ask="Ready to ship?")["step"]
+    second = put_card(world, "second", ask="Ready to ship?")["step"]
     replies = ["Use version B.\n\n* * *\n\nKeep the rollout small.", "Hold off until I approve.", "Check the logs first."]
     conn = db.connect(world.db_path)
     try:
@@ -278,7 +280,7 @@ def test_a_batched_instruction_keeps_every_reply_without_cockpits_context(world,
     transcripts.mkdir()
     write_transcript(transcripts, [typed(STAMP, prompt)])
     expected = "\n\n".join(replies)
-    assert sessions.last_instruction(SESSION) == {"author": "user", "at": "2026-10-09T13:21:07Z", "text": expected}
+    assert sessions.last_instruction(SESSION) == {"author": "user", "at": "2026-01-09T10:00:00Z", "text": expected}
     assert sessions.session_log(SESSION)["parts"][0]["text"] == expected
     # A batch that cut the session's turn short ends with the stop's notice after the batch's note.
     cut = sessions.instruction(prompt + "\n\n" + delivery.CUT_SHORT, STAMP, False)
@@ -303,7 +305,7 @@ def test_an_instructions_author_is_named_by_cockpits_header_or_by_where_it_came_
 ) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [entry, assistant("m1", text("On it."))])
-    assert sessions.last_instruction(SESSION) == {"author": author, "at": "2026-10-09T13:21:07Z", "text": words}
+    assert sessions.last_instruction(SESSION) == {"author": author, "at": "2026-01-09T10:00:00Z", "text": words}
 
 
 def test_the_sessions_running_on_each_account_are_those_whose_turn_is_not_over() -> None:
@@ -324,7 +326,7 @@ def test_the_sessions_running_on_each_account_are_those_whose_turn_is_not_over()
 
 def test_session_log_is_the_conversation_oldest_first_with_each_call_and_its_result(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
-    stamp = {"timestamp": "2026-10-28T15:00:00.000Z"}
+    stamp = {"timestamp": "2026-01-28T15:00:00.000Z"}
     write_transcript(tmp_path, [
         {"type": "user", "message": {"role": "user", "content": "Build the preview"}} | stamp,
         assistant("m1", text("Reading the prototype first."),
@@ -360,3 +362,113 @@ def test_jsonl_tail_preserves_unicode_line_separators(tmp_path: Path, monkeypatc
     entry = assistant("m1", text(words))
     (project / f"{SESSION}.jsonl").write_text(json.dumps(entry, ensure_ascii=False) + "\n")
     assert sessions.last_message(SESSION) == words
+
+
+def cooldown_error(stamp: str, model: str) -> dict:
+    entry = assistant("cooldown", text(
+        f'API Error: 429 {{"error": {{"message": "All credentials for model {model} '
+        'are cooling down (reset after 5m0s)"}}}'
+    )) | {"timestamp": stamp, "error": "rate_limit", "isApiErrorMessage": True}
+    entry["message"]["model"] = sessions.SYNTHETIC_MODEL
+    return entry
+
+
+def test_provider_cooldown_has_no_quota_reset_or_parse_error(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    entry = cooldown_error("2026-11-12T00:00:00Z", "claude-fable-5-2")
+    write_transcript(tmp_path, [entry])
+    assert sessions.limit_stop(SESSION) == sessions.LimitStop(
+        at=entry["timestamp"], resets=None, cooldown_stops=1)
+    assert sessions.last_model(SESSION) == "claude-fable-5-2"
+    assert "no reset time" not in caplog.text
+
+
+@pytest.mark.parametrize("failures", [1, 2, 3, 4, 5, 12])
+def test_cooldown_streak_survives_cache_loss_and_caps_at_four(tmp_path, monkeypatch, failures):
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    entries = [cooldown_error(f"2026-11-12T00:{n:02d}:00Z", "claude-fable-5-2") for n in range(failures)]
+    write_transcript(tmp_path, entries)
+    assert sessions.limit_stop(SESSION).cooldown_stops == min(failures, 4)
+    sessions._usages.clear()  # A server restart loses this cache, but retains the transcript.
+    assert sessions.limit_stop(SESSION).cooldown_stops == min(failures, 4)
+
+
+def test_cooldown_streak_resets_only_on_success_of_that_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    fable = "claude-fable-5-2"
+    first = cooldown_error("2026-11-12T00:00:00Z", fable)
+    second = cooldown_error("2026-11-12T00:20:00Z", fable)
+    success = assistant("success", text("working")) | {"timestamp": "2026-11-12T00:10:00Z"}
+    success["message"]["model"] = "claude-opus-5-5"
+    write_transcript(tmp_path, [first, success, second])
+    assert sessions.limit_stop(SESSION).cooldown_stops == 2
+    success["message"]["model"] = fable
+    write_transcript(tmp_path, [first, success, second])
+    assert sessions.limit_stop(SESSION).cooldown_stops == 1
+
+
+def test_other_model_cooldowns_and_duplicate_blocks_do_not_grow_the_streak(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    entry = cooldown_error("2026-11-12T00:10:00Z", "claude-fable-5-2")
+    write_transcript(tmp_path, [cooldown_error("2026-11-12T00:00:00Z", "claude-opus-5-5"), entry, entry])
+    assert sessions.limit_stop(SESSION).cooldown_stops == 1
+
+
+def test_cooldown_streak_reads_past_a_large_prompt(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr(sessions, "TRANSCRIPT_TAIL_BYTES", 600)
+    write_transcript(tmp_path, [
+        cooldown_error("2026-11-12T00:00:00Z", "claude-fable-5-2"),
+        {"type": "user", "message": {"content": "x" * 2000}},
+        cooldown_error("2026-11-12T00:20:00Z", "claude-fable-5-2"),
+    ])
+    assert sessions.limit_stop(SESSION).cooldown_stops == 2
+
+
+def test_success_quoting_a_cooldown_keeps_the_actual_answer_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    entry = assistant("success", text("All credentials for model claude-fable-5-2 are cooling down"))
+    entry["message"]["model"] = "claude-opus-5-5"
+    write_transcript(tmp_path, [entry])
+    assert sessions.last_model(SESSION) == "claude-opus-5-5"
+
+
+def test_same_model_success_resets_backoff_after_restart_and_tail_expansion(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr(sessions, "TRANSCRIPT_TAIL_BYTES", 600)
+    model = "claude-fable-5-2"
+    success = assistant("success", text("working")) | {"timestamp": "2026-11-12T00:15:00Z"}
+    success["message"]["model"] = model
+    write_transcript(tmp_path, [
+        cooldown_error("2026-11-12T00:00:00Z", model),
+        cooldown_error("2026-11-12T00:10:00Z", model),
+        success,
+        {"type": "user", "message": {"content": "x" * 2000}},
+        cooldown_error("2026-11-12T00:20:00Z", model),
+    ])
+    sessions._usages.clear()
+    assert sessions.limit_stop(SESSION).cooldown_stops == 1
+
+
+def rate_limit_error(stamp: str) -> dict:
+    entry = assistant("rate", text(
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later."
+    )) | {"timestamp": stamp, "error": "rate_limit", "isApiErrorMessage": True}
+    entry["message"]["model"] = sessions.SYNTHETIC_MODEL
+    return entry
+
+
+def test_a_plain_rate_limit_is_retried_like_a_cooldown_with_no_parse_error(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    first = rate_limit_error("2026-11-12T09:40:00Z")
+    write_transcript(tmp_path, [first])
+    assert sessions.limit_stop(SESSION) == sessions.LimitStop(at=first["timestamp"], resets=None, cooldown_stops=1)
+    assert "no reset time" not in caplog.text
+    # A cooldown on the model follows it, and both count toward the backoff.
+    write_transcript(tmp_path, [first, cooldown_error("2026-11-12T09:41:00Z", "claude-opus-5-5")])
+    assert sessions.limit_stop(SESSION).cooldown_stops == 2
+    # Any model's answer after it ends the streak.
+    success = assistant("success", text("working")) | {"timestamp": "2026-11-12T09:50:00Z"}
+    success["message"]["model"] = "claude-opus-5-5"
+    write_transcript(tmp_path, [first, success, rate_limit_error("2026-11-12T10:00:00Z")])
+    assert sessions.limit_stop(SESSION).cooldown_stops == 1

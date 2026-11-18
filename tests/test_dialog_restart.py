@@ -43,7 +43,6 @@ def restarts_on_answer(world: World, session: Session) -> None:
 
 
 def test_a_dialog_keeps_its_card_after_the_hook_gave_up_while_the_session_waits_at_it(world: World, tmp_path: Path) -> None:
-    # Request 109 of 2026-10-09: the hook gave up after 25 minutes, the card went, and the session waited on.
     world.cache.sessions = [dialog_now(tmp_path)]
     asked = report(world, "asked", PUSH)
     hook_gives_up(world, asked)
@@ -64,8 +63,8 @@ def test_a_dialog_keeps_its_card_after_the_hook_gave_up_while_the_session_waits_
 
 
 def test_a_dialog_keeps_its_explained_card_when_the_job_file_changed_as_the_hook_gave_up(world: World, tmp_path: Path) -> None:
-    # To-do 564 (session e1995cd8, 2026-11-04): the job file changed at 16:32 when the hook gave up on the report of
-    # 16:07, so the explained card gave way to one headed with the raw command.
+    # The job file changes when the hook gives up, long after its report. The explained card stays; the change does
+    # not bring a card headed with the raw command.
     session = dialog_now(tmp_path)
     world.cache.sessions = [session]
     asked = report(world, "asked", PUSH)
@@ -116,8 +115,6 @@ def test_while_the_hook_waits_an_answer_goes_to_the_hook(world: World, tmp_path:
 
 
 def test_a_dialog_user_just_answered_offers_no_restart_while_the_session_listing_still_shows_it(world: World, tmp_path: Path) -> None:
-    # Feedback 157 (session c669ba61, 2026-10-12): the user allowed request 127 at 03:39:19; the session listing still
-    # showed the dialog, so a Restart card came up, and Restart 13 s later was refused with 409.
     world.cache.sessions = [dialog_now(tmp_path)]
     asked = report(world, "asked", PUSH)
     assert answer(world, asked["id"], "allow", {"rule": None, "list": None}).status_code == 200
@@ -195,11 +192,11 @@ def test_a_restart_that_fails_leaves_the_answer_recorded_and_says_why(world: Wor
 def test_the_call_made_again_from_another_folder_still_asks(world: World, tmp_path: Path) -> None:
     session = dialog_now(tmp_path)
     world.cache.sessions = [session]
-    asked = report(world, "asked", PUSH, cwd="/home/sam/dev/staging")
+    asked = report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/staging")
     hook_gives_up(world, asked)
     restarts_on_answer(world, session)
     response = answer(world, asked["id"], "allow", {"rule": None, "list": None})
     assert response.status_code == 200, response.text
     # The same words in another folder are another call: the user's allow does not cover it.
-    assert report(world, "asked", PUSH, cwd="/home/sam/dev/prod")["state"] == "open"
-    assert report(world, "asked", PUSH, cwd="/home/sam/dev/staging")["state"] == "allowed"
+    assert report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/prod")["state"] == "open"
+    assert report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/staging")["state"] == "allowed"

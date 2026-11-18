@@ -4,7 +4,7 @@
 // A bad name is refused on the page before anything is sent; a refusal brings the box back with its fields.
 // Screenshots of the box at desktop width in light and at phone width in dark go to the work folder, for the eye.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/give_secret.cjs
@@ -13,20 +13,19 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // The harness's agent token and second fake session (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "secret-test", "content-type": "application/json" };
-const VALUE = "sk-or-v1-browser-check-0123456789";
+const VALUE = "example-export-key-aaaa111";
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -47,12 +46,12 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's step is Next up.
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:secret-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Secret test", priority: "urgent" });
-    const step = (await agent("POST", "/api/steps", { item_key: key, need: "secret", ask: "Give me an OpenRouter key", score: 100, session_id: SESSION_B })).step;
+    const step = (await agent("POST", "/api/steps", { item_key: key, need: "secret", ask: "Give the local export preview a test key", score: 100, session_id: SESSION_B })).step;
     await user("POST", `/api/steps/${step.id}/timer/start`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -64,7 +63,7 @@ async function main() {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/classic`);
     const card = page.locator(`#next [data-step="${step.id}"]`).first();
-    // The first load reads the whole copied database; on a busy devbox that takes a while.
+    // The first load reads the fixture database; on a busy host that takes a while.
     await card.waitFor({ timeout: 90000 });
 
     // ⋯ → Give a secret… opens the box with the cursor in its name.
@@ -90,7 +89,7 @@ async function main() {
     await sleep(300);
     check("a bad name is refused on the page", posted === 0 && (await page.locator("#toast").textContent()).includes("letters, digits"), `posted ${posted}`);
 
-    // Picked for feedback, the masked value field shows neither its value nor a copy of it (CODEX-159): the
+    // Picked for feedback, the masked value field shows neither its value nor a copy of it (regression check): the
     // feedback box's words and copy are what the feedback stores.
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
     await page.evaluate(() => startPicking("feedback"));
@@ -113,7 +112,7 @@ async function main() {
     check("the box keeps its value after the pick", (await box.locator(".secret-value").inputValue()) === VALUE, "the value is gone");
 
     // A GPU close of the card (close-gpu.js) paints the value field as the page shows it, masked, never its value
-    // (CODEX-170): the close copies the card, the copy's field holds the value, and the painter draws its words.
+    // (regression check): the close copies the card, the copy's field holds the value, and the painter draws its words.
     const gpu = await page.waitForFunction(() => window.GpuCloses.ready(), null, { timeout: 30000 }).then(() => true, () => false);
     if (gpu) {
       const painted = await card.evaluate(async (el, value) => {
@@ -160,16 +159,16 @@ async function main() {
     // request is held HELD_MS on its way, so a step that leaves only with the server's answer fails.
     const HELD_MS = 4000;
     await page.route(`**/api/steps/${step.id}/secret`, async (route) => { await sleep(HELD_MS); await route.continue(); });
-    await box.locator(".secret-name").fill("openrouter-api-key");
-    await page.locator(`#next [data-step="${step.id}"] textarea`).first().fill("Use it for the pilot");
+    await box.locator(".secret-name").fill("tasks-preview-key");
+    await page.locator(`#next [data-step="${step.id}"] textarea`).first().fill("Use it for the local export preview");
     const pressed = Date.now();
     await box.getByRole("button", { name: "Give secret" }).click();
     await page.waitForFunction((id) => !document.querySelector(`#next [data-step="${id}"]:not(.motion-ghost)`), step.id);
     const left = Date.now() - pressed;
     check("the step leaves Next up before the server answers", left < HELD_MS - 1500, `after ${left} ms`);
-    await page.waitForFunction(() => document.querySelector("#toast")?.textContent.includes("openrouter-api-key"));
+    await page.waitForFunction(() => document.querySelector("#toast")?.textContent.includes("tasks-preview-key"));
     check("the notice names the secret", true, "");
-    const file = path.join(work, "secrets", "openrouter-api-key");
+    const file = path.join(work, "secrets", "tasks-preview-key");
     const end = Date.now() + 5000;
     while (!fs.existsSync(file) && Date.now() < end) await sleep(100);
     check("the file holds the value", fs.existsSync(file) && fs.readFileSync(file, "utf8") === VALUE, "missing or wrong");
@@ -177,11 +176,11 @@ async function main() {
     check("the folder is 0700", (fs.statSync(path.dirname(file)).mode & 0o777) === 0o700, (fs.statSync(path.dirname(file)).mode & 0o777).toString(8));
     const stored = await page.evaluate(() => Object.keys(localStorage).map((k) => localStorage.getItem(k)).join("\n"));
     check("the value is nowhere in the page's storage", !stored.includes(VALUE), "found in localStorage");
-    check("the reply box's words went with it", sent?.text === "Use it for the pilot", JSON.stringify(sent?.text));
+    check("the reply box's words went with it", sent?.text === "Use it for the local export preview", JSON.stringify(sent?.text));
     const handed = (await user("GET", "/api/state")).with_agents.find((entry) => entry.id === step.id);
     const words = JSON.stringify(handed || null);
-    check("the session's message says where the secret is, not what it is", words.includes("stored secret openrouter-api-key")
-      && words.includes("Use it for the pilot") && !words.includes(VALUE), words.slice(0, 400));
+    check("the session's message says where the secret is, not what it is", words.includes("stored secret tasks-preview-key")
+      && words.includes("Use it for the local export preview") && !words.includes(VALUE), words.slice(0, 400));
     check("no page errors", errors.length === 0, errors.join(" | "));
     console.error(`  screenshots in ${work}`);
     await context.close();

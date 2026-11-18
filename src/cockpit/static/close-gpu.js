@@ -1,13 +1,12 @@
 "use strict";
 
-// The five GPU closes of CONTROL-17, from the close lab (page 113): Burn and Ignite set the card on fire, Snap
-// blows its pixels away as dust, Vortex drains them into the key and Blast knocks them out towards you. At the
-// press the copy of the card shows with its key springing, as in every close. In the next task the copy is
-// painted into a texture, and from the frame after that one WebGL2 canvas over the page draws the card's own
-// pixels and the copy goes. Every particle is worked out from its index in the shaders, so a frame is a few
-// uniforms and three or four draw calls. The canvas is on the page only while a close plays. The shaders
-// compile while the page is idle after it loads; until they are ready, or where WebGL2 does not run, the pick
-// leaves these closes out (`GpuCloses.ready()`).
+// The five GPU closes of CONTROL-17, from the close lab: Burn and Ignite set the card on fire, Snap blows its pixels
+// away as dust, Vortex drains them into the key and Blast knocks them out towards you. At the press the copy of the
+// card shows with its key springing, as in every close. In the next task the copy is painted into a texture, and from
+// the frame after that one WebGL2 canvas over the page draws the card's own pixels and the copy goes. Every particle is
+// worked out from its index in the shaders, so a frame is a few uniforms and three or four draw calls. The canvas is on
+// the page only while a close plays. The shaders compile while the page is idle after it loads; until they are ready,
+// or where WebGL2 does not run, the pick leaves these closes out (`GpuCloses.ready()`).
 window.GpuCloses = (() => {
   // Room around the card in the texture, for its hairline ring.
   const PAD = 2;
@@ -335,7 +334,7 @@ window.GpuCloses = (() => {
     };
     // A text box's own words, which are no text nodes: its value, or else its placeholder, one line each. A password
     // field's value, and a credential's shown as text (`data-credential`, a sign-in code), is drawn masked: the copy
-    // holds the secret itself (SPEC MSG-15, CODEX-170, CODEX-185).
+    // holds the secret itself (SPEC MSG-15).
     const field = (el, cs, b) => {
       const masked = el.type === "password" || el.hasAttribute("data-credential");
       const value = (masked ? "•".repeat(el.value.length) : el.value) || el.placeholder;
@@ -626,9 +625,9 @@ window.GpuCloses = (() => {
 
   const strip = () => GPU.gl.TRIANGLE_STRIP;
 
-  // Burn and Ignite: a ragged glowing front, from the key (`from` 0) or up from the bottom edge (2), runs over
-  // the card in `time` ms; the paper browns and shimmers just ahead of it and chars behind it, with flame
-  // tongues `flame` px tall and embers rising off it. Both run at the fast end of the lab's range (the user, step 843).
+  // Burn and Ignite: a ragged glowing front, from the key (`from` 0) or up from the bottom edge (2), runs over the
+  // card in `time` ms; the paper browns and shimmers just ahead of it and chars behind it, with flame tongues `flame`
+  // px tall and embers rising off it. Both run at the fast end of the lab's range
   function burn(close, { from, time, flame, edge, ragged, embers }) {
     play(close, (j) => {
       const D = time / 1000;

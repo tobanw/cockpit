@@ -29,12 +29,12 @@ def test_cockpit_s_own_show_until_the_user_changes_them(world: World) -> None:
 
 def test_the_user_reorders_and_rewrites_and_an_empty_list_gives_cockpit_s_back(world: World) -> None:
     first, second, *rest = inbox_settings.RULES
-    mine = [second, "  Interview\nfeedback   soon. ", "", first, *rest]
+    mine = [second, "  Reminder\nfixes   first. ", "", first, *rest]
     saved = world.client.put("/api/inbox-settings", json={"rules": mine, "sources": inbox_settings.SOURCES},
                              headers=world.user())
     assert saved.status_code == 200, saved.text
     # Blank points go, and a point's spaces and line breaks become single spaces.
-    expected = [second, "Interview feedback soon.", first, *rest]
+    expected = [second, "Reminder fixes first.", first, *rest]
     assert saved.json()["rules"]["points"] == expected
     assert saved.json()["rules"]["default_points"] == inbox_settings.RULES
     # Only what the user changed is stored, so a better text of Cockpit's reaches every part the user left as it was.

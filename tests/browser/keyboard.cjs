@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 const { spawn } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
@@ -23,7 +23,7 @@ let page;
 (async () => {
   const runtime = path.join(work, "runtime.json");
   for (let at = 0; !fs.existsSync(runtime); at++) {
-    if (at > 100 || server.exitCode !== null) throw new Error(`Fixture failed: ${serverLog}`);
+    if (at > 600 || server.exitCode !== null) throw new Error(`Fixture failed: ${serverLog}`);
     await delay(100);
   }
   const { origin, cookie } = JSON.parse(fs.readFileSync(runtime, "utf8"));
@@ -36,7 +36,8 @@ let page;
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   const context = await browser.newContext({ extraHTTPHeaders: { Cookie: cookie }, viewport: { width: 1280, height: 900 } });
   page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30e3);
+  page.setDefaultNavigationTimeout(60000);
   const errors = [];
   const writes = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -48,13 +49,13 @@ let page;
     const action = request.headers()["x-cockpit-action"];
     if (action && actions.has(action)) return;
     if (action) actions.add(action);
-    // Home (/) starts its card's timer too (UI-19): it did in 11 of 12 runs. The test leaves / for /classic right
+    // Home (/) starts its card's timer too (UI-19). The test leaves / for /classic right
     // away, so /classic finds step 1 on the clock or, while Home's start is still on its way, starts it as well. The
     // checks count /classic's writes.
     if (/\/timer\/start$/.test(request.url()) && new URL(request.frame().url()).pathname === "/") return;
     writes.push(request.url());
   });
-  // The page's own writes (the timer's start on its one-second tick) can take seconds on a busy devbox.
+  // The page's own writes (the timer's start on its one-second tick) can take seconds on a busy host.
   const wrote = async (pathname) => {
     for (let at = 0; !writes.some((url) => new URL(url).pathname === pathname); at++) {
       if (at > 150) throw new Error(`The page did not write ${pathname}: ${JSON.stringify(writes)}`);
@@ -89,72 +90,83 @@ let page;
   await palette.waitFor();
   assert.equal(await search.evaluate((node) => node === document.activeElement), true);
   await search.fill("alpha");
-  // The one item the words find, the session that works on it right under it (feedback 362), then showing the
+  // The one item the words find, the session that works on it right under it, then showing the
   // matches on the page (VIEW-21).
   assert.equal(await palette.getByRole("option").count(), 3);
-  assert.match(await palette.getByRole("option").first().innerText(), /Alpha release review/);
+  assert.match(await palette.getByRole("option").first().innerText(), /Alpha list reminders/);
   assert.match(await palette.getByRole("option").nth(1).innerText(), /session 1111/);
   assert.match(await palette.getByRole("option").nth(2).innerText(), /Show matches on the page/);
   await press("Enter");
   // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
-  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
+  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha list reminders" }).waitFor();
   assert.equal(await palette.isVisible(), false);
   console.log("PASS Cmd+K searches live work and opens its step");
 
-  // A word only in the to-do's summary finds the item, then the session that works on it (SESSION-3, feedback 280);
-  // the session stays after the item even when the session's own name matches too.
+  // A word only in the to-do's summary finds the item, then the session that works on it (SESSION-3); the session stays
+  // after the item even when the session's own name matches too.
   const options = async (words) => {
     await press(`${mod}+k`);
     await search.fill(words);
     await palette.getByRole("option").first().waitFor();
-    // Each result is one line (feedback 362): its class says what it is, so the text leads with that class.
+    // Each result is one line: its class says what it is, so the text leads with that class.
     const found = await palette.getByRole("option").evaluateAll((nodes) => nodes.map((node) => `${node.className} ${node.innerText}`));
+    if (words === "skill" || words === "skill session") {
+      const row = palette.getByRole("option").filter({ hasText: /^session 1111$/ });
+      assert.equal(await row.count(), 1, `${words}: the work has one session row`);
+      const style = await row.evaluate((node) => {
+        const computed = getComputedStyle(node);
+        return { marginLeft: computed.marginLeft, minHeight: computed.minHeight, height: node.getBoundingClientRect().height };
+      });
+      assert.equal(style.marginLeft, "18px", `${words}: session indentation ${JSON.stringify(style)}`);
+      assert.equal(style.minHeight, "30px", `${words}: session minimum height ${JSON.stringify(style)}`);
+      assert.ok(style.height >= 30, `${words}: session row height ${JSON.stringify(style)}`);
+    }
     await press("Escape");
     await palette.waitFor({ state: "hidden" });
     return found.map((text) => text.replace(/\s+/g, " "));
   };
   for (const words of ["skill", "skill session"]) {
     const found = await options(words);
-    const at = found.findIndex((text) => /^command-work .*Alpha release review/.test(text));
+    const at = found.findIndex((text) => /^command-work .*Alpha list reminders/.test(text));
     assert.ok(at >= 0, `${words}: ${found.join(" | ")}`);
     // The session sits indented under the work it is on, as the rail lists it.
     assert.match(found[at + 1] || "", /^command-session under session 1111$/, `${words}: ${found.join(" | ")}`);
   }
   const zebra = await options("zebra");
-  assert.ok(zebra.some((text) => /Plan the offsite/.test(text)), zebra.join(" | "));
+  assert.ok(zebra.some((text) => /Prepare a grocery list/.test(text)), zebra.join(" | "));
   const walrus = await options("walrus");
-  assert.ok(walrus.some((text) => /Delta cleanup/.test(text)), walrus.join(" | "));
+  assert.ok(walrus.some((text) => /Delta list archive/.test(text)), walrus.join(" | "));
   assert.ok(!walrus.some((text) => /^command-session/.test(text)), walrus.join(" | "));
   console.log("PASS The to-do's words, its agent's summary and its open work find the item and its session");
 
   // Two found items, one with two sessions: every session lists indented under the best-ranked found item it is
-  // on (feedback 362), not after both items, and showing the matches on the page comes right after the Skills page
+  // on, not after both items, and showing the matches on the page comes right after the Skills page
   // the word names, as two tasks were found. The state gains a session on Beta, one more on Alpha, and words on Beta; with `many`, 60 more on Alpha,
   // which push Beta past the 60 results listed while the matches on the page keep their place.
   let many = false;
   await page.route("**/api/state**", async (route) => {
-    const response = await route.fetch();
-    const state = await response.json();
+    const full = await fullState(route);
+    const state = await full.response.json();
     const first = state.sessions.find((session) => session.session_id.startsWith("11111111"));
     const copy = (digits) => ({ ...first, session_id: `${digits}${first.session_id.slice(digits.length)}`, name: `session ${digits}` });
     const extra = many ? Array.from({ length: 60 }, (_, at) => copy(String(5000 + at))) : [];
     state.sessions.push(copy("2222"), copy("3333"), ...extra);
     for (const item of state.items) {
-      if (item.title === "Alpha release review") item.priority = "urgent";
-      if (item.title === "Alpha release review") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
-      if (item.title === "Beta model evaluation") Object.assign(item, { summary: "Check the skill scores", sessions: [copy("2222").session_id] });
+      if (item.title === "Alpha list reminders") item.priority = "urgent";
+      if (item.title === "Alpha list reminders") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
+      if (item.title === "Beta CSV export") Object.assign(item, { summary: "Check the export skill instructions", sessions: [copy("2222").session_id] });
     }
-    await route.fulfill({ response, json: state });
+    await route.fulfill({ ...full, json: state });
   });
   await page.reload();
   await page.locator("#next [data-step]").waitFor();
   const grouped = await options("skill");
   assert.deepEqual(grouped.slice(0, 2).map((text) => text.split(" ").slice(0, 3).join(" ")), ["command-other Skills G", "command-other Show matches"]);
   assert.deepEqual(grouped.filter((text) => /^command-(work|session)/.test(text)), [
-    "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
-    "command-work Beta model evaluation", "command-session under session 2222",
+    "command-work Alpha list reminders", "command-session under session 1111", "command-session under session 3333",
+    "command-work Beta CSV export", "command-session under session 2222",
   ]);
-  // Found work looks as its row in the list at the left does (feedback 362, to-do 390): neither has a coloured dot;
+  // Found work looks as its row in the list at the left does: neither has a coloured dot;
   // other work than Cockpit's leads with a plain grey mark in the menu and nothing in the list, and urgent work
   // (Alpha) has a red title in the list.
   await page.goto(origin + "/");
@@ -172,19 +184,19 @@ let page;
     option.querySelector(".command-title").textContent, option.querySelector(".command-label > :first-child").className,
   ])));
   await press("Escape");
-  for (const title of ["Alpha release review", "Beta model evaluation"]) {
+  for (const title of ["Alpha list reminders", "Beta CSV export"]) {
     assert.ok(rows[title], `${title} is in the list`);
     assert.equal(rows[title].lead, 0, `${title} has nothing at its start`);
     assert.equal(menuMarks[title], "command-mark", title);
   }
-  assert.notEqual(rows["Alpha release review"].color, rows["Beta model evaluation"].color, "urgent Alpha has a red title");
+  assert.notEqual(rows["Alpha list reminders"].color, rows["Beta CSV export"].color, "urgent Alpha has a red title");
   await page.goto(origin + "/classic");
   many = true;
   await page.reload();
   await page.locator("#next [data-step]").waitFor();
   const crowded = await options("skill");
   assert.match(crowded[1], /^command-other Show matches on the page/, crowded.slice(0, 3).join(" | "));
-  assert.ok(!crowded.some((text) => /Beta model evaluation/.test(text)), "Beta is past the first 60");
+  assert.ok(!crowded.some((text) => /Beta CSV export/.test(text)), "Beta is past the first 60");
   await page.unrouteAll({ behavior: "wait" });
   await page.reload();
   await page.locator("#next [data-step]").waitFor();
@@ -201,8 +213,8 @@ let page;
   await page.waitForFunction(() => location.hash === "" && window.scrollY === 0);
   await press("j");
   assert.equal(await page.locator("#next .keyboard-current").count(), 1);
-  // The user is active on the page with step 1 open on Next up, so its timer starts (TRACK-2, UI-19), here or
-  // already on Home.
+  // The user is active on the page with step 1 open on Next up, so its timer starts (TRACK-2, UI-19), here or already
+  // on Home.
   await page.locator('#next [data-step="1"].on-clock').waitFor({ timeout: 15e3 });
   await press("j");
   assert.equal(await page.locator("#queue .keyboard-current").count(), 1);
@@ -235,7 +247,7 @@ let page;
   assert.deepEqual(timerWrites.filter((pathname) => pathname !== "/api/steps/1/timer/start"), []);
   assert.ok(timerWrites.filter((pathname) => pathname === "/api/steps/1/timer/start").length <= 1, JSON.stringify(timerWrites));
   writes.length = 0;
-  // Focus can reach the reply box a moment after the key: 1 run in 8 read it too soon, and found it there right after.
+  // Focus can reach the reply box a moment after the key, so the check waits for it.
   const reply = page.locator(`#queue [data-step="${selected}"] .composer textarea`);
   for (let at = 0; !(await reply.evaluate((node) => node === document.activeElement)); at++) {
     if (at > 20) throw new Error("R did not focus the highlighted row's reply box");
@@ -292,6 +304,7 @@ let page;
 
   await press("g"); await press("u");
   await page.waitForURL(origin + "/usage");
+  await page.getByRole("button", { name: "Search commands", exact: true }).waitFor();
   await press(`${mod}+k`);
   await search.fill("skill");
   await palette.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
@@ -299,10 +312,10 @@ let page;
   await search.fill("gamma");
   await palette.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
   await search.fill("beta");
-  await palette.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await palette.getByRole("option").filter({ hasText: "Beta CSV export" }).waitFor();
   await press("Enter");
   await page.waitForURL(/#home\/item\//);
-  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Beta CSV export" }).waitFor();
   console.log("PASS The switcher searches work from another page and follows its destination");
 
   for (const route of ["/spec", "/skills", "/briefing", "/usage"]) {
@@ -315,6 +328,33 @@ let page;
     await page.waitForURL(origin + "/");
   }
   console.log("PASS Shared keyboard navigation and help work on Spec, Skills, Briefing and Usage");
+
+  // An install whose part serves a helper page lists it in its state, so the menu on a helper page lists it too, and
+  // choosing it goes there. A part can also give one of Cockpit's own pages more search words.
+  await page.route("**/api/state**", async (route) => {
+    const full = await fullState(route);
+    const state = await full.response.json();
+    state.helper_pages = [{ path: "/a-part-page", title: "A part's page", mark: "radar", words: "example helper" }];
+    state.page_words = { "/usage": "ledger" };
+    await route.fulfill({ ...full, json: state });
+  });
+  // The part's page, which takes part in the page-to-page transition as Cockpit's own pages do.
+  await page.route("**/a-part-page", (route) => route.fulfill({
+    contentType: "text/html", body: "<!doctype html><style>@view-transition { navigation: auto; }</style><title>A part's page</title>",
+  }));
+  await page.goto(origin + "/usage");
+  await page.getByRole("button", { name: "Search commands", exact: true }).waitFor();
+  await press(`${mod}+k`);
+  await search.fill("ledger");
+  await palette.getByRole("option").filter({ hasText: "Usage" }).waitFor();
+  await search.fill("example helper");
+  await palette.getByRole("option").filter({ hasText: "A part's page" }).filter({ hasText: "Go to" }).waitFor();
+  await press("Enter");
+  await page.waitForURL(origin + "/a-part-page");
+  await page.unrouteAll({ behavior: "wait" });
+  await page.goto(origin + "/");
+  await page.getByRole("button", { name: "Search commands", exact: true }).waitFor();
+  console.log("PASS The menu lists the helper pages of the install's parts, also on another page, and goes to them; a part's search words find Usage");
 
   await press(`${mod}+k`);
   await search.fill("no-matching-command-zzzzzz");

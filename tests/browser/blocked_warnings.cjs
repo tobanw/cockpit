@@ -1,24 +1,19 @@
-// Run with node tests/browser/blocked_warnings.cjs (PLAYWRIGHT_MODULE and BROWSER_EXECUTABLE override the devbox's).
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// PERM-25 (to-do 419, "this should use the warning same is gcloud login etc instead of popping at the top"): on the
-// page with the rail, at 1280 px and 390 px,
-// - no Blocked and waiting panel shows above Next up;
-// - each dialog is a red, pulsing row in Inbox (the picked one in the picked colours), named by its heading, as gcloud's warning is;
-// - with nothing picked, Next up shows the newest dialog's full card, with Run;
-// - on a step, the change-order arrows turn red and their small card names the next dialog; pressing them opens it;
-// - a row opens its dialog; Run answers it, its row goes, and Next up goes on to the next dialog;
-// - nothing is wider than the window, and the page logs no error.
-// The classic page keeps its Blocked and waiting panel.
+// Run with node tests/browser/blocked_warnings.cjs (PLAYWRIGHT_MODULE and BROWSER_EXECUTABLE override the host's).
+// Uses the keyboard fixture's isolated database; never touches live work or real agents.  PERM-25: on the page with
+// the rail, at 1280 px and 390 px, - no Blocked and waiting panel shows above Next up; - each dialog is a red,
+// pulsing row in Inbox (the picked one in the picked colours), named by its heading, as the account's warning is; -
+// with nothing picked, Next up shows the newest dialog's full card, with Run; - on a step, the change-order arrows
+// turn red and their small card names the next dialog; pressing them opens it; - a row opens its dialog; Run answers
+// it, its row goes, and Next up goes on to the next dialog; - nothing is wider than the window, and the page logs no
+// error. The classic page keeps its Blocked and waiting panel.
 "use strict";
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 const { spawn } = require("node:child_process");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright"));
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
 const work = workFolder("cockpit-blocked-warnings-");
 const python = path.join(root, ".venv/bin/python");
@@ -32,7 +27,7 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The fixture's session (tests/conftest.py) and agent token.
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "permission-hook", "content-type": "application/json" };
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 let browser;
 
 (async () => {
@@ -60,9 +55,9 @@ let browser;
       assert.equal(response.ok, true, await response.clone().text());
       return (await response.json()).id;
     };
-    const older = await ask(`rm "$CLAUDE_JOB_DIR/tmp/link-${width}"`, "Remove the temporary env link");
+    const older = await ask(`rm exports/preview-${width}.csv`, "Remove the Tasks export preview");
     await delay(1100);
-    const newer = await ask(`git -C "$CLAUDE_JOB_DIR/tmp" status --short # ${width}`, "Show the clone's status");
+    const newer = await ask(`cat reminders/weekly-${width}.txt`, "Read the Tasks reminder draft");
 
     const context = await browser.newContext({ extraHTTPHeaders: { Cookie: cookie }, viewport: { width, height } });
     const page = await context.newPage();
@@ -81,7 +76,7 @@ let browser;
       request: Number(row.dataset.request), words: row.textContent.trim(), picked: row.classList.contains("sel"), pulse: row.querySelector(".side-row").getAnimations().map((one) => one.animationName).join(","),
     })));
     assert.deepEqual(rows.map((row) => row.request), [newer, older], `${width}: rows ${JSON.stringify(rows)}`);
-    assert.deepEqual(rows.map((row) => row.words), ["Show the clone's status", "Remove the temporary env link"]);
+    assert.deepEqual(rows.map((row) => row.words), ["Read the Tasks reminder draft", "Remove the Tasks export preview"]);
     assert.ok(rows.every((row) => (row.picked ? row.pulse === "" : row.pulse === "warn-row-pulse")), `${width}: the rows do not pulse ${JSON.stringify(rows)}`);
     if (phone) {
       await page.screenshot({ path: path.join(work, `rows-${width}.png`) });
@@ -99,7 +94,7 @@ let browser;
     assert.ok(stepId, `${width}: the fixture's queue has no step`);
     await page.evaluate((id) => selectItem(ui.state.queue.find((step) => step.id === id).item_id), stepId);
     await page.locator("#next .warn-key").waitFor();
-    assert.equal((await page.locator("#next .warn-peek-title").textContent()).trim(), "Show the clone's status");
+    assert.equal((await page.locator("#next .warn-peek-title").textContent()).trim(), "Read the Tasks reminder draft");
     await page.locator("#next .warn-key").click();
     await card.waitFor();
 

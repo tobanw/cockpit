@@ -1,8 +1,8 @@
 # Words and motion on Cockpit's page
 
-How the page's own words read: labels, hover texts, help lines, notices. Every session that changes the page follows this, together with Anthropic's `frontend-design` skill and the two looks the spec sets (UI-22, UI-29). Step cards that agents write follow the `cockpit` skill instead.
-
-The user, 2026-10-29 (to-do 350): "The more text the less total reading a user will do because they will be overwheled". Readers take in about a fifth of a page's words ([NN/g](https://www.nngroup.com/articles/how-little-do-users-read/)), so each extra word costs one already there.
+These rules cover labels, hover text, help lines, notices and motion. Step cards
+written by agents follow the bundled Cockpit skill. Keep decision context on the
+page and use labels and visible state to explain controls.
 
 ## The order of choices
 
@@ -29,7 +29,7 @@ Write it as:
 - the name or result, never a repeat of the visible label, never how Cockpit works inside;
 - plain words: no "the sweep", "queue place", "session's turn" unless the label itself uses them.
 
-A value written by an agent or by the user (an item's title, a step's ask, a rule) shows in full up to 100 characters and is cut there; the card or page it opens holds the rest. The tooltip itself shows at most six lines of 120 characters, so a value that runs past that shows its start. `tests/browser/hover_texts.cjs` fails when a hover text that is not a value has more than three lines or a line over 90 characters.
+A value written by an agent or by the user (an item's title, a step's ask, a rule) shows in full up to 100 characters and is cut there; the card or page it opens holds the rest. The tooltip itself shows at most six lines of 120 characters, so a value that runs past that shows its start. `tests/browser/hover_texts.cjs` fails when a hover text that is not a value has more than two lines or a line over 80 characters.
 
 Leave it out when it would repeat the label, describe the obvious ("Open: opens it"), or explain a rule of Cockpit's. Anything the user needs to decide goes on the page, not in a hover text: hover texts vanish and do not exist on a phone.
 
@@ -42,6 +42,7 @@ A help line under a heading or field is one short sentence, at most about 80 cha
 - A control keeps one name everywhere: the button "Snooze" makes the notice "Snoozed", the same verb.
 - A notice says what happened in a few words and offers Undo: "Closed: Dense step sentences · Undo".
 - Sentence case. No ALL-CAPS labels, no labels above values whose format already says what they are.
+- A link shows its source icon and its words, without a source word the icon already says ("Slack:", "GitHub:"). A step's core link has at most 40 characters; past the chip's width the words end in an ellipsis and the hover text holds them whole. The chip after them reads "Other N", with the hover text "N other links of this task", and its list heads its groups "On this task" and "Mentioned earlier".
 
 ## Motion
 

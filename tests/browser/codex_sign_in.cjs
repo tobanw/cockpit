@@ -12,12 +12,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const { chromium } = require(PLAYWRIGHT);
@@ -94,7 +93,12 @@ async function scenario(browser, info, work, homes, width, scheme) {
 
   // Start: the link and code, and the file gone.
   await page.evaluate(() => prepareCodexSignIn(".codex"));
-  await card(".codex").getByRole("button", { name: "Start sign-in" }).click();
+  // The click runs on the current button before a poll replaces it.
+  const [started] = await Promise.all([
+    page.waitForResponse((response) => response.url() === `${info.origin}/api/codex/.codex/sign-in` && response.request().method() === "POST", { timeout: 90e3 }),
+    card(".codex").getByRole("button", { name: "Start sign-in" }).evaluate((button) => button.click()),
+  ]);
+  check(started.ok(), `${at}: Start accepts the sign-in request (${started.status()})`);
   await card(".codex").locator(".codex-code").waitFor({ timeout: 30e3 });
   check(await card(".codex").locator(".codex-code").inputValue() === CODE, `${at}: the card shows the code`);
   check(await card(".codex").locator(".codex-code").getAttribute("data-credential") !== null, `${at}: the code is marked as a credential`);
@@ -159,26 +163,29 @@ async function main() {
   const work = workFolder("cockpit-codex-sign-in-");
   const scratch = workFolder("cockpit-codex-folders-");
   const browser = await chromium.launch({ executablePath: CHROMIUM });
-  for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
-    const run = path.join(scratch, String(width));
-    const homes = [".codex", ".codex-2"].map((name) => path.join(run, name));
-    for (const home of homes) fs.mkdirSync(home, { recursive: true });
-    // Before the server starts: it reads each folder's address for the usage display then.
-    signIn(homes[0], FIRST);
-    signIn(homes[1], SECOND);
-    const folder = path.join(work, String(width));
-    fs.mkdirSync(folder);
-    fs.writeFileSync(path.join(folder, "codex-homes.json"), JSON.stringify(homes));
-    const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), folder], { stdio: ["ignore", "inherit", "inherit"] });
-    try {
-      const info = await harnessUp(folder, server);
-      await scenario(browser, info, work, homes, width, scheme);
-    } finally {
-      server.kill();
-      await new Promise((resolve) => (server.exitCode !== null ? resolve() : server.once("exit", resolve)));
+  try {
+    for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
+      const run = path.join(scratch, String(width));
+      const homes = [".codex", ".codex-2"].map((name) => path.join(run, name));
+      for (const home of homes) fs.mkdirSync(home, { recursive: true });
+      // Before the server starts: it reads each folder's address for the usage display then.
+      signIn(homes[0], FIRST);
+      signIn(homes[1], SECOND);
+      const folder = path.join(work, String(width));
+      fs.mkdirSync(folder);
+      fs.writeFileSync(path.join(folder, "codex-homes.json"), JSON.stringify(homes));
+      const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), folder], { stdio: ["ignore", "inherit", "inherit"] });
+      try {
+        const info = await harnessUp(folder, server);
+        await scenario(browser, info, work, homes, width, scheme);
+      } finally {
+        server.kill();
+        await new Promise((resolve) => (server.exitCode !== null ? resolve() : server.once("exit", resolve)));
+      }
     }
+  } finally {
+    await browser.close();
   }
-  await browser.close();
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;
 }

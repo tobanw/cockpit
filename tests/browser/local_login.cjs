@@ -3,12 +3,11 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const os = require("node:os");
-const { chromium } = require(path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright"));
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const staticDir = process.argv[2] || path.join(__dirname, "../../src/cockpit/static");
 const origin = "http://127.0.0.1:8790";
-const elsewhere = "http://127.0.0.1:8791";
+const elsewhere = "http://127.0.0.1:15432";
 const secret = "test-page-secret";
 
 (async () => {

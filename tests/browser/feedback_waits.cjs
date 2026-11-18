@@ -1,4 +1,4 @@
-// Refused feedback keeps its own part (CODEX-120), on the Cockpit page (app.js) and on Usage (feedback.js): feedback
+// Refused feedback keeps its own part (regression check), on the Cockpit page (app.js) and on Usage (feedback.js): feedback
 // sent on one part and refused while the user writes on another part waits; the open box keeps its own words and
 // part, and the refused words come back on their own part once that box is sent. Kept words of a closed box hold
 // the refused ones back too, and a Good writing note refused the same way waits as well. Words a page the user left
@@ -9,8 +9,8 @@
 const path = require("node:path");
 const { startPreview } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const { chromium } = require(PLAYWRIGHT);
 
 let failures = 0;
@@ -202,7 +202,7 @@ const stores = {
   const errors = [];
   page.on("pageerror", (err) => errors.push(String(err)));
   await run(page, cookie.origin, "/classic", ["#goals .goals-box", "#next h1"]);
-  await run(page, cookie.origin, "/usage", ["h1", ".page-tabs a[href='/spec']"]);
+  await run(page, cookie.origin, "/usage", ["h1", ".spend-periods button[data-period='7']"]);
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join("; ")}` : ""}`);
   await browser.close();
   process.exit(failures ? 1 : 0);

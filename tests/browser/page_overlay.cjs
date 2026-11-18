@@ -5,16 +5,16 @@
 // - a radio button on the page is a choice: it is saved for the step, the layer says so, and the Comment button
 //   still opens the comment column;
 // - the X closes the layer, and the step card then lists the choice above its reply box; a comment being written
-//   when the X closed the layer is back in its box when the layer opens again (CODEX-178), also with the tab's
-//   sessionStorage blocked (CODEX-187);
+//   when the X closed the layer is back in its box when the layer opens again (regression check), also with the tab's
+//   sessionStorage blocked (regression check);
 // - opened again, the page shows the saved choice; a `cockpit.choose` call saves another; a checkbox the page
 //   checks to start with, and a text box it fills in to start with, once cleared, are saved as cleared and stay
 //   clear when the page opens again, as does a select with no empty option that `cockpit.choose` clears
-//   (CODEX-177);
+//   (regression check);
 //   Escape closes it;
 // - opened again, the browser's Back closes it and stays on the main page;
 // - Send with an empty reply box hands the step off with the choices, and they show as sent, while a choice saved
-//   for another step failed (CODEX-175);
+//   for another step failed (regression check);
 // - a click with Ctrl (a new tab) leaves the main page as it is;
 // - the page linked from the step's card loads ahead, hidden, and a click shows it with nothing left to load;
 // - a page not loaded ahead: the layer takes its place at once, with a loading sheet naming the page where the page
@@ -23,7 +23,7 @@
 //   layer open;
 // - no page errors and no Content Security Policy errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives headless Chromium. Prints one line per check, saves screenshots in SHOTS_DIR (default: a temporary
 // directory) and exits 1 when one failed.
 //
@@ -37,8 +37,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
@@ -49,13 +49,13 @@ const OPTIONS = `<!doctype html><html><head><style>
 body{font:16px/1.5 system-ui;margin:24px}label{display:block;margin:6px 0}.card{border:1px solid #888;padding:8px;margin:6px 0;cursor:pointer}
 </style></head><body>
 <h1>Pick a launch plan</h1>
-<p>Three ways to ship the signups report.</p>
+<p>Three ways to ship the exports report.</p>
 <fieldset><legend>Plan</legend>
 <label><input type="radio" name="plan" value="a"> Plan A: ship now</label>
 <label><input type="radio" name="plan" value="b"> Plan B: ship in April</label>
 </fieldset>
 <label><input type="checkbox" name="notify" value="yes" checked> Tell the team</label>
-<label>Report title <input type="text" name="title" value="Signups"></label>
+<label>Report title <input type="text" name="title" value="Exports"></label>
 <label>Size <select name="size"><option value="s">Small</option><option value="l">Large</option></select></label>
 <p><a href="#extra">To the extras</a></p>
 <div class="card" id="extra">Add the weekly chart</div>
@@ -79,8 +79,8 @@ async function main() {
     const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const run = Date.now();
@@ -100,7 +100,7 @@ async function main() {
       // A cookie the browser keeps, so a new tab is signed in too.
       await context.addCookies([{ name: info.name, value: info.value, domain: new URL(info.origin).hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
       const page = await context.newPage();
-      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle;
+      // The fixture can open the "Back after" dialog over the page while the user's timer is idle;
       // answer it with Return whenever it shows, so it never takes the test's clicks.
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
@@ -115,7 +115,7 @@ async function main() {
       const at = `${label} (${scheme}, ${home})`;
 
       // On `/` the main page shows one inbox entry at a time; the test's own item is the one it opens, whatever else
-      // the live database's copy has waiting (a permission request comes first).
+      // the fixture has waiting (a permission request comes first).
       await page.goto(`${info.origin}${home}${home === "/" ? `#home/item/${item.id}` : ""}`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       await card.waitFor();
@@ -154,7 +154,7 @@ async function main() {
       // The layer slides in; it is measured where it lands.
       await page.waitForFunction(() => document.querySelector("dialog.page-overlay[open]").getAnimations().length === 0);
       const box = await page.locator("dialog.page-overlay[open] iframe.page-overlay-frame").boundingBox();
-      // At desktop width the page opens beside the step's card (to-do 452, page_beside.cjs): the window's right part.
+      // At desktop width the page opens beside the step's card: the window's right part.
       const besideW = await page.evaluate(() => document.querySelector("main.layout").getBoundingClientRect().width);
       if (beside) check(`${at}: the layer takes the window's right part, beside the card`, box && Math.abs(box.x - besideW) <= 2 && box.x + box.width >= width - 1 && box.height >= height - 1, JSON.stringify({ box, besideW }));
       else check(`${at}: the layer fills the window`, box && box.width >= width - 1 && box.height >= height - 1, JSON.stringify(box));
@@ -292,6 +292,33 @@ async function main() {
       await page.goBack();
       await waitFor(() => dialog.count(), (count) => count === 0);
       check(`${at}: Back closes the layer and stays on the main page`, (await dialog.count()) === 0 && page.url() === before, page.url());
+
+      // Over the whole window, the comment column names the step's task above it. Its link opens the task on the main
+      // page and closes the layer, rather than the whole of Cockpit loading inside the layer.
+      if (!beside) {
+        await openCard();
+        await link.click();
+        await dialog.waitFor();
+        const headed = await openLayer(page);
+        const taskLink = headed.locator(`.pages-step-item a[href="/#home/item/${item.id}"]`);
+        if (!(await headed.locator(".pc-column").count())) await headed.locator(".pages-overlay-head button", { hasText: "Comment" }).click();
+        // The card the layer opened from is marked; a press outside every row clears it, so only the task's opening
+        // can mark the task again.
+        await page.evaluate(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+        check(`${at}: before the task's link, nothing on the main page is marked`,
+          (await page.locator(".keyboard-current").count()) === 0, "a row is still marked");
+        await taskLink.click();
+        await waitFor(() => dialog.count(), (count) => count === 0);
+        const shown = await waitFor(() => page.evaluate(() => {
+          const node = document.querySelector(".keyboard-current");
+          return node && { item: node.closest("[data-item]")?.dataset.item || null, step: node.closest("[data-step]")?.dataset.step || null };
+        }), (got) => got && (got.item === String(item.id) || got.step === String(stepId)));
+        check(`${at}: the task's link above the page closes the layer and opens the task`, (await dialog.count()) === 0
+          && Boolean(shown) && (shown.item === String(item.id) || shown.step === String(stepId)), JSON.stringify(shown));
+        check(`${at}: and takes the layer's history entry back`, !(await waitFor(onOverlayEntry, (on) => !on))
+          && new URL(page.url()).pathname === home, page.url());
+        await shot("4-task-link");
+      }
 
       // A Ctrl click leaves the main page as it is.
       const opened = context.waitForEvent("page", { timeout: 5000 }).catch(() => null);

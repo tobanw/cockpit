@@ -18,7 +18,7 @@ reset() {
   printf 'LABEL=root / ext4 defaults 0 1' > "$fstab"
 }
 run() {
-  HOME="$fake_home" sh "$script" "$fake_home/.claude-work"
+  HOME="$fake_home" sh "$script"
   echo "exit $?"
 }
 show() {
@@ -86,24 +86,6 @@ run
 umount "$fake_home/.claude-work/projects" 2>/dev/null
 echo "--- the plain folder's file is still there:"; ls "$fake_home/.claude-work/projects"
 rm -rf "$base/elsewhere"
-
-echo "=== 6. explicit .claude-2 target: sharing, rerun and failed-boot repair"
-reset
-HOME="$fake_home" sh "$script" "$fake_home/.claude-2" || exit 1
-for n in settings.json skills plugins agents statusline-command.sh; do
-  [ "$(readlink "$fake_home/.claude-2/$n")" = "$fake_home/.claude/$n" ] || exit 1
-done
-[ "$fake_home/.claude-2/projects" -ef "$fake_home/.claude/projects" ] || exit 1
-HOME="$fake_home" sh "$script" "$fake_home/.claude-2" || exit 1
-[ "$(awk -v dest="$fake_home/.claude-2/projects" '$2 == dest { n++ } END { print n }' "$fstab")" = 1 ] || exit 1
-umount "$fake_home/.claude-2/projects" || exit 1
-echo repair > "$fake_home/.claude-2/projects/during-boot.jsonl"
-HOME="$fake_home" sh "$script" "$fake_home/.claude-2" || exit 1
-[ "$(cat "$fake_home/.claude/projects/during-boot.jsonl")" = repair ] || exit 1
-mount --bind "$fake_home/.claude-2" "$base/peek" || exit 1
-[ -z "$(find "$base/peek/projects" -mindepth 1 -print -quit)" ] || exit 1
-umount "$base/peek" || exit 1
-umount "$fake_home/.claude-2/projects" || exit 1
 
 umount "$fake_home/.claude-work/projects" 2>/dev/null
 umount /etc/fstab

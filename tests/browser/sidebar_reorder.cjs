@@ -1,9 +1,9 @@
 // On the page with the list at the left, the list follows the queue's ranked order while the card holds the step the
-// user opened (to-do 427, SPEC NEXT-16): a newer, stronger step moves to the top of Inbox at once, the rows glide to
+// user opened: a newer, stronger step moves to the top of Inbox at once, the rows glide to
 // their new places, and the card stays on the user's step with Resorted. A press on Resorted shows the queue's first
 // step on the card, also when the user had picked another item in the list.
 //
-// On a copy of the live database, with the copied steps snoozed, puts one step on each of three items (scores 60, 50,
+// On a synthetic database, with the seeded steps snoozed, puts one step on each of three items (scores 60, 50,
 // 40), presses the first on the card, then puts a step scored 95 on a fourth item. Then picks the third item in the
 // list, puts a step scored 99 on a fifth item, and presses Resorted. Saves screenshots to the work folder.
 //
@@ -15,12 +15,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -48,8 +47,8 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
       return response.json();
     };
-    const copied = await call(user, "GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await call(user, "GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const stamp = Date.now();
     const putStep = async (title, ask, score) => {
       const key = `note:sidebar-reorder-${stamp}-${score}`;
@@ -57,9 +56,9 @@ async function main() {
       return (await call(AGENT, "POST", "/api/steps", { item_key: key, need: "n", ask, session_id: SESSION_B, score })).step;
     };
     const steps = [
-      await putStep("Debug 99% attractiveness", "Change the scoring job order?", 60),
-      await putStep("Photo fix", "Merge the photo fix?", 50),
-      await putStep("Holdout result", "Read the holdout result", 40),
+      await putStep("Add recurring reminders", "Change the batch job order?", 60),
+      await putStep("Export fix", "Merge the export fix?", 50),
+      await putStep("Export result", "Read the export result", 40),
     ];
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -89,7 +88,7 @@ async function main() {
       };
       new MutationObserver(() => { look(); requestAnimationFrame(look); setTimeout(look, 30); }).observe(document.getElementById("sidebar"), { childList: true, subtree: true });
     });
-    const urgent = await putStep("Prod login broken", "Restart the login service?", 95);
+    const urgent = await putStep("Reminder dates missing", "Restore the reminder date?", 95);
     const moved = await page.waitForFunction((id) => Number(document.querySelector("#sidebar .sidebar-group.queue li[data-step]")?.dataset.step) === id,
       urgent.id, { timeout: 20e3 }).then(() => true, () => false);
     check("the stronger new step goes to the top of Inbox at once", moved, (await inbox()).join(","));

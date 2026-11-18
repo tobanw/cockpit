@@ -2,17 +2,17 @@
 // - each task's row in the list at the left leads with its project's logo: Cockpit's tag for Cockpit's work, the
 //   logo the project has (loaded, 14 px), else the project's first letter;
 // - the steps past the four places fold into Inbox's "Show N more" row, which shows them all, and the page's Reload folds them again;
-// - the Inbox heading's settings key opens a dialog: How your inbox is ranked as numbered points, What to check as a text box,
-//   each holding Cockpit's own at first;
+// - the Inbox heading's settings key opens Priorities and inbox in the card's place, whose inbox part holds How your
+//   inbox is ranked as numbered points and What to check as a text box, each holding Cockpit's own at first;
 // - a point dragged by its grip, a point moved with the arrow keys, an edited point and one added with Enter, and words
-//   added to the text box, all reach the server on Save in that order; the dialog shows them when it opens again,
+//   added to the text box, all reach the server on Save in that order; the view shows them when it opens again,
 //   and the default key puts Cockpit's points back;
-// - two presses on the key while the settings load open one editor, which keeps the words typed in it (CODEX-183);
-// - a Save made while the last is on its way makes leaving the page ask, and goes once that one is done (CODEX-182);
+// - two presses on the key while the settings load open one view, which keeps the words typed in it (regression check);
+// - a Save made while the last is on its way makes leaving the page ask, and goes once that one is done (regression check);
 // - the page does not scroll sideways, and has no page errors.
-// Saves screenshots of the page and the dialog per width and theme in the work dir.
+// Saves screenshots of the page and the view per width and theme in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/projects.cjs
@@ -21,12 +21,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -66,12 +65,12 @@ async function main() {
       body === undefined ? undefined : JSON.stringify(body));
 
     const run = Date.now();
-    // The copy of the live data can hold the user's own settings; the checks start from Cockpit's.
+    // The checks start from empty inbox settings.
     await user("PUT", "/api/inbox-settings", { rules: [], sources: "" });
-    // Projects stay at most ten (VIEW-34): the copy's own projects past eight merge into one, so the two below fit.
-    const copied = (await user("GET", "/api/projects")).filter((project) => project.name !== "cockpit");
-    for (const extra of copied.slice(7)) {
-      await agent("POST", `/api/projects/${encodeURIComponent(extra.name)}/merge`, { into: copied[0].name });
+    // Projects stay at most ten (VIEW-34): the fixture's projects past eight merge into one, so the two below fit.
+    const initial = (await user("GET", "/api/projects")).filter((project) => project.name !== "cockpit");
+    for (const extra of initial.slice(7)) {
+      await agent("POST", `/api/projects/${encodeURIComponent(extra.name)}/merge`, { into: initial[0].name });
     }
     await agent("PUT", "/api/projects", { name: "logo-test", about: "A project with a logo", logo: LOGO });
     await agent("PUT", "/api/projects", { name: "plain-test", about: "A project without one" });
@@ -98,7 +97,7 @@ async function main() {
       const at = `${width} px, ${scheme}`;
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // The fixture can open the "Back after" dialog over the page while the user's timer is idle; answer it
       // with Return whenever it shows, so it never takes the test's clicks.
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         // The test may close its page while an answer is under way.
@@ -126,7 +125,7 @@ async function main() {
           return { last: list.at(-1).classList.contains("sidebar-more"), ready: list.filter((li) => li.dataset.step).length };
         });
         check(`${at}: pressing it shows them in Inbox, with Show fewer at their end`, shown.last && shown.ready > 0, JSON.stringify(shown));
-        // Folded is the default: the page's Reload keeps other open rows but folds these again (to-do 538).
+        // Folded is the default: the page's Reload keeps other open rows but folds these again.
         await page.evaluate(() => reloadKeepingPlace());
         await page.waitForFunction(() => /^Show \d+ more$/.test(document.querySelector("#sidebar li.sidebar-more")?.textContent.trim() || ""));
         check(`${at}: the page's Reload folds them again`, true);
@@ -153,20 +152,26 @@ async function main() {
       await page.screenshot({ path: path.join(work, `projects-${width}-${scheme}.png`) });
 
       const key = page.locator(".sidebar-group.queue > summary .inbox-settings-open");
+      const view = page.locator("#settings-view");
+      // Waits until the view is open, or closed and empty, and its slide is over.
+      const viewSettled = (shown) => page.waitForFunction((shown) => settingsView.open === shown && sliding === null
+        && (shown || document.getElementById("settings-view").childElementCount === 0), shown);
+      // The key is in the list, which on a phone is the other screen: Back from the view lands on the item screen.
+      const toList = async () => { if (await page.locator(".phone-back").isVisible()) await page.locator(".phone-back").click(); };
+      const openKey = async () => { await viewSettled(false); await toList(); await key.click(); await viewSettled(true); };
       const open = await page.locator(".sidebar-group.queue").evaluate((el) => el.open);
-      await key.click();
-      const dialog = page.locator("#inbox-settings-dialog");
-      await dialog.locator(".inbox-point-text").first().waitFor();
+      await openKey();
+      await view.locator(".inbox-point-text").first().waitFor();
       check(`${at}: the key leaves Inbox as it was`, await page.locator(".sidebar-group.queue").evaluate((el) => el.open) === open, "toggled");
-      const points = () => dialog.locator(".inbox-point-text").evaluateAll((all) => all.map((box) => box.value));
-      const titles = await dialog.locator(".inbox-part-title").allTextContents();
-      const sources = dialog.locator("#inbox-sources");
+      const points = () => view.locator(".inbox-point-text").evaluateAll((all) => all.map((box) => box.value));
+      const titles = await view.locator(".inbox-part-title").allTextContents();
+      const sources = view.locator("#inbox-sources");
       // The first pass sees Cockpit's own; later passes see what the checks before them saved.
       const kept = await user("GET", "/api/inbox-settings");
       const shownPoints = await points();
-      const ranks = await dialog.locator(".inbox-rank").allTextContents();
-      check(`${at}: the dialog shows the stored points, numbered, and the stored text`,
-        titles.join("|") === "How your inbox is ranked|What to check for new work"
+      const ranks = await view.locator(".inbox-rank").allTextContents();
+      check(`${at}: the view shows the stored points, numbered, and the stored text`,
+        titles.join("|") === "Priorities|How your inbox is ranked|What to check for new work"
         && JSON.stringify(shownPoints) === JSON.stringify(kept.rules.points) && ranks[0] === "1."
         && await sources.inputValue() === kept.sources.text
         && (saved || JSON.stringify(shownPoints) === JSON.stringify(kept.rules.default_points)), JSON.stringify({ titles, shownPoints, ranks }));
@@ -175,10 +180,10 @@ async function main() {
 
       if (!saved) {
         const ours = kept.rules.default_points;
-        const grip = (n) => dialog.locator(".inbox-grip").nth(n);
+        const grip = (n) => view.locator(".inbox-point .inbox-grip").nth(n);
         // Drag the third point above the first.
         const from = await grip(2).boundingBox();
-        const top = await dialog.locator(".inbox-point").nth(0).boundingBox();
+        const top = await view.locator(".inbox-point").nth(0).boundingBox();
         await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
         await page.mouse.down();
         for (let step = 1; step <= 8; step += 1) {
@@ -189,42 +194,44 @@ async function main() {
         await grip(ours.length - 1).focus();
         await page.keyboard.press("ArrowUp");
         // Rewrite the new second point, then start a point below it with Enter.
-        const second = dialog.locator(".inbox-point-text").nth(1);
+        const second = view.locator(".inbox-point-text").nth(1);
         await second.fill("Urgency, edited.");
         await second.press("End");
         await second.press("Enter");
-        await page.keyboard.type("Interview feedback soon.");
+        await page.keyboard.type("Shared list requests soon.");
         const theirs = `${await sources.inputValue()}\n- Jira: tickets assigned to me.`;
         await sources.fill(theirs);
-        const want = [ours[2], "Urgency, edited.", "Interview feedback soon.", ours[1], ...ours.slice(3, -2), ours.at(-1), ours.at(-2)];
+        const want = [ours[2], "Urgency, edited.", "Shared list requests soon.", ours[1], ...ours.slice(3, -2), ours.at(-1), ours.at(-2)];
         const drawn = await points();
         check(`${at}: drag, arrow keys, edit and Enter put the points in the order wanted`,
           JSON.stringify(drawn) === JSON.stringify(want), JSON.stringify(drawn));
         await page.screenshot({ path: path.join(work, `inbox-settings-edit-${width}-${scheme}.png`) });
-        await dialog.locator("button[type=submit]").click();
+        await view.locator("button[type=submit]").click();
+        await viewSettled(false);
         const stored = await settled(() => user("GET", "/api/inbox-settings"), (got) => got.sources.text === theirs);
         check(`${at}: Save stores the points in their new order and the words written`,
           JSON.stringify(stored.rules.points) === JSON.stringify(want) && stored.sources.text === theirs,
           JSON.stringify(stored));
-        await key.click();
-        await dialog.locator(".inbox-point-text").first().waitFor();
+        await openKey();
+        await view.locator(".inbox-point-text").first().waitFor();
         const again = await points();
-        const resets = await dialog.locator(".inbox-reset").evaluateAll((all) => all.map((button) => button.disabled));
-        await dialog.locator(".inbox-reset").first().click();
+        const resets = await view.locator(".inbox-reset").evaluateAll((all) => all.map((button) => button.disabled));
+        await view.locator(".inbox-reset").first().click();
         const reloaded = await points();
-        check(`${at}: the dialog shows them again, and the default key reloads Cockpit's points`,
+        check(`${at}: the view shows them again, and the default key reloads Cockpit's points`,
           JSON.stringify(again) === JSON.stringify(want) && resets.join() === "false,false"
           && JSON.stringify(reloaded) === JSON.stringify(ours), JSON.stringify({ again, resets, reloaded }));
         saved = true;
       }
       await page.screenshot({ path: path.join(work, `inbox-settings-${width}-${scheme}.png`) });
       await page.keyboard.press("Escape");
+      await viewSettled(false);
 
       if (!raced) {
         raced = true;
-        // A save still on its way opens the dialog at the first press, with no request to hold.
+        // A save still on its way opens the view at the first press, with no request to hold.
         await page.waitForFunction(() => !ui.inboxUnsaved && !ui.inboxNext && !ui.inboxSaving);
-        const first = () => dialog.locator(".inbox-point-text").first();
+        const first = () => view.locator(".inbox-point-text").first();
         // The first answer waits until both presses are in; a second request would wait until the words are typed.
         let gets = 0;
         let letFirst = null;
@@ -236,6 +243,7 @@ async function main() {
           else await new Promise((resolve) => { letGet = resolve; });
           return route.fallback();
         });
+        await toList();
         await key.click();
         await key.click();
         await settled(async () => letFirst, Boolean);
@@ -244,9 +252,10 @@ async function main() {
         if (letGet) letGet();
         await sleep(800);
         const typed = await first().inputValue();
-        check(`${at}: two presses while the settings load open one editor, which keeps the words typed`,
+        check(`${at}: two presses while the settings load open one view, which keeps the words typed`,
           gets === 1 && typed === "Typed while it loads.", JSON.stringify({ gets, typed }));
         await page.keyboard.press("Escape");
+        await viewSettled(false);
         await page.unroute("**/api/inbox-settings");
 
         let letPut = null;
@@ -260,12 +269,13 @@ async function main() {
           dispatchEvent(leaving);
           return leaving.defaultPrevented;
         });
-        await key.click();
+        await openKey();
         await first().fill("First save.");
-        await dialog.locator("button[type=submit]").click();
-        await key.click();
+        await view.locator("button[type=submit]").click();
+        await openKey();
         await first().fill("Second save.");
-        await dialog.locator("button[type=submit]").click();
+        await view.locator("button[type=submit]").click();
+        await viewSettled(false);
         const asked = await asks();
         await settled(async () => letPut, Boolean);
         letPut();

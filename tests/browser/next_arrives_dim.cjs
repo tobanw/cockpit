@@ -1,34 +1,30 @@
 // After a close or a Send on Next up, the step that comes next starts a shade darker under the leaving card's
-// animation and lightens into place (to-do 455, 2 Nov 2026: "when something is done or send, I want the page below
-// it to be more markedly different, one way could be to darken it slightly and just smoothly lighten it as it comes
-// into play"). On a copy of the live database, each round snoozes the steps there, puts three queued steps and, in
-// light and in dark, presses Task done on the first (a close: Tear, which builds its pieces late and keeps them in
-// sight longest), then a one-press answer on the second (a Send). Checks:
-// - the shade comes on at full strength over the whole window (to-do 495), with the leaving copy over it and the
-//   next step under it;
+// animation and lightens into place. On a synthetic database, each round snoozes the steps there, adds three items
+// with one step each and, in light and in dark, presses Task done on the first (a close, played as Tear, which builds
+// its pieces late and keeps them in sight longest), then a one-press answer on the second (a Send). Checks:
+// - the shade comes on at full strength over the whole window, with the leaving copy over it and the next step under it;
 // - clicks go through it;
-// - it only lightens, eased over at least 400 ms, and is off the page 500 ms after the leaving card is out of sight;
-// - it darkens the pixels of the card, the margin beside the column and the header, and a press anywhere lifts it
-//   at once;
+// - it only lightens, eased over at least 400 ms; it lasts 0.65 to 2.5 s, at least 1.2 s for Tear, and is off the
+//   page when it ends;
+// - it darkens the pixels of the card, the margins beside it and the rail, and a press anywhere lifts it at once;
 // - the page threw no errors.
 // Saves screenshots of the page about 100 ms and 500 ms into the shade, and after it, in the test's work folder.
 //
-// Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/ request held
-// 2 s; README.md says what it needs) and drives a headless Chromium at 1280 px on the page at /. Prints one line per
-// check and exits 1 when one failed.
+// Starts serve_slow.py (this checkout's Cockpit on a synthetic database, every non-GET /api/ request held 2 s;
+// README.md says what it needs) and drives a headless Chromium at 1280 px on the page at /. Prints one line per check
+// and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/next_arrives_dim.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -69,23 +65,26 @@ async function main() {
 
 async function round({ browser, info, user, call, check, work, scheme }) {
   const named = (words) => `${scheme}: ${words}`;
-  const copied = await call(user, "GET", "/api/state");
-  await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
-  // A blocked call copied from the live database would show on Next up above the queue.
-  await Promise.all(copied.permission_requests.map((request) =>
+  const initial = await call(user, "GET", "/api/state");
+  await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  // A blocked call seeded in the fixture database would show on Next up above the queue.
+  await Promise.all(initial.permission_requests.map((request) =>
     call(AGENT, "POST", `/api/permissions/requests/${request.id}/withdraw`, { session_id: request.session_id })));
   const stamp = `${scheme}-${Date.now()}`;
-  const keys = { finish: `note:next-dim-finish-${stamp}`, work: `note:next-dim-work-${stamp}` };
-  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Priorities box above Search", stage: "prod", sessions: [SESSION_B] });
-  await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Folder on blocked-call cards", stage: "building", sessions: [SESSION_B] });
+  // One item per step: an item shows one card at a time (SPEC NEXT-55).
+  const keys = { finish: `note:next-dim-finish-${stamp}`, lists: `note:next-dim-lists-${stamp}`, completed: `note:next-dim-completed-${stamp}` };
+  // A new item goes on prod only with its next move open (SPEC STATE-5), so the finish item waits at building.
+  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Weekly reminder selector", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.lists, title: "Shared list exports", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.completed, title: "Completed tasks in exports", stage: "building", sessions: [SESSION_B] });
   const put = async (body) => (await call(AGENT, "POST", "/api/steps", { session_id: SESSION_B, ...body })).step;
-  const finish = await put({ item_key: keys.finish, need: "complete", ask: "Priorities sit above Search: confirm it is done", score: 90,
-    body: "On 30 Oct you asked for the priorities box above Search. It shows there on the page since Friday." });
-  const send = await put({ item_key: keys.work, need: "n1", ask: "Show the folder on blocked-call cards?", score: 70,
-    body: "A blocked call's card names the command but not the folder it runs in. Showing the folder tells you where it would run.",
+  const finish = await put({ item_key: keys.finish, need: "complete", ask: "Weekly reminders are ready: confirm it is done", score: 90,
+    body: "Tasks now lets you choose a weekly reminder on each list." });
+  const send = await put({ item_key: keys.lists, need: "n1", ask: "Show shared lists in exports?", score: 70,
+    body: "The export selector now includes shared lists. Choose which lists to include in the CSV.",
     answers: [{ text: "Show it", closes: false }] });
-  const third = await put({ item_key: keys.work, need: "n2", ask: "Keep the folder short?", score: 68,
-    body: "Long folders take two lines on a phone. A short form keeps the card one line shorter." });
+  const third = await put({ item_key: keys.completed, need: "n2", ask: "Export completed tasks too?", score: 68,
+    body: "Completed tasks can be included or left out of the CSV export." });
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
   await context.setExtraHTTPHeaders({ cookie: user.cookie });
@@ -116,7 +115,7 @@ async function round({ browser, info, user, call, check, work, scheme }) {
 }
 
 // Presses `key` on Next up. From the press, the page notes the shade over #next on every frame for 8 s, with the
-// shade animation's own clock: a loaded devbox draws the redraw after the press late, so the test's clock says little.
+// shade animation's own clock: a loaded host draws the redraw after the press late, so the test's clock says little.
 // Screenshots go at about 100 ms and 500 ms on the shade's clock, and after it ends.
 async function press(page, check, work, named, kind, key, next, force) {
   // A close picks one of its animations at random: `force` names the one to play (not a GPU one), by answering its
@@ -187,7 +186,7 @@ async function press(page, check, work, named, kind, key, next, force) {
   check(named(`${kind}: clicks go through the shade`), on.every((s) => s.events === "none"), shown(on.find((s) => s.events !== "none")));
   const rising = on.findIndex((s, i) => i > 0 && s.opacity > on[i - 1].opacity + 0.001);
   check(named(`${kind}: the shade only lightens`), rising === -1, shown(on[rising]));
-  // A loaded devbox can draw no frame for a second while a close builds its pieces, so the fade is read from the
+  // A loaded host can draw no frame for a second while a close builds its pieces, so the fade is read from the
   // shade's own keyframes: full strength, then an eased fall to nothing over at least 400 ms.
   const fade = on.at(-1) && on.at(-1).fade;
   check(named(`${kind}: it lightens smoothly, over at least 400 ms`), Boolean(fade) && fade.from === 1 && fade.to === 0 && fade.ms >= 400
@@ -207,7 +206,7 @@ async function press(page, check, work, named, kind, key, next, force) {
     on.every((s) => s.duration >= 650 && s.duration <= 2500 && s.time <= s.duration + 50), shown(on.at(-1)));
 }
 
-// The shade darkens the whole page (to-do 495): a pixel of the card's empty part, of the margins left and right of the
+// The shade darkens the whole page: a pixel of the card's empty part, of the margins left and right of the
 // card, and of the rail at the left (the page at / has no header; the rail holds what the header held), each with the
 // shade held at full strength over it and with the shade gone. Starts the shade on the card shown, with no close over
 // it.

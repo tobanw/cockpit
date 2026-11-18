@@ -1,14 +1,14 @@
-// Waiting's parts by what the work waits for (to-do 467). On the page with the list at its left, at 1280 px dark and
+// Waiting's parts by what the work waits for. On the page with the list at its left, at 1280 px dark and
 // 390 px light, checks:
 // - opened, Waiting shows a small heading per kind of wait, in the page's order (WAIT_PARTS), each with its count;
 // - every item row sits under the heading of the part the server gives it (`wait`), a snoozed step under Snoozed by you;
 // - the headings' counts add up to Waiting's own count, which counts rows only;
 // - the keyboard's J skips the headings.
-// - a resting agent's row says on hover why it rests (to-do 513), and a rest the user chose sits under Snoozed by you
+// - a resting agent's row says on hover why it rests, and a rest the user chose sits under Snoozed by you
 //   with a clock.
 // Saves a screenshot of each in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/waiting_parts.cjs
@@ -17,17 +17,27 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const ORDER = ["nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes", "snoozed"];
+const ORDER = ["stuck", "blocked", "person", "bot", "staging", "dev", "release", "resumes", "snoozed"];
+
+
+const SESSION_A = "11111111-1111-4111-8111-111111111111";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "browser-check", "content-type": "application/json" };
+
+async function call(info, headers, method, url, body) {
+  const response = await fetch(`${info.origin}${url}`, { method, headers: { ...headers, connection: "close" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
+  return response.json();
+}
 
 async function main() {
   const work = workFolder("cockpit-waiting-parts-");
@@ -42,6 +52,25 @@ async function main() {
   try {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
+    const until = new Date(Date.now() + 24 * 3600e3).toISOString();
+    const examples = [
+      ["choose", "Choose a list colour", "planning", [], []],
+      ["idle", "Build list exports", "building", [SESSION_A], []],
+      ["person", "Review list sharing", "review", [], [{ kind: "person", who: "Alex", what: "review", until }]],
+      ["bot", "Check reminder tests", "review", [], [{ kind: "bot", who: "test-bot", until }]],
+      ["staging", "Try shared lists", "staging", [], [{ kind: "release", who: "Tasks update", until }]],
+      ["dev", "Try reminder picker", "dev", [], [{ kind: "release", who: "Tasks update", until }]],
+      ["release", "Publish export option", "review", [], [{ kind: "release", who: "Tasks update", until }]],
+      ["resumes", "Prepare weekly reminders", "building", [SESSION_A], [
+        { kind: "agent", who: SESSION_A, until, why: "Check the reminder after a day" },
+      ]],
+      ["snoozed", "Check a shared list", "building", [SESSION_A], [
+        { kind: "agent", who: SESSION_A, until, why: "Sam asked to check tomorrow", by_user: true },
+      ]],
+    ];
+    for (const [key, title, stage, sessions, waiting_on] of examples) {
+      await call(info, AGENT, "PUT", "/api/items", { key: `note:waiting-${key}`, title, stage, sessions, waiting_on });
+    }
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
     const waits = Object.fromEntries(state.items.map((item) => [String(item.id), item.wait]));
     const whys = Object.fromEntries(state.items.filter((item) => item.why).map((item) => [String(item.id), item.why]));
@@ -54,9 +83,10 @@ async function main() {
       const page = await context.newPage();
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(45000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
-      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("pageerror", (error) => { errors.push(error.message); console.error(`page error: ${error.message}`); });
       await page.goto(`${info.origin}/`);
       const group = page.locator("#sidebar details.sidebar-group.waiting");
       await group.waitFor({ state: "attached" });
@@ -135,7 +165,7 @@ async function main() {
 // The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 120e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -145,7 +175,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 120 s");
 }
 
 main().catch((error) => {

@@ -1,10 +1,14 @@
 """Cards that left the user's page within a minute of showing, without the user's press (SPEC PERM-24).
 
-The user saw cards in Blocked and waiting, and steps, show and go again before they could read them (item 379).
 The page's flashes.js notes each card that appeared while the page was in view and went within a minute, and
 sends it here; this module adds what took it away, as Cockpit's own records tell, and keeps it. A step the user
 closed, handed off, snoozed or ran while it showed went by the user's press, so it is left out here, as the page
 leaves out the cards in Blocked and waiting pressed on it.
+
+A report can reach Cockpit before the press that took the card away: the page takes a handed-off step away at once,
+and its hand-off reaches Cockpit a second or two later. The step then still stood in the queue with nothing recorded,
+so the report said only the page stopped showing it. The listing looks again and leaves out a step the user's press
+took away within the card's span.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ REQUEST_OUTCOMES = {
 }
 # The user's presses that take a step out of the queue. A snooze takes it out only when it sets the step aside: waking
 # a step records `step.snooze` too, without `aside`.
+STILL_QUEUED = "still in the queue: only the page stopped showing it"
 USER_REMOVALS = frozenset({"step.done", "step.dismiss", "step.hand_off", "step.ran", "step.allowed"})
 
 
@@ -59,6 +64,16 @@ def _removes(change: sqlite3.Row) -> bool:
     if change["kind"] == "step.snooze":
         return bool(json.loads(change["data"] or "{}").get("aside"))
     return change["kind"] in USER_REMOVALS
+
+
+def _pressed_away(conn: sqlite3.Connection, step_id: int, shown_at: str, gone_at: str) -> bool:
+    """Whether the user's own press took the step out of the queue while its card showed, as far as Cockpit knows."""
+    slack = timedelta(seconds=CLOCK_SLACK_SECONDS)
+    changes = conn.execute(
+        "SELECT kind, actor, data FROM events WHERE step_id = ? AND at >= ? AND at <= ? ORDER BY id",
+        (step_id, _stamp(_time(shown_at) - slack), _stamp(_time(gone_at) + slack)),
+    ).fetchall()
+    return any(change["actor"] == "user" and _removes(change) for change in changes)
 
 
 def _step_outcome(conn: sqlite3.Connection, ref: str, shown_at: str, gone_at: str, now: datetime) -> str | None:
@@ -82,7 +97,7 @@ def _step_outcome(conn: sqlite3.Connection, ref: str, shown_at: str, gone_at: st
     elif step["queued_at"] is None:
         where = "moved below the four places in Inbox"
     else:
-        where = "still in the queue: only the page stopped showing it"
+        where = STILL_QUEUED
     last = changes[-1] if changes else None
     return f"{where}; last change: {last['kind']} by {last['actor']}" if last else where
 
@@ -128,6 +143,13 @@ def record(
     return stored
 
 
+def _raced_a_press(conn: sqlite3.Connection, flash: dict[str, Any]) -> bool:
+    """A step noted as still queued that the user's press, recorded after the report came, took away."""
+    return (flash["kind"] == "step" and flash["outcome"].startswith(STILL_QUEUED) and flash["ref"].isdigit()
+            and _pressed_away(conn, int(flash["ref"]), flash["shown_at"], flash["gone_at"]))
+
+
 def listing(conn: sqlite3.Connection, days: int, now: datetime) -> list[dict[str, Any]]:
     since = _stamp(now - timedelta(days=days))
-    return db.rows(conn.execute("SELECT * FROM flashes WHERE gone_at >= ? ORDER BY id DESC", (since,)).fetchall())
+    kept = db.rows(conn.execute("SELECT * FROM flashes WHERE gone_at >= ? ORDER BY id DESC", (since,)).fetchall())
+    return [flash for flash in kept if not _raced_a_press(conn, flash)]

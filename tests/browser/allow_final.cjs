@@ -1,11 +1,5 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_final.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// NEXT-41 (step 775 on 29 Oct came back from its session still showing Allow):
-// - Allow on a step adds its rule and hands the step to its session;
-// - once the session returns the step, its card says the user allowed it, with no Allow button;
-// - at desktop and phone width, in light and dark, nothing is wider than the window and the page logs no error.
-// Saves a screenshot of the permission block per width and look to the work folder it prints.
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_final.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  NEXT-41.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -16,7 +10,7 @@ const { spawn } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
 
-const RULE = "Bash(kubectl get pods *)";
+const RULE = "Bash(ls /tmp/tasks-export *)";
 const work = workFolder("cockpit-allow-final-");
 const python = path.join(root, ".venv/bin/python");
 const server = spawn(python, [path.join(__dirname, "serve_keyboard.py"), work], {
@@ -48,9 +42,9 @@ let browser;
     assert.equal(response.ok, true, await response.clone().text());
     return response.json();
   };
-  await send("PUT", "/api/items", { key: "note:allow-final", title: "Read prod pods", sessions: [SESSION_A] });
+  await send("PUT", "/api/items", { key: "note:allow-final", title: "Read sample export files", sessions: [SESSION_A] });
   const { step } = await send("POST", "/api/steps", { item_key: "note:allow-final", need: "allow", session_id: SESSION_A,
-    ask: "Let the session read pods", score: 100, permission: { list: "allow", rule: RULE } });
+    ask: "Let the session list sample exports", score: 100, permission: { list: "allow", rule: RULE } });
 
   const executablePath = process.env.BROWSER_EXECUTABLE;
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
@@ -67,7 +61,7 @@ let browser;
       const block = page.locator(`[data-step="${step.id}"] [aria-label="Permission"]`).first();
       await block.waitFor();
       if (!pressed) {
-        // The first look presses Allow, as the user did; the session then returns the step.
+        // The first look presses Allow; the session then returns the step.
         await block.getByRole("button", { name: "Allow" }).click();
         for (let at = 0; ; at++) {
           const state = await (await fetch(origin + "/api/state", { headers: { Cookie: cookie } })).json();

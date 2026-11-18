@@ -1,21 +1,19 @@
-// The feedback count on Cockpit's other tabs (SPEC FEEDBACK-9) waits through a restart of Cockpit (CODE-5): page
-// errors 16 and 17 (2 and 3 Nov) were the count on /pages read once during a deploy, which answered 502 or broke the
-// connection, and logged as errors. Here the count's read meets a 502, then a broken connection, then Cockpit's
-// answer: the key shows the count and no error is logged. A real failure, a 500, is still logged at once. A read that
-// waits through a restart while the user comes back to the tab never lands after the newer read (Codex sol 6.1 review).
+// The feedback count on Cockpit's other tabs (SPEC FEEDBACK-9) waits through a restart of Cockpit (CODE-5). Here the
+// count's read meets a 502, then a broken connection, then Cockpit's answer: the key shows the count and no error is
+// logged. A real failure, a 500, is still logged at once. A read that waits through a restart while the user comes back
+// to the tab never lands after the newer read.
 //
 // Uses the isolated fixture serve_keyboard.py (temporary database, fake sessions, no live data).
 // Usage, from the checkout: node tests/browser/feedback_count_restart.cjs
 "use strict";
 
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = process.env.BROWSER_EXECUTABLE || path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const { chromium } = require(PLAYWRIGHT);
 
 const root = path.resolve(__dirname, "../..");

@@ -34,20 +34,18 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cockpit import accounts
-from cockpit.config import Account
+from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
 # How long one `claude agents` listing is reused before the next one starts in the background; the page polls
-# more often. A listing takes 4 to 14 s on a busy devbox (SPEC UI-39), so no page request waits for one.
+# more often. A listing can take seconds on a busy machine (SPEC UI-39), so no page request waits for one.
 CACHE_SECONDS = 10
 # A transcript is read from its end; the last message fits in this many bytes.
 TRANSCRIPT_TAIL_BYTES = 1024 * 1024
 # The latest instruction before a blocked call is looked for this far back from the transcript's end.
 INSTRUCTION_SEARCH_BYTES = 16 * 1024 * 1024
-# Kept whole enough to hold a sentence that tells the session to wait for the user (permissions.HOLD): agents' messages
-# put one up to 2,700 characters in by 2026-10-10, and 600 were kept before.
 INSTRUCTION_MAX = 4000
 # The transcript Claude reads to explain a blocked call (transcript_before): the first read of its end, and how
 # long each message, call or result in it may be.
@@ -67,7 +65,10 @@ COCKPIT_BATCH_END = re.compile(
     # After the note, a stop's notice to the session (delivery.CUT_SHORT, AFTER_TURN).
     r" Act on each of them\.(?:\n\nCockpit stopped this session [^\n]+)?\s*$"
 )
-SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+# OOMPolicy=continue: the scope of the first `claude --bg` call also holds the background daemon and every session
+# the daemon starts later. With systemd's default (stop), the kernel killing one of those processes for memory
+# stops them all.
+SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "-p", "OOMPolicy=continue", "--"]
 
 
 def claude_command(account: Account, args: list[str]) -> list[str]:
@@ -130,7 +131,11 @@ class Session:
     @property
     def working_now(self) -> bool:
         """Doing work now. A session whose turn ended stays `working` while a background task or a timer
-        can wake it; its job file then says `idle`. A session without a job file has only its state."""
+        can wake it; its job file then says `idle`. A session without a job file has only its state, and one running
+        in its own terminal lists no state at all: only its status says it is busy. That status
+        stays busy while a subagent it started still runs, so a terminal session counts as working then too."""
+        if not self.state:
+            return self.status == "busy"
         return self.state == "working" and self.tempo in ("active", "")
 
     @property
@@ -145,8 +150,7 @@ class Session:
         """A live session whose turn has ended with nothing left to wake it, so stopping it cuts nothing off
         (SPEC MSG-3). Background work shows as status busy with state done, and a scheduled prompt as status
         idle with state working; both live only in the running process, and the job file lists both in flight.
-        A turn can also end with state working while its job file says idle and lists nothing in flight (the
-        AutoQuant session on 2026-10-19, after a background command's notice): nothing can wake it then either."""
+        A turn can also end with state working while its job file says idle and lists nothing in flight."""
         if not self.alive or self.status != "idle" or self.waits_on_dialog:
             return False
         return self.state in ("done", "blocked") or (self.tempo == "idle" and not self.in_flight)
@@ -269,8 +273,15 @@ def last_message(session_id: str) -> str:
 
 def last_model(session_id: str) -> str:
     """The model of the session's last assistant entry, from the end of its transcript, or '' without one."""
-    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
+    return transcript_usage(session_id).model
+
+
+def _model_of(entries: list[Any]) -> str:
+    for entry in entries:
         if isinstance(entry, dict) and entry.get("type") == "assistant" and isinstance(entry.get("message"), dict):
+            cooldown = COOLDOWN.search(_assistant_text(entry)[1])
+            if cooldown is not None and entry.get("error") == "rate_limit":
+                return cooldown["model"]
             model = _text(entry["message"].get("model"))
             # Claude Code writes "<synthetic>" for the notes it adds itself, such as an API error.
             if model and not model.startswith("<"):
@@ -287,6 +298,13 @@ def _instruction(entry: Any) -> dict[str, str] | None:
     Tool results, notices of finished background tasks, a subagent's result, skills' text, images, notes
     Claude Code adds (`isMeta`) and the summary of a compacted conversation are not.
     """
+    prompt = _prompt(entry)
+    return None if prompt is None else instruction(*prompt)
+
+
+def _prompt(entry: Any) -> tuple[str, str, bool] | None:
+    """A transcript entry that is a prompt the session got (`_instruction`) as its whole text, when it came and
+    whether another session sent it; None for any other entry."""
     if not isinstance(entry, dict) or entry.get("isCompactSummary"):
         return None
     origin = entry.get("origin")
@@ -308,7 +326,7 @@ def _instruction(entry: Any) -> dict[str, str] | None:
         )
     if not isinstance(content, str):
         return None
-    return instruction(content.removeprefix(PEER_PREFIX), _text(entry.get("timestamp"))[:19] + "Z", kind == "peer")
+    return content.removeprefix(PEER_PREFIX), _text(entry.get("timestamp"))[:19] + "Z", kind == "peer"
 
 
 def instruction(text: str, at: str, peer: bool) -> dict[str, str] | None:
@@ -336,6 +354,56 @@ def instruction(text: str, at: str, peer: bool) -> dict[str, str] | None:
         author = "session" if peer else "user"
         words = text.split(COCKPIT_CONTEXT)[0].strip()
     return {"author": author, "at": at, "text": words[:INSTRUCTION_MAX]}
+
+
+def prefixed(author: str, text: str) -> str:
+    """A message's text after the sender line Cockpit delivers it with (delivery.compose)."""
+    # Agent names are [a-z0-9-], so no agent can produce the user's first line, and
+    # create_message refuses agent text holding a line like it.
+    if author == "user":
+        return f"Message from {user_name()} via Cockpit:\n\n{text}"
+    if author == "cockpit":
+        return f"Message from Cockpit itself (automatic, not from {user_name()} or an agent):\n\n{text}"
+    return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not {user_name()}):\n\n{text}"
+
+
+def _delivered(text: str, sent: str) -> bool:
+    """Whether a prompt holds `sent` as one whole message: at the prompt's start or after the previous message of
+    a batch (delivery.compose_batch), and followed by nothing, by the next message, or by what delivery adds after
+    the words (compose's context, reply and images lines, a stop's notice). A longer message that begins with the
+    same words, or one that quotes them, does not count."""
+    after = (
+        COCKPIT_BATCH_SEPARATOR, "\n\n---\nCockpit context: ", "\n\nTo reply, run `cockpit send ",
+        f"\n\n{user_name()} sent th", "\n\nCockpit stopped this session ",
+    )
+    start = text.find(sent)
+    while start != -1:
+        rest = text[start + len(sent):]
+        if (start == 0 or text[:start].endswith(COCKPIT_BATCH_SEPARATOR)) and (not rest or rest.startswith(after)):
+            return True
+        start = text.find(sent, start + 1)
+    return False
+
+
+def received(session_id: str, sent: str, since: str) -> str | None:
+    """When the session got a prompt holding the message `sent` (as `prefixed` writes it, `_delivered`) at or after
+    `since`, an ISO UTC time to the second, by its transcript; None when its last INSTRUCTION_SEARCH_BYTES show
+    none. A delivery Cockpit could not confirm (SPEC MSG-5) is settled by this. The search widens like
+    `last_instruction`'s and ends at the first prompt older than `since`."""
+    size = TRANSCRIPT_TAIL_BYTES
+    while True:
+        for entry in _tail_entries(session_id, size):
+            prompt = _prompt(entry)
+            if prompt is None:
+                continue
+            text, at, _peer = prompt
+            if at < since:
+                return None
+            if _delivered(text, sent):
+                return at
+        if size >= INSTRUCTION_SEARCH_BYTES:
+            return None
+        size *= 4
 
 
 def last_instruction(session_id: str) -> dict[str, str] | None:
@@ -406,9 +474,20 @@ def transcript_before(session_id: str, tool_use_id: str, budget: int) -> list[di
     characters, and starts with the latest instruction before the call wherever that lies. None when the call is
     not in the transcript's last INSTRUCTION_SEARCH_BYTES."""
     found = _entries_from_call(session_id, tool_use_id)
-    if found is None:
-        return None
-    entries, start = found
+    return None if found is None else _parts_back(*found, budget)
+
+
+def transcript_until(session_id: str, at: str, budget: int) -> list[dict[str, str]] | None:
+    """The session's transcript up to the time `at` (ISO UTC), oldest first, in the parts and budget of
+    transcript_before. A session waiting at a permission dialog writes the dialog's call only once the dialog is
+    answered, so this is what led up to a dialog (SPEC PERM-3). None when the transcript's last
+    INSTRUCTION_SEARCH_BYTES hold nothing from before `at`."""
+    found = _entries_until(session_id, at)
+    return None if found is None else _parts_back(*found, budget)
+
+
+def _parts_back(entries: list[Any], start: int, budget: int) -> list[dict[str, str]]:
+    """The parts of `entries` (newest first) from `start` back, oldest first, as transcript_before describes."""
     parts: list[dict[str, str]] = []
     used = 0
     instructed = False
@@ -541,6 +620,26 @@ def _entries_from_call(session_id: str, tool_use_id: str) -> tuple[list[Any], in
         size *= 4
 
 
+def _entries_until(session_id: str, at: str) -> tuple[list[Any], int] | None:
+    """The transcript's last entries, newest first, and the index of the newest one written by `at` (ISO UTC); it
+    reads further back, up to INSTRUCTION_SEARCH_BYTES, until it finds one. None when it does not."""
+    size = TRANSCRIPT_EXPLAIN_BYTES
+    while True:
+        entries = _tail_entries(session_id, size)
+        start = next(
+            (
+                index for index, entry in enumerate(entries)
+                if isinstance(entry, dict) and entry.get("timestamp") and _text(entry["timestamp"])[:19] + "Z" <= at
+            ),
+            None,
+        )
+        if start is not None:
+            return entries, start
+        if size >= INSTRUCTION_SEARCH_BYTES:
+            return None
+        size *= 4
+
+
 SKILL_BASE = "Base directory for this skill: "
 
 
@@ -557,10 +656,10 @@ def _skill_loads(entry: Any) -> tuple[bool, list[tuple[str, str]]]:
         texts = [content] if isinstance(content, str) else [
             block["text"] for block in content or [] if isinstance(block, dict) and isinstance(block.get("text"), str)
         ]
-    elif entry.get("type") == "attachment" and isinstance(entry.get("attachment"), dict):
-        if entry["attachment"].get("type") == "invoked_skills":
-            texts = [_text(skill.get("content")) for skill in entry["attachment"].get("skills") or []]
-            carried = True
+    elif (entry.get("type") == "attachment" and isinstance(entry.get("attachment"), dict)
+          and entry["attachment"].get("type") == "invoked_skills"):
+        texts = [_text(skill.get("content")) for skill in entry["attachment"].get("skills") or []]
+        carried = True
     return carried, [
         (text[len(SKILL_BASE):].split("\n", 1)[0].strip(), text) for text in texts if text.startswith(SKILL_BASE)
     ]
@@ -663,13 +762,20 @@ def turn_ended(session_id: str) -> bool:
 class LimitStop:
     at: str  # ISO time of the turn that ended on the limit
     resets: datetime | None  # when the limit ends, as the stop's text says; None when the text names no time
+    cooldown_stops: int  # consecutive model cooldown or plain rate-limit stops, capped at four; zero for a quota reset
 
 
-# "You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "You've hit your session limit · resets 3:40pm (UTC)"
+# "You've hit your weekly limit · resets Jan 15, 10am (UTC)", "You've hit your session limit · resets 10:00am (UTC)"
 RESETS = re.compile(
     r"resets (?:(?P<month>[A-Z][a-z]{2}) (?P<day>\d{1,2}), )?(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?P<half>am|pm)"
     r" \((?P<zone>[^)]+)\)"
 )
+# The error names a cooldown on the model, with no end of a quota window.
+COOLDOWN = re.compile(r"All credentials for model (?P<model>\S+) are cooling down", re.IGNORECASE)
+# A short account rate limit that names no model and no end; it is retried like a cooldown.
+RATE_LIMITED = re.compile(r"would exceed your account's rate limit", re.IGNORECASE)
+COOLDOWN_STREAK_CAP = 4
+
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
@@ -683,6 +789,7 @@ class Usage:
     """What the end of a transcript says about Claude's usage."""
     stop: LimitStop | None  # the last turn, when it ended on the usage limit
     answer: tuple[datetime, bool] | None  # Claude's last answer and whether it went through
+    model: str  # last real model, or the model named by a synthetic model cooldown error
 
 
 # transcript_usage's answer for each session: (transcript, its size, its modification time in ns, answer). Every
@@ -697,9 +804,9 @@ def transcript_usage(session_id: str) -> Usage:
         found = [(path, path.stat()) for path in PROJECTS_DIR.glob(f"*/{session_id}.jsonl")]
     except OSError as exc:
         log.error("could not read the transcript of session %s: %s", session_id, exc)
-        return Usage(stop=None, answer=None)
+        return Usage(stop=None, answer=None, model="")
     if not found:
-        return Usage(stop=None, answer=None)
+        return Usage(stop=None, answer=None, model="")
     path, stat = max(found, key=lambda pair: pair[1].st_mtime_ns)
     key = (str(path), stat.st_size, stat.st_mtime_ns)
     kept = _usages.get(session_id)
@@ -707,8 +814,20 @@ def transcript_usage(session_id: str) -> Usage:
         return kept[3]
     entries = _read_tail(path, TRANSCRIPT_TAIL_BYTES)
     if entries is None:
-        return Usage(stop=None, answer=None)
-    found_usage = Usage(stop=_limit_stop_of(entries), answer=_answer_of(entries))
+        return Usage(stop=None, answer=None, model="")
+    stop = _limit_stop_of(entries)
+    # A long user prompt can push earlier cooldown errors outside the initial tail. Read far enough to
+    # establish the consecutive failures, or reach the cap, so a restart preserves the retry interval.
+    size = TRANSCRIPT_TAIL_BYTES
+    while stop is not None and 0 < stop.cooldown_stops < COOLDOWN_STREAK_CAP and size < stat.st_size:
+        if _cooldown_streak(entries)[1]:
+            break
+        size *= 4
+        entries = _read_tail(path, size)
+        if entries is None:
+            return Usage(stop=None, answer=None, model="")
+        stop = _limit_stop_of(entries)
+    found_usage = Usage(stop=stop, answer=_answer_of(entries), model=_model_of(entries))
     _usages[session_id] = (*key, found_usage)
     return found_usage
 
@@ -717,7 +836,7 @@ def limit_stop(session_id: str) -> LimitStop | None:
     """The session's last turn when it ended on Claude's usage limit, else None.
 
     Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
-    the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
+    the terminal shows: "You've hit your weekly limit · resets Jan 15, 10am (UTC)".
     """
     return transcript_usage(session_id).stop
 
@@ -740,8 +859,36 @@ def _limit_stop_of(entries: list[Any]) -> LimitStop | None:
                 content, list
             ) else ""
             stopped = _parse_iso(at)
-            return LimitStop(at=at, resets=limit_resets(words, stopped) if stopped else None)
+            retried = COOLDOWN.search(words) or RATE_LIMITED.search(words)
+            cooldown_stops = _cooldown_streak(entries)[0] if retried else 0
+            return LimitStop(at=at, resets=limit_resets(words, stopped) if stopped else None,
+                             cooldown_stops=cooldown_stops)
     return None
+
+
+def _cooldown_streak(entries: list[Any]) -> tuple[int, bool]:
+    """Distinct failures of the latest cooling model, and of the account's plain rate limit, which names no model;
+    and whether a success or the cap ends the search. Before any cooldown names a model, any model's success ends
+    it."""
+    stops: set[str] = set()
+    model = ""
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("type") != "assistant":
+            continue
+        words = _assistant_text(entry)[1]
+        cooldown = COOLDOWN.search(words)
+        if entry.get("error") == "rate_limit" and (cooldown is not None or RATE_LIMITED.search(words)):
+            if cooldown is not None and not model:
+                model = cooldown["model"]
+            if cooldown is None or cooldown["model"] == model:
+                stops.add(_text(entry.get("timestamp")))
+                if len(stops) == COOLDOWN_STREAK_CAP:
+                    return len(stops), True
+        message = entry.get("message")
+        answered = _text(message.get("model")) if entry.get("error") is None and isinstance(message, dict) else ""
+        if answered and (answered == model or not model and answered != SYNTHETIC_MODEL):
+            return len(stops), True
+    return len(stops), False
 
 
 def _answer_of(entries: list[Any]) -> tuple[datetime, bool] | None:
@@ -765,13 +912,54 @@ def login_stop(session_id: str) -> datetime | None:
     """When the session's last turn ended on "Login expired", else None (SPEC UI-40).
 
     With the account signed out, Claude Code ends the turn with an assistant entry marked
-    `"error": "authentication_failed"`, its text "Login expired · Please run /login".
+    `"error": "authentication_failed"`, its text "Login expired · Please run /login". A key refused by an
+    API server, such as "Please run /login · API Error: 401 {"error":"Invalid API key"}", carries the same
+    mark; a new sign-in cannot fix it, so it is no login stop.
     """
     for entry in _tail_entries(session_id, LOGIN_STOP_TAIL_BYTES):
         if isinstance(entry, dict) and entry.get("type") == "assistant":
-            if entry.get("error") != "authentication_failed":
+            if entry.get("error") != "authentication_failed" or "Login expired" not in _assistant_text(entry)[1]:
                 return None
             return _parse_iso(_text(entry.get("timestamp")))
+    return None
+
+
+@dataclass(frozen=True)
+class ErrorStop:
+    """A turn that ended on an API error other than the usage limit or a sign-out (SPEC SWEEP-30)."""
+    at: datetime  # when Claude Code wrote the error
+    kind: str  # Claude Code's name for it, such as "unknown" or "invalid_request"
+    text: str  # the error as the terminal shows it
+    answered: datetime | None  # the session's last answer that went through before the error, if the tail has one
+
+
+def error_stop(session_id: str) -> ErrorStop | None:
+    """The session's last turn when it ended on an API error that limit_stop and login_stop leave to others, else None.
+
+    Claude Code ends such a turn with an assistant entry of its own, marked `"isApiErrorMessage": true`, model
+    "<synthetic>", its text the error: "API Error: 400 Claude Code 2.1.280 does not support this model; …".
+    """
+    # The newest assistant entry is near the end; the answer before an error can sit behind long tool results.
+    for size in (LOGIN_STOP_TAIL_BYTES, TRANSCRIPT_TAIL_BYTES):
+        entries = [entry for entry in _tail_entries(session_id, size)
+                   if isinstance(entry, dict) and entry.get("type") == "assistant"]
+        if not entries:
+            continue
+        last = entries[0]
+        text = _assistant_text(last)[1]
+        if last.get("isApiErrorMessage") is not True or last.get("error") == "rate_limit" or (
+                last.get("error") == "authentication_failed" and "Login expired" in text):
+            return None
+        # Claude Code writes UTC times; one without a zone cannot be compared with them.
+        at = _parse_iso(_text(last.get("timestamp")))
+        if at is None or at.tzinfo is None:
+            return None
+        answered = next((when for entry in entries[1:] if entry.get("error") is None
+                         and isinstance(entry.get("message"), dict) and entry["message"].get("model") != SYNTHETIC_MODEL
+                         and (when := _parse_iso(_text(entry.get("timestamp")))) is not None
+                         and when.tzinfo is not None), None)
+        if answered is not None or size == TRANSCRIPT_TAIL_BYTES:
+            return ErrorStop(at=at, kind=_text(last.get("error")), text=text, answered=answered)
     return None
 
 
@@ -781,7 +969,10 @@ _unread_stops: set[str] = set()
 
 def limit_resets(words: str, stopped: datetime) -> datetime | None:
     """When the limit in a stop's text ends: its day and time, or its time on the first day after `stopped` that
-    has it. None, logged, when the text names no time Cockpit can read."""
+    has it. None for a model cooldown or the account's plain rate limit, which are retried; otherwise None, logged,
+    when the text names no time Cockpit can read."""
+    if COOLDOWN.search(words) or RATE_LIMITED.search(words):
+        return None
     found = RESETS.search(words)
     if found is None:
         # Every poll reads the stop again; one line per text is enough.
@@ -900,16 +1091,26 @@ class Move:
     at: str  # ISO time of the move
 
 
+class LookupFailed(subprocess.SubprocessError):
+    """A lookup cannot say whether the session runs, because an account's `claude agents` listing failed;
+    list_sessions logged why."""
+
+
 def list_sessions(
     all_accounts: tuple[Account, ...], moved: dict[str, Move], warnings: list[str]
 ) -> tuple[list[Session], list[str]]:
     """The sessions of every account in use (accounts.in_use), each tagged with its account (merge), and why each
     failed listing failed. A failed listing is logged and named in `warnings`; the other accounts' sessions still
-    list."""
+    list. A listing that timed out is a warning: on a loaded host `claude agents` can take its full 30 s, and the
+    next listing tries again. Any other failure is an error."""
     lists, failed = [], []
     for account in accounts.listed(all_accounts, warnings):
         try:
             lists.append(list_account(account, warnings))
+        except subprocess.TimeoutExpired as exc:
+            log.warning("listing the %s account's Claude sessions timed out: %s", account.name, exc)
+            warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
+            failed.append(str(exc))
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             log.error("listing the %s account's Claude sessions failed: %s", account.name, exc)
             warnings.append(f"Listing the {account.name} account's Claude sessions failed: {exc}")
@@ -955,7 +1156,7 @@ def find_session(
     listed, failed = list_sessions(all_accounts, moved, warnings)
     found = next((session for session in listed if session.session_id == session_id), None)
     if failed and (found is None or session_id in moved):
-        raise subprocess.SubprocessError("; ".join(failed))
+        raise LookupFailed("; ".join(failed))
     return next((session for session in with_removed(listed, removed, moved) if session.session_id == session_id), None)
 
 

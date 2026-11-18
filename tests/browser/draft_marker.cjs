@@ -1,26 +1,23 @@
-// A step holding an unsent draft (SPEC NEXT-39, feedback 345, 346, 349, 351): the step shows plainly that words
-// wait in its box. Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a
-// step in Next up and one in the queue:
+// A step holding an unsent draft (SPEC NEXT-39): the step shows plainly that words wait in its box. Checks, at phone
+// and desktop width in the light theme and at desktop width in the dark, on a step in Next up and one in the queue:
 // - no mark and no triangle while the box is empty;
-// - typing shows the draft's mark in the card's head at once: a chip in the box's amber (feedback 354; to-do 389: the
-//   user's amber, not blue), its pencil alone at the end of the item's title, "Unsent draft" in its tooltip and
-//   accessible name (to-do 474); the box has
-//   no "Not sent yet" line (feedback 352) and, as the step has a session, no picker of where the words go, Send
-//   going to that session (feedback 353);
+// - typing shows the draft's mark in the card's head at once: a chip in the box's amber, its pencil alone at the end of
+//   the item's title, "Unsent draft" in its tooltip and accessible name; the box has no "Not sent yet" line and, as the
+//   step has a session, no picker of where the words go, Send going to that session;
 // - beside Updated and a running timer the mark overlaps nothing and stays in the card;
-// - the whole box holding the draft is amber, clearly unlike the card and an empty box, while typing and away from
-//   it, and its words keep the text colour and weight (feedback 346: no blue text);
-// - the whole card has a small amber triangle in its top right corner, painted on screen and covering no control,
-//   also while its reply box is out of view (feedback 351);
+// - the whole box holding the draft is amber, clearly unlike the card and an empty box, while typing and away from it,
+//   and its words keep the text colour and weight;
+// - the whole card has a small amber triangle in its top right corner, painted on screen and covering no control, also
+//   while its reply box is out of view;
 // - after a reload the mark is there again;
-// - a collapsed queue row whose step holds a draft shows "Draft" and the triangle; opened, its box is amber and
-//   the row keeps the triangle;
+// - a collapsed queue row whose step holds a draft shows "Draft" and the triangle; opened, its box is amber and the row
+//   keeps the triangle;
 // - emptying the box takes the mark, the colour and the triangle away;
 // - no page errors.
 // Saves a screenshot of the Next up card per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about half a minute.
 //
 // Usage, from the checkout: node tests/browser/draft_marker.cjs
@@ -29,13 +26,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -63,9 +59,9 @@ async function main() {
     const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
       body === undefined ? undefined : JSON.stringify(body));
 
-    // The copied database's open steps are snoozed, so this run's steps are Next up and the queue's first.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's steps are Next up and the queue's first.
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const put = async (slug, title, score) => {
       const key = `note:${slug}-${run}`;
@@ -75,7 +71,7 @@ async function main() {
       });
       return answer.step.id;
     };
-    const first = await put("draft-first", "Pick the pilot", 100);
+    const first = await put("draft-first", "Pick the reminder time", 100);
     const second = await put("draft-second", "Merge the fix", 90);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -89,9 +85,9 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${first}"]`).first();
-      // The first drawing can take a while on a busy devbox.
+      // The first drawing can take a while on a busy host.
       await card.waitFor({ timeout: 30e3 });
-      // The mark ends the task's title: Next up's heading (to-do 474).
+      // The mark ends the task's title: Next up's heading.
       const mark = card.locator(".task-heading > .draft-mark");
       const box = card.locator(`textarea[data-key="msg:step:${first}"]`);
 
@@ -99,7 +95,7 @@ async function main() {
         (await mark.count()) === 1 && await mark.isHidden() && await cornerLook(page, card) === null, `${await mark.count()} marks`);
       const empty = await boxLook(box);
       await box.click();
-      await page.keyboard.type("A call per pair would be 2 M calls");
+      await page.keyboard.type("Keep completed tasks out of the shared list export");
       const shape = await mark.evaluate((el) => ({
         seen: el.checkVisibility(),
         endsTitle: el.previousElementSibling?.matches(".task-heading-text, .chip.cockpit") === true,
@@ -134,8 +130,8 @@ async function main() {
       });
       check(`${at}: beside Updated and a running timer the mark overlaps nothing and stays in the card`,
         crowded.overlaps === 0 && crowded.inside && await clearOfLabel(), JSON.stringify(crowded));
-      // The box holds no "Not sent yet" line (feedback 352) and, as the step has a session, no picker of where the
-      // words go (feedback 353): Send goes to the step's own session.
+      // The box holds no "Not sent yet" line  and, as the step has a session, no picker of where the
+      // words go: Send goes to the step's own session.
       const lines = await card.locator(".composer").evaluate((el) => ({
         notSent: el.textContent.includes("Not sent yet"),
         // Words straight in the box, outside its parts (a stray "false").
@@ -147,7 +143,7 @@ async function main() {
       check(`${at}: the box has no Not sent yet line and no picker, and Send goes to the step's session`,
         !lines.notSent && !lines.stray.length && lines.pickers === 0 && /^Send: the session/.test(lines.send), JSON.stringify(lines));
       // The whole box is amber while typing and away from it, unlike the card's and an empty box's fill and with an amber left bar,
-      // with no triangle of its own; its words keep the text's look (feedback 346, 349, 351).
+      // with no triangle of its own; its words keep the text's look.
       const plain = (look) => Boolean(look) && distance(look.text, empty.text) < 2 && look.weight === empty.weight && look.same;
       // The amber fill is the pale wash of the user's own messages, so the amber left bar carries the mark with it.
       const marked = (look) => plain(look) && distance(look.bg, look.card) >= 15 && distance(look.bg, empty.bg) >= 15
@@ -160,7 +156,7 @@ async function main() {
       await page.evaluate(() => document.activeElement && document.activeElement.blur());
       const away = await boxLook(box);
       check(`${at}: away from the box, it stays amber`, marked(away), JSON.stringify({ empty, away }));
-      // The Unsent draft chip is the same amber box: the box's fill, a frame, and amber words (feedback 354).
+      // The Unsent draft chip is the same amber box: the box's fill, a frame, and amber words.
       // The frame shows against the fill, and the words are amber and readable on it (4.5:1).
       const sameAmber = (look) => Boolean(look) && distance(look.bg, away.bg) < 2 && Boolean(look.frame) && look.width >= 1
         && distance(look.frame, look.bg) >= 25 && look.text[0] - look.text[2] >= 60 && contrast(look.text, look.bg) >= 4.5;
@@ -204,7 +200,7 @@ async function main() {
         plain(rowLook) && distance(rowLook.bg, away.bg) < 2 && !rowLook.ownCorner && amberCorner(openCorner),
         JSON.stringify({ rowLook, openCorner, away }));
       // With a new session picked for this box before (a choice kept from the picker), Send still goes to the
-      // step's own session (feedback 353). The triangle leaves with the words, and comes back with them when
+      // step's own session. The triangle leaves with the words, and comes back with them when
       // Cockpit refuses the reply.
       // Cockpit holds the reply until the test has looked at the row, then refuses it.
       let handed = null;
@@ -307,9 +303,9 @@ function boxLook(area) {
       text: over([drawn[0].color]),
       weight: drawn[0].fontWeight,
       same: drawn.every((style) => style.color === drawn[0].color && style.fontWeight === drawn[0].fontWeight),
-      // The triangle belongs on the card, not the box (feedback 351).
+      // The triangle belongs on the card, not the box.
       ownCorner: getComputedStyle(box, "::after").content !== "none",
-      // The 3 px bar in the user's amber down its left edge, as on the user's own latest message (to-do 389).
+      // The 3 px bar in the user's amber down its left edge, as on the user's own latest message.
       bar: ((shadow) => shadow ? over([shadow[1]]) : null)(getComputedStyle(box).boxShadow.match(/^((?:rgba?|oklch|color)\([^)]*\)) 3px 0px 0px 0px inset/)),
     };
   }), Boolean);

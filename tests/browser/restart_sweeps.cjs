@@ -1,9 +1,8 @@
-// Stopped sweeps and feedback mode (feedback 364, SPEC SWEEP-11 and FEEDBACK-7): on a copy of the live database
-// with the state saying sweeps stopped, the Cockpit page's rail says so above its readouts, with Restart sweeps (step
-// 1093), and /classic shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
+// Stopped sweeps and feedback mode: on a synthetic database
+// with the state saying sweeps stopped, the Cockpit page's rail says so above its readouts, with Restart sweeps, and /classic shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
 // click picks a banner's words, the button, and an element no pickable part holds.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/restart_sweeps.cjs
@@ -12,13 +11,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = process.env.BROWSER_EXECUTABLE || path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -40,15 +38,15 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
-    // The state says sweeps stopped at 03:10, and carries one warning banner, until Restart sweeps is pressed.
+    // The state says sweeps stopped at 10:00 UTC, and carries one warning banner, until Restart sweeps is pressed.
     let paused = true;
     let resumed = 0;
     await context.route("**/api/state**", async (route) => {
-      const response = await route.fetch();
-      const state = await response.json();
-      state.sweeps_paused = paused ? { at: "2026-10-30T03:10:00Z", away_since: "2026-10-30T01:10:00Z" } : null;
+      const full = await fullState(route);
+      const state = await full.response.json();
+      state.sweeps_paused = paused ? { at: "2026-01-15T10:00:00Z", away_since: "2026-01-15T08:00:00Z" } : null;
       state.warnings = ["A warning the server sends"];
-      await route.fulfill({ response, json: state });
+      await route.fulfill({ ...full, json: state });
     });
     await context.route("**/api/sweeps/resume", async (route) => {
       resumed += 1;
@@ -62,14 +60,13 @@ async function main() {
     page.on("pageerror", (error) => errors.push(error.message));
 
     await page.goto(`${info.origin}/`);
-    // The first state takes a few seconds on the copy of the live database.
+    // The first state takes a few seconds on the synthetic database.
     await page.locator(".sidebar-groups").waitFor({ timeout: 30000 });
     const rail = await page.evaluate(() => ["update", "sweep-status"].map((id) => {
       const el = document.getElementById(id);
       return { id, inRail: Boolean(el.closest(".rail")), shown: Boolean(el.getClientRects().length) };
     }));
     check("on the Cockpit page the rail shows no Update or sweep menu", rail.every((one) => !one.inRail && !one.shown), JSON.stringify(rail));
-    // Step 1093, 4 Nov: "a notification above the current bottom left indicators, that sweeping was paused".
     const notice = page.locator("#sweeps-paused");
     await notice.waitFor({ timeout: 30000 });
     const noticePlace = await notice.evaluate((el) => {
@@ -114,7 +111,7 @@ async function main() {
     await page.evaluate(() => {
       const section = document.createElement("section");
       section.className = "loose-section";
-      Object.assign(section.style, { position: "fixed", left: "560px", top: "360px", padding: "24px", zIndex: 5 });
+      Object.assign(section.style, { position: "fixed", left: "820px", top: "360px", padding: "24px", zIndex: 5 });
       const box = document.createElement("div");
       box.className = "loose-box";
       // Through the style object: the page's content policy drops style attributes.

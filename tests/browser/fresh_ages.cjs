@@ -1,15 +1,14 @@
-// A history entry's age shows how fresh it is (SPEC VIEW-19; feedback 318: "make the background very green if it
-// is just a few minutes up to just a little green if around an hour, in logarithmic scale"). Checks, on a step
-// the user handed off and its session gave back, in the light and dark looks at 1440 and 390 px:
+// A history entry's age shows how fresh it is (SPEC VIEW-19). Checks, on a step the user handed off and its session
+// gave back, in the light and dark looks at 1440 and 390 px:
 // - the current entry's age, a moment old, sits on strong green, as does one a minute ahead of the browser's clock;
 // - ages of 1, 5, 20 and 59 minutes fade step by step, and one of 61 minutes has no green;
 // - every age reads on its green at 4.5:1 or more, and each green stays inside the history;
-// - as time passes the age's words and green follow without a redraw (an age moved to 90 minutes ago loses its
-//   green within two seconds);
+// - as time passes the age's words and green follow without a redraw (an age moved to 90 minutes ago loses its green
+//   within two seconds);
 // - there is no sideways scroll, and there are no page errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
 // Usage, from the checkout: node tests/browser/fresh_ages.cjs [screenshot folder]
@@ -18,13 +17,12 @@
 
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -63,10 +61,10 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     const key = `note:fresh-ages-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Fresh ages test", priority: "urgent", sessions: [SESSION_B] });

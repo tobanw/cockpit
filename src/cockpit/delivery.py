@@ -3,7 +3,7 @@
 A live session (its process runs) gets the text over its messaging socket: an
 idle session starts a turn, a busy one reads it between tool calls. A stopped
 session is resumed in the background with the text as its prompt. A new
-session is started in the background in the chosen checkout, on Opus at
+session is started in the background in the chosen checkout, on Opus 5.5 at
 NEW_SESSION_EFFORT. A session whose options say RETIRED_EFFORT moves to
 NEW_SESSION_EFFORT before Cockpit gives it a turn, once nothing runs in it
 (Deliverer._lower_effort).
@@ -63,12 +63,23 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, limits, moves, patterns, rank, removals
+from cockpit import accounts, config, db, limits, moves, parts, patterns, rank, removals
 from cockpit.codex_agent import CodexAgent, CodexError
+from cockpit.codex_worker import WorkerClient
 from cockpit.config import Account, user_name
-from cockpit.sessions import COCKPIT_BATCH_SEPARATOR, Session, claude_command, last_model, turn_ended
+from cockpit.sessions import (
+    COCKPIT_BATCH_SEPARATOR,
+    LookupFailed,
+    Session,
+    claude_command,
+    last_model,
+    prefixed,
+    turn_ended,
+)
 from cockpit.store import (
     ARCHIVE_PENDING,
+    SWEEP_SESSION_NAMES,
+    WORKING_LIMIT,
     Conflict,
     Invalid,
     NotFound,
@@ -79,16 +90,19 @@ from cockpit.store import (
     end_archive,
     from_ask,
     stop_refusal,
+    working_sessions,
 )
 
 log = logging.getLogger(__name__)
 
 SOCKET_TIMEOUT_SECONDS = 5
 COMMAND_TIMEOUT_SECONDS = 60
-# After a resume the session's process shows up in the listing within seconds;
-# the lock is held until then so a quick second message is written to the
-# socket instead of resuming again (which would start a copy).
-RESUME_SETTLE_SECONDS = 30
+# After a resume the session's process shows up in the listing; the lock is held
+# until then so a quick second message is written to the socket instead of
+# resuming again (which would start a copy). On a loaded host a `claude agents`
+# listing can run to its timeout and a resumed session shows late, so the wait
+# covers several listings.
+RESUME_SETTLE_SECONDS = 180
 # A stopped process leaves the listing's pid empty within seconds; a restart
 # resumes the session only after that, or Claude would start a copy.
 STOP_SETTLE_SECONDS = 30
@@ -96,48 +110,42 @@ STOP_SETTLE_SECONDS = 30
 # listing shows no process, and a resume then starts a copy; the resume waits this long.
 STOP_GRACE_SECONDS = 5
 # When Cockpit stops, such as for a deploy's restart, it waits this long at most for the deliveries under way, so a
-# Run's result or an agent's message is not cut off mid-send (SPEC MSG-5). Below systemd's 90 s stop timeout.
+# Run's result or an agent's message is not cut off mid-send (SPEC MSG-5). Below systemd's 90 s stop timeout. A
+# resume's wait for its process can outlast it on a loaded host; Claude has the message by then, the restart marks
+# it uncertain (mark_interrupted), and store.confirm_uncertain finds it in the session's transcript.
 DRAIN_SECONDS = 75
 RESUME_POLL_SECONDS = 1.0
 # A new session can take a moment to appear in `claude agents`; Cockpit looks for
-# it this long, as long as it waits for a resumed process. A session not found by
+# it this long. A session not found by
 # then is not linked to its item; the item shows as a warning instead
 # (store.unlinked_warnings).
 NEW_SESSION_LOOKUP_SECONDS = 30
 NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
-# A session Cockpit starts does the work and checks that it works before it
-# calls a step ready, so it runs the strongest model. It runs at high effort,
-# not extra-high: a week's trial (2026-10-11 to 2026-10-17, step 238 of item 133)
-# found get-ready requests cheaper at high and steps no harder to understand.
-# The user's own settings (~/.claude/settings.json) were at high on 2026-10-12.
+# A session Cockpit starts does the work and checks that it works before it calls a step ready, so it runs the
+# strongest model, at high effort.
 NEW_SESSION_MODEL = config.MAIN_MODEL
 NEW_SESSION_EFFORT = "high"
-# A background session keeps the options it started with, so on 2026-10-12, 12 of 22 live sessions, all started
-# before the trial, still ran at extra-high. The user, on step 258 of item 130 (2026-10-13): "Yes to changing effort".
-# A resume cannot pass --effort (Claude then starts a copy), so Cockpit resumes the session with the command
-# `/effort NEW_SESSION_EFFORT`, which Claude Code runs without calling the model and saves in the session's options.
-# Change the two together.
+# A background session keeps the options it started with. A resume cannot pass --effort (Claude then starts a copy), so
+# Cockpit resumes the session with the command `/effort NEW_SESSION_EFFORT`, which Claude Code runs without calling the
+# model and saves in the session's options. Change the two together.
 RETIRED_EFFORT = "xhigh"
-# How long a message of the user's waits for its session's turn to end before it goes as Send now does: the user,
-# 2026-10-07, on whether to interrupt a session once a note waited 15 min: "Do what makes sense".
 WAIT_LIMIT = timedelta(minutes=15)
 # How long Cockpit waits for a session's turn on its archive message to end before it leaves the
 # session running (SPEC SESSION-4).
 ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
-# Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (stop_refusal;
-# an open step to it needs no process, since the user's answer resumes it), once it has been idle IDLE_STOP_AFTER
-# (SPEC SESSION-15). Claude keeps its conversation, and the prompt cache is gone after an hour either way, so the
-# stop costs no tokens; it frees the 300 to 450 MB the process holds, and the next message resumes it on the current
-# Claude Code. The user, on step 320 of item 43 (2026-10-16): "I don't want sessions there forever. But for
-# historical reasons I do want the logs or so there. [...] I don't want them to consume any more tokens. I don't mind
-# either way you decide."; on step 396 (2026-10-19, feedback 252): "check that the cockpit doesn't overdo memory".
+# Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (stop_refusal; an
+# open step to it needs no process, since the user's answer resumes it), once it has been idle IDLE_STOP_AFTER (SPEC
+# SESSION-15). Claude keeps its conversation, and the prompt cache is gone after an hour either way, so the stop costs
+# no tokens; it frees process memory, and the next message resumes it on the current Claude Code.
 IDLE_STOP_AFTER = timedelta(hours=1)
-# While less than LOW_MEMORY_SHARE of the devbox's memory is available, an idle session stops after
-# IDLE_STOP_AFTER_LOW_MEMORY instead: on 2026-10-20 the kernel killed processes for memory 4 times in 6 hours and
-# Claude Code stopped a Final Judge test, with 20 sessions of 300 to 450 MB each running. A session resumed within the
-# hour may then write its prompt cache again; that costs less than work the kernel kills.
+# While less than LOW_MEMORY_SHARE of the machine's memory is available, an idle session stops after
+# IDLE_STOP_AFTER_LOW_MEMORY instead. A session resumed within the hour may then write its prompt cache again; that
+# costs less than work the kernel kills.
 LOW_MEMORY_SHARE = 0.3
 IDLE_STOP_AFTER_LOW_MEMORY = timedelta(minutes=15)
+# A delivery that started a session's work holds its place this long after it ends, or until the listing shows the
+# session at work: a resumed or new session takes a moment to show as working.
+PLACE_SECONDS = 120
 # Told to a session Cockpit stopped before its turn was over, after the user's message.
 CUT_SHORT = (
     "Cockpit stopped this session before your turn was over, to give you this message. Your background commands,"
@@ -161,6 +169,8 @@ Lookup = Callable[[str], Session | None]
 ShortIdLookup = Callable[[Account, str], str | None]
 # The account a new session goes to, and why in words (accounts.pick).
 Pick = Callable[[], tuple[Account, str]]
+# Every session of every provider, as the page lists them; may be a few seconds old.
+Listed = Callable[[], list[Session]]
 
 
 class DeliveryError(Exception):
@@ -173,6 +183,10 @@ class ListingFailed(DeliveryError):
 
 class Waiting(Exception):
     """The user's message waits for the live session's turn to end; nothing was sent (SPEC MSG-3)."""
+
+
+class AtCapacity(Exception):
+    """WORKING_LIMIT sessions work already, so the message waits for a place; nothing was sent (SPEC SESSION-23)."""
 
 
 def uncertain(what: str) -> DeliveryError:
@@ -188,16 +202,6 @@ def run_command(account: Account, args: list[str], cwd: Path) -> subprocess.Comp
         claude_command(account, args), cwd=cwd, capture_output=True, text=True, input=prompt,
         timeout=COMMAND_TIMEOUT_SECONDS, check=False,
     )
-
-
-def prefixed(author: str, text: str) -> str:
-    # Agent names are [a-z0-9-], so no agent can produce the user's first line, and
-    # create_message refuses agent text holding a line like it.
-    if author == "user":
-        return f"Message from {user_name()} via Cockpit:\n\n{text}"
-    if author == "cockpit":
-        return f"Message from Cockpit itself (automatic, not from {user_name()} or an agent):\n\n{text}"
-    return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not {user_name()}):\n\n{text}"
 
 
 def reply_line(message: dict[str, Any]) -> str:
@@ -217,6 +221,11 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     it that looks like a sender header is marked (`defused`): it cannot pass for the user's or Cockpit's.
     """
     text = prefixed(message["author"], message["text"])
+    if message["images"]:
+        # The images the user sent with the words (SPEC MSG-18), on the message's task.
+        ids = ", ".join(map(str, message["images"]))
+        text += (f"\n\n{user_name()} sent {'this image' if len(message['images']) == 1 else 'these images'} with the"
+                 f" message: {ids}. Save each with `cockpit image get ID --out FILE`, then open the file to see it.")
     if message["from_session"] is not None:
         text += "\n\n" + reply_line(message)
     # A message that starts a session (`new_cwd`) is its first prompt until delivered, also on a retry after
@@ -286,8 +295,6 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             ),
         ]
         if rank.finishing(step):
-            # SPEC NEXT-37, feedback 329: a session closed finish step 676 with its reply only in the note, and the
-            # step came back reading as before.
             lines += [
                 f"This is the item's finish step: only {user_name()} closes the task.",
                 (
@@ -316,12 +323,9 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
                 ),
             ]
             if message["author"] == "user":
-                # Step 724: 14 of 36 rewrites after the user's questions (22-27 Oct) answered a narrower question,
-                # changed the ask or lost the context, and the reader check saw only the step. Cockpit's own Run
-                # and Allow hand-offs carry no message of the user's to check against.
                 lines.append(
-                    f"Before you put a rewrite, run the reader check with {user_name()}'s message and the step as"
-                    f" {user_name()} saw it (the cockpit skill, \"One reader check\")."
+                    f"Before you put a rewrite, check it against {user_name()}'s message and the step as"
+                    f" {user_name()} saw it. Make sure the revised step answers the message and explains the next action."
                 )
     elif step["status"] != "open":
         lines += ["", f"The step is {step['status']} now."]
@@ -376,19 +380,17 @@ def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
 
     `claude --bg` refuses ("Workspace not trusted") in a git checkout without a trusted entry of its own:
     Claude Code looks for trust from the start folder up to the nearest git checkout and in the main
-    checkout of a worktree, never above a checkout. So a checkout (a folder in the checkouts directory
-    with a `.git`) gets an entry when it has none, and its entry set trusted when it says untrusted. A
-    folder there that is no git checkout, and the checkouts directory itself, take the directory's trust,
-    which each account's state holds apart: the work account's had none on 2026-10-19, so every new
-    session in ~/dev/keeper failed there. The user asked for starts to always work (MSG-4, 2026-10-05).
-    A directory outside the checkouts directory is left alone.
-    """
+    checkout of a worktree, never above a checkout. So a checkout (the folder with a `.git` nearest above
+    `cwd` inside the checkouts directory, at any depth, as a project's own checkout may be) gets an entry
+    when it has none, and its entry set trusted when it says untrusted. A folder there inside no git
+    checkout, and the checkouts directory itself, take the directory's trust, which is recorded separately in
+    each account's state. A directory outside the checkouts folder stays unchanged."""
     try:
         parts = cwd.resolve().relative_to(checkouts_dir.resolve()).parts
     except ValueError:
         return
-    in_git = bool(parts) and (checkouts_dir / parts[0] / ".git").exists()
-    checkout = str(checkouts_dir / parts[0]) if in_git else str(checkouts_dir)
+    folders = [checkouts_dir.joinpath(*parts[:depth]) for depth in range(len(parts), 0, -1)]
+    checkout = str(next((folder for folder in folders if (folder / ".git").exists()), checkouts_dir))
     with TRUST_LOCK:
         state = json.loads(claude_state.read_text())
         projects = state.setdefault("projects", {})
@@ -447,6 +449,15 @@ class Sent:
     detail: str
 
 
+@dataclass(eq=False)
+class Place:
+    """One of the WORKING_LIMIT places, held by a delivery that starts a session's work until the listing shows that
+    session at work (SPEC SESSION-23)."""
+
+    session_id: str | None  # None for a new session whose UUID is not known
+    sent_at: float | None  # time.monotonic() when the delivery ended; None while it is under way
+
+
 @dataclass
 class Deliverer:
     db_path: Path
@@ -456,7 +467,8 @@ class Deliverer:
     lookup: Lookup
     short_id_to_uuid: ShortIdLookup
     pick: Pick
-    codex: CodexAgent | None = None
+    listed: Listed
+    codex: CodexAgent | WorkerClient | None = None
     default_provider: str = "claude"
     enabled_providers: tuple[str, ...] = ("claude",)
 
@@ -465,6 +477,8 @@ class Deliverer:
         self._locks_guard = threading.Lock()
         self._sending = 0
         self._sends_done = threading.Condition()
+        self._places: list[Place] = []
+        self._places_guard = threading.Lock()
 
     def _lock(self, key: str) -> threading.Lock:
         with self._locks_guard:
@@ -484,7 +498,7 @@ class Deliverer:
 
     def send(self, message_id: int) -> None:
         """Deliver one queued message and record the outcome; safe to run in a thread."""
-        self._send(message_id, restart=False)
+        self._send(message_id, restart=False, past_limit=False)
 
     def start(self, name: str, target: Callable[..., None], *args: Any) -> None:
         """Run `target(*args)` on a thread of its own that `drain` waits for: a send, or work that ends in one, such
@@ -518,7 +532,88 @@ class Deliverer:
     def restart(self, message_id: int) -> None:
         """Stop the live session the message goes to, then deliver the message, which resumes it. For a
         session held at a dialog in its terminal that Cockpit cannot answer (SPEC PERM-8)."""
-        self._send(message_id, restart=True)
+        self._send(message_id, restart=True, past_limit=True)
+
+    def send_past_limit(self, message_id: int) -> None:
+        """Deliver a message that waits for a place among the working sessions without one: the user's Send now on
+        it (SPEC SESSION-23)."""
+        self._send(message_id, restart=False, past_limit=True)
+
+    def places_due(self, conn) -> list[int]:
+        """The messages that waited for a place and go now (SPEC SESSION-23), longest wait first: one for each free
+        place, and each whose delivery starts no session's work any more, since its session works by now or is gone
+        (that delivery then fails and says so)."""
+        with self._places_guard:
+            free = WORKING_LIMIT - self._taken()
+        due: list[int] = []
+        placed: set[str] = set()
+        for message in db.rows(conn.execute(
+            "SELECT * FROM messages WHERE state = 'queued' AND capacity_since IS NOT NULL ORDER BY capacity_since, id"
+        ).fetchall()):
+            session_id = message["session_id"]
+            if session_id in placed or not starts_work(message, self._session(session_id)):
+                due.append(message["id"])
+            elif free > 0:
+                free -= 1
+                due.append(message["id"])
+                if session_id is not None:
+                    placed.add(session_id)
+        return due
+
+    def _session(self, session_id: str | None) -> Session | None:
+        """The session a message goes to, of either provider; None for a message that starts one."""
+        if session_id is None:
+            return None
+        if self.codex is not None and self.codex.owns(session_id):
+            return self.codex.lookup(session_id)
+        return self.lookup(session_id)
+
+    def _taken(self) -> int:
+        """How many of the WORKING_LIMIT places are taken: the sessions the listing shows at work, and the deliveries
+        that started a session's work which it does not show yet. A new session whose UUID Claude did not report
+        counts twice until its place ends after PLACE_SECONDS. The caller holds `_places_guard`."""
+        working = {session.session_id for session in working_sessions(self.listed())}
+        now = time.monotonic()
+        self._places = [
+            place for place in self._places
+            if place.sent_at is None or (now - place.sent_at < PLACE_SECONDS and place.session_id not in working)
+        ]
+        return len(working) + sum(1 for place in self._places if place.session_id not in working)
+
+    def _take_place(self, conn, message: dict, past_limit: bool) -> Place | None:
+        """A place for the delivery of `message`; None when it starts no session's work. A session that still has
+        the place of an earlier delivery keeps that one, counted as under way again. Raises AtCapacity for a message
+        that may wait (`may_wait`) while every place is taken or promised to a message that waits longer."""
+        if not starts_work(message, self._session(message["session_id"])):
+            return None
+        with self._places_guard:
+            taken = self._taken()
+            # The session's lock lets one delivery to it run at a time, so a place it has is of one that ended.
+            session_id = message["session_id"]
+            kept = next((place for place in self._places if place.session_id == session_id), None)
+            if session_id is not None and kept is not None:
+                kept.sent_at = None
+                return kept
+            if not past_limit and may_wait(conn, message) and taken + held_ahead(conn, message) >= WORKING_LIMIT:
+                raise AtCapacity(f"{taken} sessions work, and at most {WORKING_LIMIT} work at once")
+            place = Place(message["session_id"], None)
+            self._places.append(place)
+            return place
+
+    def _deliver_in_place(self, conn, message: dict, text: str, restart: bool, waited: bool, past_limit: bool) -> Sent:
+        """`_deliver`, counted among the working sessions from before it starts (SPEC SESSION-23). A delivery that
+        fails keeps its place for PLACE_SECONDS too: the session may have started all the same."""
+        place = self._take_place(conn, message, past_limit)
+        session_id = None
+        try:
+            sent = self._deliver(message, text, restart, waited)
+            session_id = sent.session_id
+            return sent
+        finally:
+            if place is not None:
+                with self._places_guard:
+                    place.session_id = place.session_id or session_id
+                    place.sent_at = time.monotonic()
 
     def archive(self, archive_id: int) -> None:
         """Stop the session of one of the user's archives (SPEC SESSION-4) whose turn on Cockpit's message is
@@ -536,6 +631,9 @@ class Deliverer:
                 # comes first: when it fails, the archive stays pending for the next poll, as it does when the
                 # session started another turn since the poll found its turn over.
                 session = self.lookup(archive["session_id"])
+                if session is not None and parts.is_standing(session.session_id):
+                    end_archive(conn, archive_id, parts.standing().stop_refusal)
+                    return
                 if session is not None and session.alive and not session.turn_over:
                     return
                 claimed = conn.execute(
@@ -565,8 +663,7 @@ class Deliverer:
     def close(self, session_id: str, reason: str, actor: str) -> dict[str, Any]:
         """Stop a live session the sweeper judged done, unless something in it still runs or waits
         (close_refusal), and record why. Claude keeps its conversation, so a later message resumes it.
-        The user, on step 258 of item 130 (2026-10-13): "sweeper decides if sweeper decides they are done then
-        they should be closed". A session already stopped stays so, and the close is recorded all the same: it
+        A session already stopped stays so, and the close is recorded all the same: it
         ended on purpose, so the usage limit's reset does not wake it (limits.ended_on_purpose). One with an open
         step is refused, as a live one is."""
         conn = db.connect(self.db_path)
@@ -673,6 +770,8 @@ class Deliverer:
         deliver. `waited_since`: for a waiting move Cockpit carries out, the wait's `asked_at`; the move happens
         only while that wait still stands, so one the user replaced or ended meanwhile does nothing. None for an
         ask."""
+        if parts.is_standing(session_id):
+            raise Conflict(parts.standing().keeps)
         try:
             account = config.account(account_name)
         except LookupError as exc:
@@ -736,11 +835,11 @@ class Deliverer:
         finally:
             conn.close()
 
-    def _send(self, message_id: int, restart: bool) -> None:
+    def _send(self, message_id: int, restart: bool, past_limit: bool) -> None:
         with self._sends_done:
             self._sending += 1
         try:
-            self._send_counted(message_id, restart)
+            self._send_counted(message_id, restart, past_limit)
         finally:
             self._sent()
 
@@ -749,7 +848,7 @@ class Deliverer:
             self._sending -= 1
             self._sends_done.notify_all()
 
-    def _send_counted(self, message_id: int, restart: bool) -> None:
+    def _send_counted(self, message_id: int, restart: bool, past_limit: bool) -> None:
         conn = db.connect(self.db_path)
         try:
             message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())
@@ -782,14 +881,24 @@ class Deliverer:
                         raise Waiting("an Ask's question and answer wait for the session's turn to end for good")
                     now = datetime.now(UTC)
                     waited = message["as_prompt"] and any(waited_out(conn, each, now) for each in batch)
-                    sent = self._deliver(message, compose_batch(conn, batch), restart, waited)
+                    sent = self._deliver_in_place(conn, message, compose_batch(conn, batch), restart, waited, past_limit)
                 except Waiting as wait:
                     with db.transaction(conn):
                         conn.executemany(
-                            "UPDATE messages SET state = 'queued', waits_since = COALESCE(waits_since, ?) WHERE id = ?",
+                            "UPDATE messages SET state = 'queued', capacity_since = NULL,"
+                            " waits_since = COALESCE(waits_since, ?) WHERE id = ?",
                             [(db.now_iso(), each) for each in ids],
                         )
                     log.info("message(s) %s wait: %s", ids, wait)
+                    return
+                except AtCapacity as wait:
+                    with db.transaction(conn):
+                        conn.executemany(
+                            "UPDATE messages SET state = 'queued', waits_since = NULL,"
+                            " capacity_since = COALESCE(capacity_since, ?) WHERE id = ?",
+                            [(db.now_iso(), each) for each in ids],
+                        )
+                    log.info("message(s) %s wait for a place: %s", ids, wait)
                     return
                 except Exception as exc:
                     detail = str(exc) if isinstance(exc, DeliveryError) else f"{type(exc).__name__}: {exc}"
@@ -825,15 +934,16 @@ class Deliverer:
             provider = message.get("provider") or self.default_provider
             if provider not in self.enabled_providers:
                 raise DeliveryError(f"{provider} is not enabled in setup.toml")
-            if (message.get("provider") or self.default_provider) == "codex":
+            if provider == "codex":
                 if self.codex is None:
                     raise DeliveryError("Codex is not enabled in setup.toml")
                 options = message["new_options"] or {}
                 offered = config.SESSION_OPTIONS["codex"]
                 try:
-                    sid = self.codex.start(
-                        Path(message["new_cwd"]), message["new_name"], text,
+                    sid = self.codex.start_for_message(
+                        message["id"], Path(message["new_cwd"]), message["new_name"], text,
                         options.get("model") or offered["models"][0][0], options.get("effort") or offered["effort"],
+                        options.get("speed") or "standard",
                     )
                 except CodexError as exc:
                     if exc.session_id is not None:
@@ -847,7 +957,7 @@ class Deliverer:
                             conn.close()
                     raise DeliveryError(str(exc)) from exc
                 return Sent("new", sid, "started a Codex thread")
-            return self._start_new(Path(message["new_cwd"]), message["new_name"], text, message["new_options"] or {})
+            return self._start_new(message["id"], Path(message["new_cwd"]), message["new_name"], text, message["new_options"] or {})
         conn = db.connect(self.db_path)
         try:
             is_codex = conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (message["session_id"],)).fetchone()
@@ -874,6 +984,8 @@ class Deliverer:
         session = self.lookup(message["session_id"])
         if session is None:
             raise DeliveryError(f"No Claude session {message['session_id']} on this machine")
+        if parts.is_standing(session.session_id):
+            return self._to_standing(session, text, parts.standing())
         resumed = "resumed the stopped session in the background"
         lowered = ""
         if restart and session.pid is not None:
@@ -946,8 +1058,8 @@ class Deliverer:
         account = config.account(session.account)
         self.trust(account, Path(session.cwd))
         # No other flags for a listed session: it keeps the options it started with, and a resume that passes any
-        # (--effort did, 2026-10-11) makes Claude start a copy instead of continuing it. A session Cockpit removed has
-        # no job file left, so its resume passes the options it had and continues under its own id (_resume).
+        # makes Claude start a copy instead of continuing it. A session Cockpit removed has no job file left, so its
+        # resume passes the options it had and continues under its own id (_resume).
         output = _run_claude(self.run, account, self._resume(session, text), Path(session.cwd), "claude --bg --resume")
         _refuse_copy(output, session, "this message")
         if not self._wait_for_process(session.session_id):
@@ -955,6 +1067,18 @@ class Deliverer:
                 f"Claude accepted the resume, but the session's process did not show within {RESUME_SETTLE_SECONDS} s"
             )
         return Sent("resume", session.session_id, resumed + lowered)
+
+    def _to_standing(self, session: Session, text: str, standing: parts.Standing) -> Sent:
+        """Write every message over the standing session's socket at once; its supervisor brings it back if down."""
+        if session.pid is None:
+            raise Waiting(standing.not_running.format(name=session.name or standing.unnamed))
+        try:
+            write_to_socket(self.sockets_dir / f"{session.pid}.sock", text)
+        except SocketUnreachable as exc:
+            raise Waiting(standing.socket_unreachable.format(error=exc)) from exc
+        except OSError as exc:
+            raise uncertain(f"writing to the live session (pid {session.pid}) failed: {exc}") from exc
+        return Sent("socket", session.session_id, standing.written.format(pid=session.pid))
 
     def _retired_effort(self, session: Session) -> bool:
         """Whether the session runs at RETIRED_EFFORT without the user having picked it when it started (SPEC
@@ -1016,6 +1140,8 @@ class Deliverer:
 
     def _halt(self, session: Session, cwd: Path) -> Session:
         """Run `claude stop` in `cwd` and wait until the session's process is gone; returns it stopped."""
+        if parts.is_standing(session.session_id):
+            raise DeliveryError(parts.standing().halt_refusal)
         if session.provider == "codex" and self.codex is not None:
             try:
                 self.codex.stop(session.session_id)
@@ -1041,6 +1167,9 @@ class Deliverer:
         while time.monotonic() < deadline:
             try:
                 session = self.lookup(session_id)
+            except LookupFailed as exc:
+                log.warning("looking up session %s after a resume failed: %s", session_id, exc)
+                session = None
             except Exception:
                 log.exception("looking up session %s after a resume failed", session_id)
                 session = None
@@ -1055,7 +1184,7 @@ class Deliverer:
         The parent runs on untouched. The fork's UUID is looked up in that account's list, as for a new session:
         `claude --bg` names its own and ignores `--session-id`. Message `message_id` records the model, effort and
         account the fork starts on as its `new_options`, so the wrong-model warning and `chosen_effort` count the
-        fork as started on them, also for a parent Cockpit did not start (CODEX-162)."""
+        fork as started on them, also for a parent Cockpit did not start."""
         parent = self.lookup(parent_id)
         if parent is None:
             raise DeliveryError(f"No Claude session {parent_id} on this machine to fork")
@@ -1080,10 +1209,12 @@ class Deliverer:
             account, output, lambda short_id: f"forked session {parent.id} as {short_id} in {parent.cwd} on the {account.name} account"
         )
 
-    def _start_new(self, cwd: Path, name: str, text: str, options: dict[str, str | None]) -> Sent:
+    def _start_new(self, message_id: int, cwd: Path, name: str, text: str, options: dict[str, str | None]) -> Sent:
         """Start a background session with the model, effort and account the user picked (`options`, SPEC
         SESSION-22), each left out for the default: NEW_SESSION_MODEL, NEW_SESSION_EFFORT and the account the picker
-        names. The session stays on that account. Its UUID is looked up in that account's list."""
+        names. The session stays on that account. Its UUID is looked up in that account's list. Message `message_id`
+        records the model the session starts on, so the wrong-model warning judges the session by it also after the
+        default changes (SPEC SESSION-20)."""
         account_name = options.get("account")
         if account_name:
             account = config.account(account_name)
@@ -1097,6 +1228,12 @@ class Deliverer:
         model = options.get("model") or NEW_SESSION_MODEL
         effort = options.get("effort") or NEW_SESSION_EFFORT
         args = ["claude", "--bg", "--model", model, "--effort", effort, "--name", name, text]
+        conn = db.connect(self.db_path)
+        try:
+            conn.execute("UPDATE messages SET new_options = ? WHERE id = ?",
+                         (json.dumps({"effort": None, "account": None, **options, "model": model}), message_id))
+        finally:
+            conn.close()
         self.trust(account, cwd)
         output = _run_claude(self.run, account, args, cwd, "claude --bg")
         log.info("started a session on the %s account (%s, %s effort): %s", account.name, model, effort, why)
@@ -1382,6 +1519,45 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
     return due
 
 
+def starts_work(message: dict, session: Session | None) -> bool:
+    """The delivery of `message` puts one more session to work (SPEC SESSION-23): it starts a session, or reaches
+    one (`session`, None for a new one) that does not work now. The sweeper's session takes no place, as
+    `store.working_sessions` counts none for it. A session that is gone starts none: the delivery fails."""
+    if message["session_id"] is None:
+        return message["new_name"] not in SWEEP_SESSION_NAMES
+    return session is not None and not session.working_now and session.name not in SWEEP_SESSION_NAMES
+
+
+def may_wait(conn, message: dict) -> bool:
+    """Whether the message waits for a place while WORKING_LIMIT sessions work (SPEC SESSION-23). The work agents and
+    Cockpit start by themselves waits: an agent's message, a wake-up, a scheduled run, whoever set the schedule. What
+    the user does goes at once: a message, an answer or a hand-off, the prompt Cockpit sends on one, and the result
+    of a command they ran or a permission they answered. So does every message to a standing session."""
+    if message["session_id"] is not None and parts.is_standing(message["session_id"]):
+        return False
+    if conn.execute("SELECT 1 FROM schedules WHERE last_message_id = ?", (message["id"],)).fetchone() is not None:
+        return True
+    if message["author"] == "user" or message["as_prompt"] or message["hands_off"]:
+        return False
+    return conn.execute(
+        "SELECT 1 FROM command_runs WHERE result_message_id = ?1"
+        " UNION ALL SELECT 1 FROM permission_requests WHERE message_id = ?1",
+        (message["id"],),
+    ).fetchone() is None
+
+
+def held_ahead(conn, message: dict) -> int:
+    """How many messages wait for a place ahead of `message`: all of them for one that has not waited yet, and the
+    ones that wait longer for one that has. A free place is theirs first."""
+    if message["capacity_since"] is None:
+        return conn.execute("SELECT COUNT(*) FROM messages WHERE state = 'queued' AND capacity_since IS NOT NULL").fetchone()[0]
+    return conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE state = 'queued' AND capacity_since IS NOT NULL"
+        " AND (capacity_since < ?1 OR (capacity_since = ?1 AND id < ?2))",
+        (message["capacity_since"], message["id"]),
+    ).fetchone()[0]
+
+
 def take_back_due(conn, now: datetime) -> list[int]:
     """Hand-offs whose wait for Take back reached its limit without the page releasing them (SPEC MSG-8): the
     page closed while its notice with Take back showed. Released here, to send now, unless the user's hold
@@ -1450,7 +1626,7 @@ def idle_stop(conn, session: Session, now: datetime, after: timedelta) -> str | 
         return None
     if after < IDLE_STOP_AFTER:
         minutes = int(idle.total_seconds() // 60)
-        return f"idle for {minutes} minutes with nothing running or waiting in it, while the devbox is low on memory"
+        return f"idle for {minutes} minutes with nothing running or waiting in it, while the host is low on memory"
     hours = int(idle.total_seconds() // 3600)
     return f"idle for {hours} hour{'s' if hours > 1 else ''} with nothing running or waiting in it"
 
@@ -1462,12 +1638,12 @@ def stops_due(conn, listed: list[Session], now: datetime, after: timedelta) -> l
 
 def mark_interrupted(conn) -> int:
     """At start: messages left mid-delivery by a restart are failed, never resent blindly. A message that
-    waits for a session's turn or for Take back keeps waiting: nothing of it reached Claude. Each failure is recorded
-    as any other, so it wakes the sweeper (SPEC MSG-5)."""
+    waits for a session's turn, for Take back or for a place among the working sessions keeps waiting: nothing of it
+    reached Claude. Each failure is recorded as any other, so it wakes the sweeper (SPEC MSG-5)."""
     with db.transaction(conn):
         interrupted = db.rows(conn.execute(
-            "SELECT * FROM messages"
-            " WHERE state = 'sending' OR (state = 'queued' AND waits_since IS NULL AND take_back_until IS NULL)"
+            "SELECT * FROM messages WHERE state = 'sending'"
+            " OR (state = 'queued' AND waits_since IS NULL AND take_back_until IS NULL AND capacity_since IS NULL)"
         ).fetchall())
         for each in interrupted:
             detail = (

@@ -10,7 +10,90 @@ import pytest
 
 from cockpit import db, store
 
-GUIDANCE = "my priority is getting attraction combinator and getting most of my final judge PRs in"
+GUIDANCE = "my priority is finishing list sharing and writing the reminder guide"
+
+
+def test_row_allocates_fresh_empty_json_containers() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    records = conn.execute("SELECT '[]' AS sessions, '{}' AS details UNION ALL SELECT '[]', '{}'").fetchall()
+    conn.close()
+    first, second = db.rows(records)
+    repeated = db.row(records[0])
+    assert first == second == repeated == {"sessions": [], "details": {}}
+    first["sessions"].append("changed")
+    first["details"]["changed"] = True
+    assert second == repeated == {"sessions": [], "details": {}}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("null", None),
+        ("true", True),
+        ("false", False),
+        (" [ ] \n", []),
+        (" { } \t", {}),
+        (" null \n", None),
+        (" true \t", True),
+        (" false \n", False),
+        ('[1, "two", false]', [1, "two", False]),
+        ('{"nested": [1, true]}', {"nested": [1, True]}),
+        ('"hello"', "hello"),
+        ("42", 42),
+    ],
+)
+def test_row_decodes_json_and_preserves_sql_null(value, expected) -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    record = conn.execute("SELECT ? AS data, 'true' AS title", (value,)).fetchone()
+    conn.close()
+    decoded = db.row(record)
+    assert decoded == {"data": expected, "title": "true"}
+    assert type(decoded["data"]) is type(expected)
+
+
+@pytest.mark.parametrize("value", ["", "[", "{broken}", "True", "null trailing"])
+def test_row_rejects_malformed_json(value) -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    record = conn.execute("SELECT ? AS data", (value,)).fetchone()
+    conn.close()
+    with pytest.raises(json.JSONDecodeError):
+        db.row(record)
+
+
+@pytest.mark.parametrize("failing_pragma", ["journal_mode", "foreign_keys", "busy_timeout"])
+def test_failed_connection_setup_closes_the_database(tmp_path, monkeypatch, failing_pragma):
+    class FailingConnection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            if failing_pragma in sql:
+                raise sqlite3.OperationalError("connection setup failed")
+            return super().execute(sql, *args, **kwargs)
+
+    conn = sqlite3.connect(tmp_path / "setup.db", factory=FailingConnection)
+    monkeypatch.setattr(db.sqlite3, "connect", lambda *args, **kwargs: conn)
+    with pytest.raises(sqlite3.OperationalError, match="connection setup failed"):
+        db.connect(tmp_path / "setup.db")
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        conn.execute("SELECT 1")
+
+
+def test_a_connection_waits_30_seconds_for_a_lock_and_a_write_that_waited_it_out_reads_as_locked(tmp_path: Path) -> None:
+    conn = db.connect(tmp_path / "lock.db")
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30000
+    conn.execute("CREATE TABLE t (x)")
+    conn.execute("BEGIN IMMEDIATE")
+    other = sqlite3.connect(tmp_path / "lock.db", timeout=0, isolation_level=None)
+    with pytest.raises(sqlite3.OperationalError) as caught:
+        other.execute("INSERT INTO t VALUES (1)")
+    conn.execute("ROLLBACK")
+    other.close()
+    conn.close()
+    assert db.locked(caught.value)
+    assert not db.locked(sqlite3.OperationalError("disk I/O error"))
+    assert not db.locked(RuntimeError("database is locked"))
 
 
 def database_at(path: Path, version: int) -> sqlite3.Connection:
@@ -23,8 +106,8 @@ def database_at(path: Path, version: int) -> sqlite3.Connection:
 
 def fill_version_8(conn: sqlite3.Connection, guidance: str) -> None:
     """Items, steps, messages and feedback that point at each other, as a version-8 server wrote them."""
-    at = "2026-10-04T09:00:00Z"
-    conn.execute("INSERT INTO goals (id, week, text, position) VALUES (2, '2026-W40', 'Ship A', 1)")
+    at = "2026-01-04T09:00:00Z"
+    conn.execute("INSERT INTO goals (id, week, text, position) VALUES (2, '2026-W01', 'Ship A', 1)")
     conn.execute(
         "INSERT INTO items (id, key, title, priority, goal_id, sessions, created_at, updated_at, updated_by,"
         " user_fields) VALUES (3, 'note:a', 'A', 'high', 2, '[\"s\"]', ?, ?, 'user', '[\"priority\"]')",
@@ -32,7 +115,7 @@ def fill_version_8(conn: sqlite3.Connection, guidance: str) -> None:
     )
     conn.execute(
         "INSERT INTO items (id, key, title, priority, archived, created_at, updated_at, updated_by)"
-        " VALUES (7, 'gh:Keeper-Dating/algo#1', 'PR 1', 'low', 1, ?, ?, 'agent:x')",
+        " VALUES (7, 'gh:example-org/app#10', 'PR 10', 'low', 1, ?, ?, 'agent:x')",
         (at, at),
     )
     conn.execute(
@@ -145,9 +228,9 @@ def test_migration_11_turns_each_open_to_do_into_an_item_user_added_and_keeps_ev
     fill_version_9(old)
     old.executescript(f"BEGIN; {db.MIGRATIONS[9]}; PRAGMA user_version = 10; COMMIT;")
     for text, created_at, done_at in [
-        ("Call the bank", "2026-10-04T10:00:00Z", None),
-        ("Book flights", "2026-10-04T10:01:00Z", "2026-10-04T11:00:00Z"),
-        (" Approve the OAuth app \nin the console", "2026-10-04T10:02:00Z", None),
+        ("Call the bank", "2026-01-04T10:00:00Z", None),
+        ("Book flights", "2026-01-04T10:01:00Z", "2026-01-04T11:00:00Z"),
+        (" Approve the OAuth app \nin the console", "2026-01-04T10:02:00Z", None),
     ]:
         old.execute("INSERT INTO todos (text, created_at, done_at) VALUES (?, ?, ?)", (text, created_at, done_at))
     before = every_row(old)
@@ -187,7 +270,7 @@ def test_migration_11_turns_each_open_to_do_into_an_item_user_added_and_keeps_ev
         == (1, '["summary"]', None, "normal", "[]", "user")
         for item in added
     )
-    assert [item["created_at"] for item in added] == ["2026-10-04T10:00:00Z", "2026-10-04T10:02:00Z"]
+    assert [item["created_at"] for item in added] == ["2026-01-04T10:00:00Z", "2026-01-04T10:02:00Z"]
     assert "todos" in before and "todos" not in after  # the done to-do goes with the table
     before.pop("todos")
     old_items = before.pop("items")
@@ -321,7 +404,7 @@ def test_migration_16_dates_old_withdrawals_and_keeps_every_row(tmp_path: Path, 
     old.execute(
         "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
         " count, created_at, last_at, resolved_at) VALUES ('denied', 'withdrawn', 's', '/', 'Bash', '{}', 't', 'r',"
-        " 1, 'x', 'x', '2026-10-06T14:17:40Z')"
+        " 1, 'x', 'x', '2026-01-06T10:00:00Z')"
     )
     before = every_row(old)
     old.close()
@@ -336,7 +419,7 @@ def test_migration_16_dates_old_withdrawals_and_keeps_every_row(tmp_path: Path, 
         conn.close()
     open_row, withdrawn_row = before.pop("permission_requests")
     # The new columns: when the user last worked on the card, and when the session took the call back.
-    assert after.pop("permission_requests") == [open_row + (None, None), withdrawn_row + (None, "2026-10-06T14:17:40Z")]
+    assert after.pop("permission_requests") == [open_row + (None, None), withdrawn_row + (None, "2026-01-06T10:00:00Z")]
     assert after == before
 
 
@@ -370,7 +453,7 @@ def test_a_migration_that_breaks_a_reference_is_rolled_back(tmp_path: Path, monk
 
 def test_open_steps_wait_as_ready_next_after_migration_4_except_pinned(tmp_path: Path) -> None:
     conn = database_at(tmp_path / "old.db", 3)
-    at = "2026-10-04T09:00:00Z"
+    at = "2026-01-04T09:00:00Z"
     conn.execute(
         "INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (1, 'note:a', 'A', ?, ?, 'x')",
         (at, at),
@@ -435,9 +518,9 @@ def test_migration_17_makes_no_old_message_user_s_prompt(tmp_path: Path, monkeyp
 def test_migration_18_counts_the_minutes_of_user_s_actions_as_input(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 17)
     old.execute(
-        "INSERT INTO events (at, actor, kind) VALUES ('2026-10-06T09:00:05Z', 'user', 'a'),"
-        " ('2026-10-06T09:00:40Z', 'user', 'b'), ('2026-10-06T09:07:00Z', 'user', 'c'),"
-        " ('2026-10-06T09:30:00Z', 'sweep', 'd')"
+        "INSERT INTO events (at, actor, kind) VALUES ('2026-01-06T09:00:05Z', 'user', 'a'),"
+        " ('2026-01-06T09:00:40Z', 'user', 'b'), ('2026-01-06T09:07:00Z', 'user', 'c'),"
+        " ('2026-01-06T09:30:00Z', 'sweep', 'd')"
     )
     before = every_row(old)
     old.close()
@@ -452,32 +535,32 @@ def test_migration_18_counts_the_minutes_of_user_s_actions_as_input(tmp_path: Pa
     finally:
         conn.close()
     # Each minute with an action of the user's, once; the sweep's actions are no input of the user's.
-    assert after.pop("input_minutes") == [("2026-10-06T09:00",), ("2026-10-06T09:07",)]
+    assert after.pop("input_minutes") == [("2026-01-06T09:00",), ("2026-01-06T09:07",)]
     assert after.pop("kv") == before.pop("kv") + [("input_minutes_since", json.dumps(since))]
-    assert datetime.fromisoformat(since) > datetime(2026, 10, 6, tzinfo=UTC)
+    assert datetime.fromisoformat(since) > datetime(2026, 1, 6, tzinfo=UTC)
     assert after == before
 
 
 def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_path: Path, monkeypatch) -> None:
     old = database_at(tmp_path / "old.db", 19)
     old.execute(
-        "INSERT INTO goals (id, week, text, position) VALUES (2, '2026-W40', 'Old A', 1), (5, '2026-W41', 'Ship B', 2),"
-        " (6, '2026-W41', 'Support C', 1)"
+        "INSERT INTO goals (id, week, text, position) VALUES (2, '2026-W01', 'Old A', 1), (5, '2026-W02', 'Ship B', 2),"
+        " (6, '2026-W02', 'Support C', 1)"
     )
     old.execute(
         "INSERT INTO items (id, key, title, goal_id, created_at, updated_at, updated_by)"
         " VALUES (3, 'note:a', 'A', 5, 'x', 'x', 'user')"
     )
     old.execute(
-        "INSERT INTO guidance (id, text, created_at, dropped_at) VALUES (1, 'Groom first', '2026-10-05T08:00:00Z', NULL),"
-        " (2, 'Gone', '2026-10-05T09:00:00Z', '2026-10-05T10:00:00Z'), (3, 'Reviews', '2026-10-06T13:28:00Z', NULL)"
+        "INSERT INTO guidance (id, text, created_at, dropped_at) VALUES (1, 'Lists first', '2026-01-05T08:00:00Z', NULL),"
+        " (2, 'Gone', '2026-01-05T09:00:00Z', '2026-01-05T10:00:00Z'), (3, 'Reviews', '2026-01-06T11:00:00Z', NULL)"
     )
     old.execute(
         "INSERT INTO events (id, at, actor, kind, data) VALUES"
-        " (1, '2026-10-05T07:00:00Z', 'user', 'goals.saved', '{\"week\": \"2026-W41\", \"count\": 2}'),"
-        " (2, '2026-10-05T08:00:00Z', 'user', 'guidance.added', '{\"guidance_id\": 1}'),"
-        " (3, '2026-10-05T10:00:00Z', 'user', 'guidance.dropped', '{\"guidance_id\": 2}'),"
-        " (4, '2026-10-05T10:01:00Z', 'user', 'step.done', '{}')"
+        " (1, '2026-01-05T07:00:00Z', 'user', 'goals.saved', '{\"week\": \"2026-W02\", \"count\": 2}'),"
+        " (2, '2026-01-05T08:00:00Z', 'user', 'guidance.added', '{\"guidance_id\": 1}'),"
+        " (3, '2026-01-05T10:00:00Z', 'user', 'guidance.dropped', '{\"guidance_id\": 2}'),"
+        " (4, '2026-01-05T10:01:00Z', 'user', 'step.done', '{}')"
     )
     before = every_row(old)
     old.close()
@@ -494,18 +577,18 @@ def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_pat
     # This week's goals first in their order, then older weeks', then the messages that hold, newest first;
     # a message keeps its time and gets an id after the goals'.
     assert [(goal["id"], goal["text"], goal["position"]) for goal in state_goals] == [
-        (6, "Support C", 1), (5, "Ship B", 2), (2, "Old A", 3), (9, "Reviews", 4), (7, "Groom first", 5),
+        (6, "Support C", 1), (5, "Ship B", 2), (2, "Old A", 3), (9, "Reviews", 4), (7, "Lists first", 5),
     ]
     assert after.pop("goals")[3:] == [
-        (7, "Groom first", 5, "2026-10-05T08:00:00Z", None, None),
-        (8, "Gone", 6, "2026-10-05T09:00:00Z", None, "2026-10-05T10:00:00Z"),
-        (9, "Reviews", 4, "2026-10-06T13:28:00Z", None, None),
+        (7, "Lists first", 5, "2026-01-05T08:00:00Z", None, None),
+        (8, "Gone", 6, "2026-01-05T09:00:00Z", None, "2026-01-05T10:00:00Z"),
+        (9, "Reviews", 4, "2026-01-06T11:00:00Z", None, None),
     ]
-    assert state_goals[0]["created_at"] == "2026-10-05T07:00:00Z"
+    assert state_goals[0]["created_at"] == "2026-01-05T07:00:00Z"
     assert after.pop("events") == [
         before["events"][0],
-        (2, "2026-10-05T08:00:00Z", "user", "goal.added", None, None, None, '{"goal_id":7}'),
-        (3, "2026-10-05T10:00:00Z", "user", "goal.dropped", None, None, None, '{"goal_id":8}'),
+        (2, "2026-01-05T08:00:00Z", "user", "goal.added", None, None, None, '{"goal_id":7}'),
+        (3, "2026-01-05T10:00:00Z", "user", "goal.dropped", None, None, None, '{"goal_id":8}'),
         before["events"][3],
     ]
     assert "guidance" not in after
@@ -520,7 +603,7 @@ def test_migration_31_lets_time_be_taken_back_and_keeps_every_span(tmp_path: Pat
     old.execute("INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by) VALUES (4, 3, 'review', 'Review', 'x', 'x', 'user')")
     old.execute(
         "INSERT INTO time_spans (id, step_id, started_at, ended_at, ended_by) VALUES"
-        " (1, 4, '2026-10-06T07:00:00Z', '2026-10-06T07:10:00Z', 'pause'), (2, 4, '2026-10-06T08:00:00Z', NULL, NULL)"
+        " (1, 4, '2026-01-06T07:00:00Z', '2026-01-06T07:10:00Z', 'pause'), (2, 4, '2026-01-06T08:00:00Z', NULL, NULL)"
     )
     before = every_row(old)
     old.close()
@@ -531,7 +614,7 @@ def test_migration_31_lets_time_be_taken_back_and_keeps_every_span(tmp_path: Pat
         db.migrate(conn)
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 31
         after = every_row(conn)
-        conn.execute("UPDATE time_spans SET ended_at = '2026-10-06T08:30:00Z', ended_by = 'away' WHERE id = 2")
+        conn.execute("UPDATE time_spans SET ended_at = '2026-01-06T08:30:00Z', ended_by = 'away' WHERE id = 2")
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("INSERT INTO time_spans (step_id, started_at) VALUES (4, 'x'), (4, 'y')")
     finally:
@@ -611,42 +694,42 @@ def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_
     old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
     old.execute(
         "INSERT INTO steps (id, item_id, need, ask, progress, prepared_at, created_at, updated_at, updated_by) VALUES"
-        " (4, 3, 'a', 'A', 40, '2026-10-10T09:00:00Z', 'x', '2026-10-11T09:00:00Z', 's'),"
-        " (5, 3, 'b', 'B', 70, '', 'x', '2026-10-12T09:00:00Z', 's'),"
-        " (6, 3, 'c', 'C', NULL, '', 'x', '2026-10-12T09:00:00Z', 's')"
+        " (4, 3, 'a', 'A', 40, '2026-01-10T09:00:00Z', 'x', '2026-01-11T09:00:00Z', 's'),"
+        " (5, 3, 'b', 'B', 70, '', 'x', '2026-01-12T09:00:00Z', 's'),"
+        " (6, 3, 'c', 'C', NULL, '', 'x', '2026-01-12T09:00:00Z', 's')"
     )
     old.execute(
         "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES"
         " (4, 'step_put', 's', '{\"item_id\": 3, \"need\": \"a\", \"why\": \"W\", \"progress\": 85}', 'x'),"
         " (4, 'step_action', 's', '{\"action\": \"done\", \"body\": {}}', 'x')"
     )
-    # Item 7 was completed at 10:00, undone, moved to done by an agent at 12:00 and completed again at 15:00,
-    # when it was already done. Item 8 was moved to done by an agent at 10:00, then by the user's edits of its
-    # stage, the last at 16:00. Item 9 has none of these. Item 11 had no stage when it was completed at 10:00.
+    # Item 7 was completed at 10:00, undone, moved to done by an agent at 12:00 and completed again at 15:00, when it
+    # was already done. Item 8 was moved to done by an agent at 10:00, then by the user's edits of its stage, the
+    # last at 16:00. Item 9 has none of these. Item 11 had no stage when it was completed at 10:00.
     old.execute(
         "INSERT INTO items (id, key, title, stage, created_at, updated_at, updated_by) VALUES"
-        " (7, 'note:b', 'B', 'done', 'x', '2026-10-13T09:00:00Z', 'user'),"
-        " (8, 'note:c', 'C', 'done', 'x', '2026-10-14T09:00:00Z', 'user'),"
-        " (9, 'note:d', 'D', 'done', 'x', '2026-10-14T09:00:00Z', 'user'),"
-        " (10, 'note:e', 'E', 'review', 'x', '2026-10-14T09:00:00Z', 'user'),"
-        " (11, 'note:f', 'F', 'done', 'x', '2026-10-14T09:00:00Z', 'user')"
+        " (7, 'note:b', 'B', 'done', 'x', '2026-01-13T09:00:00Z', 'user'),"
+        " (8, 'note:c', 'C', 'done', 'x', '2026-01-14T09:00:00Z', 'user'),"
+        " (9, 'note:d', 'D', 'done', 'x', '2026-01-14T09:00:00Z', 'user'),"
+        " (10, 'note:e', 'E', 'review', 'x', '2026-01-14T09:00:00Z', 'user'),"
+        " (11, 'note:f', 'F', 'done', 'x', '2026-01-14T09:00:00Z', 'user')"
     )
     old.execute(
         "INSERT INTO item_finishes (item_id, how, reason, before_fields, closed_steps, at, reopened_at) VALUES"
-        " (7, 'complete', '', '{\"stage\": \"review\"}', '[]', '2026-10-12T10:00:00Z', '2026-10-12T11:00:00Z'),"
-        " (7, 'complete', '', '{\"stage\": \"done\"}', '[]', '2026-10-12T15:00:00Z', NULL),"
-        " (11, 'complete', '', '{\"stage\": null}', '[]', '2026-10-12T10:00:00Z', NULL)"
+        " (7, 'complete', '', '{\"stage\": \"review\"}', '[]', '2026-01-12T10:00:00Z', '2026-01-12T11:00:00Z'),"
+        " (7, 'complete', '', '{\"stage\": \"done\"}', '[]', '2026-01-12T15:00:00Z', NULL),"
+        " (11, 'complete', '', '{\"stage\": null}', '[]', '2026-01-12T10:00:00Z', NULL)"
     )
     old.execute(
         "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at) VALUES"
-        " ('item', 7, 7, 'stage done', 'agent:a', '2026-10-12T12:00:00Z'),"
-        " ('item', 8, 8, 'stage done', 'agent:a', '2026-10-12T10:00:00Z')"
+        " ('item', 7, 7, 'stage done', 'agent:a', '2026-01-12T12:00:00Z'),"
+        " ('item', 8, 8, 'stage done', 'agent:a', '2026-01-12T10:00:00Z')"
     )
     old.execute(
         "INSERT INTO events (at, actor, kind, item_id, data) VALUES"
-        " ('2026-10-12T14:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"stage\"]}'),"
-        " ('2026-10-12T16:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"priority\", \"stage\"]}'),"
-        " ('2026-10-12T17:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"priority\"]}')"
+        " ('2026-01-12T14:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"stage\"]}'),"
+        " ('2026-01-12T16:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"priority\", \"stage\"]}'),"
+        " ('2026-01-12T17:00:00Z', 'user', 'item.edited', 8, '{\"fields\": [\"priority\"]}')"
     )
     old.close()
     conn = db.connect(tmp_path / "old.db")
@@ -660,13 +743,13 @@ def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_
         held = conn.execute("SELECT data FROM held_changes ORDER BY id").fetchall()
     finally:
         conn.close()
-    # The estimates of how far the work was stay as marks of that kind, and leave the steps (feedback 259).
-    assert [tuple(mark) for mark in marks] == [(4, 3, "2026-10-10T09:00:00Z", 40, 0), (5, 3, "2026-10-12T09:00:00Z", 70, 0)]
+    # The estimates of how far the work was stay as marks of that kind, and leave the steps.
+    assert [tuple(mark) for mark in marks] == [(4, 3, "2026-01-10T09:00:00Z", 40, 0), (5, 3, "2026-01-12T09:00:00Z", 70, 0)]
     assert [row[0] for row in progress] == [None, None, None]
     assert [json.loads(row[0]) for row in held] == [{"item_id": 3, "need": "a", "why": "W"}, {"action": "done", "body": {}}]
     assert [tuple(row) for row in done] == [
-        (7, "2026-10-12T12:00:00Z"), (8, "2026-10-12T16:00:00Z"), (9, "2026-10-14T09:00:00Z"), (10, None),
-        (11, "2026-10-12T10:00:00Z"),
+        (7, "2026-01-12T12:00:00Z"), (8, "2026-01-12T16:00:00Z"), (9, "2026-01-14T09:00:00Z"), (10, None),
+        (11, "2026-01-12T10:00:00Z"),
     ]
 
 
@@ -687,8 +770,8 @@ def test_the_page_revision_migration_starts_every_page_at_revision_one(tmp_path:
 
 
 def test_the_codex_migration_runs_after_mains_and_a_database_that_ran_it_first_catches_up(tmp_path: Path) -> None:
-    """main's databases stop at 46 and take the Codex migration as 47. A local install from before the merge ran
-    it as 41: it gets main's 41-46 and keeps its Codex threads, with no second run of the Codex migration."""
+    """main's databases stop at 46 and take the Codex migration as 47. A database that recorded the Codex
+    migration as 41 gets main's 41-46 and keeps its Codex threads, with no second run of the Codex migration."""
     assert "codex_threads" in db.MIGRATIONS[db.CODEX_MIGRATION - 1]
     early = database_at(tmp_path / "early.db", db.CODEX_AHEAD - 1)
     early.executescript(f"BEGIN; {db.MIGRATIONS[db.CODEX_MIGRATION - 1]}; PRAGMA user_version = {db.CODEX_AHEAD}; COMMIT;")
@@ -739,7 +822,7 @@ def test_the_step_version_migration_gives_each_message_its_step_s_last_version_f
         "INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by)"
         " VALUES (4, 3, 'decide:a', 'Ask', 'x', 'x', 'agent:a')"
     )
-    for version, at in ((1, "2026-10-26T06:33:00Z"), (2, "2026-10-26T06:33:05Z"), (3, "2026-10-26T06:40:00Z")):
+    for version, at in ((1, "2026-01-26T10:00:00Z"), (2, "2026-01-26T10:00:05Z"), (3, "2026-01-26T10:10:00Z")):
         old.execute(
             "INSERT INTO step_versions (id, step_id, at, actor, ask, why, body, details, draft, answers, command,"
             " permission) VALUES (?, 4, ?, 'agent:a', 'Ask', '', '', '[]', '', '[]', 'null', 'null')",
@@ -747,11 +830,11 @@ def test_the_step_version_migration_gives_each_message_its_step_s_last_version_f
         )
     old.execute(
         "INSERT INTO messages (id, author, item_id, step_id, text, state, created_at)"
-        " VALUES (5, 'user', 3, 4, 'Which one?', 'sent', '2026-10-26T06:33:05Z')"
+        " VALUES (5, 'user', 3, 4, 'Which one?', 'sent', '2026-01-26T10:00:05Z')"
     )
     old.execute(
         "INSERT INTO messages (id, author, item_id, text, state, created_at)"
-        " VALUES (6, 'user', 3, 'take it', 'sent', '2026-10-26T06:33:05Z')"
+        " VALUES (6, 'user', 3, 'take it', 'sent', '2026-01-26T10:00:05Z')"
     )
     old.close()
     conn = db.connect(tmp_path / "old.db")
@@ -766,8 +849,8 @@ def test_the_migration_files_cockpit_work_under_one_project(tmp_path: Path) -> N
     # The page tags an item Cockpit by its project (SPEC UI-43): older spellings, the tool's old name among them, move.
     version = next(n for n, script in enumerate(db.MIGRATIONS) if "UPDATE items SET project = 'cockpit'" in script)
     conn = database_at(tmp_path / "old.db", version)
-    at = "2026-10-27T09:00:00Z"
-    projects = {1: "cockpit", 2: "Cockpit", 3: "desk", 4: "\tdesk\n", 5: "algo", 6: "", 7: "desktop", 8: "\u00a0Cockpit\u3000"}
+    at = "2026-01-27T09:00:00Z"
+    projects = {1: "cockpit", 2: "Cockpit", 3: "desk", 4: "\tdesk\n", 5: "app", 6: "", 7: "desktop", 8: "\u00a0Cockpit\u3000"}
     for item_id, project in projects.items():
         conn.execute(
             "INSERT INTO items (id, key, title, project, created_at, updated_at, updated_by) VALUES (?, ?, 'T', ?, ?, ?, 'agent:x')",
@@ -780,7 +863,7 @@ def test_the_migration_files_cockpit_work_under_one_project(tmp_path: Path) -> N
         moved = {row["id"]: row["project"] for row in conn.execute("SELECT id, project FROM items")}
     finally:
         conn.close()
-    assert moved == {1: "cockpit", 2: "cockpit", 3: "cockpit", 4: "cockpit", 5: "algo", 6: "", 7: "desktop", 8: "cockpit"}
+    assert moved == {1: "cockpit", 2: "cockpit", 3: "cockpit", 4: "cockpit", 5: "app", 6: "", 7: "desktop", 8: "cockpit"}
     # It trims what a put's str.strip() trims.
     trimmed = re.search(r"trim\(project, char\(([\d,\s]+)\)\)", db.MIGRATIONS[version]).group(1)
     assert {chr(int(code)) for code in trimmed.split(",")} == {chr(code) for code in range(0x110000) if chr(code).isspace()}
@@ -805,7 +888,7 @@ def test_the_migration_gives_a_saved_account_choice_the_shortest_length_that_cov
 
 
 def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_it_holds(tmp_path: Path) -> None:
-    """A rewrite can land between the copy of a step's text and the example's insert (SPEC FEEDBACK-8, feedback 358):
+    """A rewrite can land between the copy of a step's text and the example's insert :
     the example is on the version its text is, not the last one before it."""
     migration = next(n for n, script in enumerate(db.MIGRATIONS) if "ADD COLUMN step_version_id" in script)
     old = database_at(tmp_path / "old.db", migration)
@@ -815,8 +898,8 @@ def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_
         " VALUES (4, 3, 'decide:a', 'Ask', 'x', 'x', 'agent:a')"
     )
     versions = (
-        (1, "2026-10-26T10:00:00Z", "Old text", [{"title": "Numbers", "body": "7 in 100"}], "A draft"),
-        (2, "2026-10-26T10:00:01Z", "New unread text", [], ""),
+        (1, "2026-01-26T10:00:00Z", "Old text", [{"title": "Numbers", "body": "7 in 100"}], "A draft"),
+        (2, "2026-01-26T10:00:01Z", "New unread text", [], ""),
     )
     for version, at, ask, details, draft in versions:
         old.execute(
@@ -825,13 +908,13 @@ def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_
             (version, at, ask, json.dumps(details), draft),
         )
     old_text = store._step_markdown(
-        {"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft", "closes": None, "reply_hint": ""}
+        {"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft", "closes": None, "reply_hint": "", "core_links": []}
     )
     for example, text in ((5, old_text), (6, "# Marked before step history")):
         old.execute(
             "INSERT INTO writing_examples (id, kind, title, target, text, format, note, step_id, session_name, written_by,"
             " created_at, verdict) VALUES (?, 'step', 'Ask', 'step:4', ?, 'markdown', '', 4, '', 'agent:a',"
-            " '2026-10-26T10:00:02Z', 'bad')",
+            " '2026-01-26T10:00:02Z', 'bad')",
             (example, text),
         )
     old.close()
@@ -846,7 +929,7 @@ def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_
 
 
 def test_the_closes_migration_gives_each_steps_latest_version_its_list(tmp_path: Path) -> None:
-    """CODEX-172: a step's list of tasks to close became part of its text; the latest version takes the step's list,
+    """a step's list of tasks to close became part of its text; the latest version takes the step's list,
     so the next put that leaves it as it is adds no version."""
     migration = next(n for n, script in enumerate(db.MIGRATIONS) if "step_versions ADD COLUMN closes" in script)
     old = database_at(tmp_path / "old.db", migration)
@@ -896,6 +979,30 @@ def test_database_and_sidecars_are_private_without_changing_parent_mode(tmp_path
         os.umask(mask)
 
 
+def test_a_new_connection_keeps_the_others_locks_so_another_process_loses_no_write(tmp_path):
+    # The server holds connections open while each request opens another; `cockpit attach` and the browser tests'
+    # fixtures write from their own process. Opening the file outside SQLite and closing it dropped the held
+    # connections' locks, so the other process deleted the write-ahead log on closing and a write was lost.
+    import subprocess
+    import sys
+
+    path = tmp_path / "shared.db"
+    held = db.connect(path)
+    try:
+        held.execute("CREATE TABLE t (n INTEGER)")
+        outside = ("import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
+                   "c.execute('INSERT INTO t VALUES (0)'); c.commit()")
+        for n in range(1, 4):
+            db.connect(path).close()
+            subprocess.run([sys.executable, "-c", outside, str(path)], check=True)
+            held.execute("INSERT INTO t VALUES (?)", (n,))
+            assert Path(str(path) + "-wal").exists(), "another process deleted the write-ahead log under an open connection"
+        assert sorted(row[0] for row in held.execute("SELECT n FROM t")) == [0, 0, 0, 1, 2, 3]
+        assert held.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        held.close()
+
+
 def test_backups_are_private_even_when_replacing_a_public_file(tmp_path):
     import os
 
@@ -917,12 +1024,14 @@ def test_backups_are_private_even_when_replacing_a_public_file(tmp_path):
 
 def test_migration_of_archived_at_takes_the_close_not_the_last_put(tmp_path: Path, monkeypatch) -> None:
     number = next(index for index, script in enumerate(db.MIGRATIONS, 1) if "ADD COLUMN archived_at" in script)
-    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:number - 1])
-    conn = db.connect(tmp_path / "old.db")
-    db.migrate(conn)
+    # A patch of its own, so that ending it leaves the fixtures' patches (the test database, no network) in place.
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:number - 1])
+        conn = db.connect(tmp_path / "old.db")
+        db.migrate(conn)
     insert = (
         "INSERT INTO items (id, key, title, archived, created_at, updated_at, updated_by) VALUES"
-        " (?, ?, 'Work', ?, '2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z', 'agent:late')"
+        " (?, ?, 'Work', ?, '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z', 'agent:late')"
     )
     conn.execute(insert, (1, "note:closed", 1))
     conn.execute(insert, (2, "note:edited", 1))
@@ -932,29 +1041,102 @@ def test_migration_of_archived_at_takes_the_close_not_the_last_put(tmp_path: Pat
     conn.execute(insert, (6, "note:legacy", 1))
     conn.execute(
         "INSERT INTO events (at, actor, kind, item_id, data) VALUES"
-        " ('2026-10-02T00:00:00Z', 'user', 'item.closed', 1, '{}'),"
-        " ('2026-10-03T00:00:00Z', 'user', 'item.edited', 1, '{\"fields\": [\"summary\"]}'),"
-        " ('2026-10-04T00:00:00Z', 'user', 'item.edited', 2, '{\"archived\": true}'),"
-        " ('2026-10-05T00:00:00Z', 'user', 'item.closed', 5, '{}'),"
-        " ('2026-10-06T00:00:00Z', 'user', 'item.closed', 6, '{}'),"
-        " ('2026-10-07T00:00:00Z', 'user', 'item.edited', 6, '{\"fields\": [\"archived\"]}')"
+        " ('2026-01-02T00:00:00Z', 'user', 'item.closed', 1, '{}'),"
+        " ('2026-01-03T00:00:00Z', 'user', 'item.edited', 1, '{\"fields\": [\"summary\"]}'),"
+        " ('2026-01-04T00:00:00Z', 'user', 'item.edited', 2, '{\"archived\": true}'),"
+        " ('2026-01-05T00:00:00Z', 'user', 'item.closed', 5, '{}'),"
+        " ('2026-01-06T00:00:00Z', 'user', 'item.closed', 6, '{}'),"
+        " ('2026-01-07T00:00:00Z', 'user', 'item.edited', 6, '{\"fields\": [\"archived\"]}')"
     )
     # Closed by the user, reopened, then archived by an agent: the agent's close is the one that holds.
     conn.execute(
         "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at) VALUES"
-        " ('item', 5, 5, 'archived', 'agent:later', '2026-10-08T00:00:00Z')"
+        " ('item', 5, 5, 'archived', 'agent:later', '2026-01-08T00:00:00Z')"
     )
     conn.close()
-    monkeypatch.undo()
     conn = db.connect(tmp_path / "old.db")
     db.migrate(conn)
     rows = [tuple(row) for row in conn.execute("SELECT id, archived_at, archived_by FROM items ORDER BY id")]
     conn.close()
     assert rows == [
-        (1, "2026-10-02T00:00:00Z", "user"),
-        (2, "2026-10-04T00:00:00Z", "user"),
-        (3, "2026-11-01T00:00:00Z", "agent:late"),
+        (1, "2026-01-02T00:00:00Z", "user"),
+        (2, "2026-01-04T00:00:00Z", "user"),
+        (3, "2026-02-01T00:00:00Z", "agent:late"),
         (4, None, None),
-        (5, "2026-10-08T00:00:00Z", "agent:later"),
-        (6, "2026-10-07T00:00:00Z", "user"),
+        (5, "2026-01-08T00:00:00Z", "agent:later"),
+        (6, "2026-01-07T00:00:00Z", "user"),
     ]
+
+
+@pytest.mark.parametrize("names", [
+    ["id", "title", "sessions", "links"],
+    ["id", "id", "title"],
+    ["id", "ID", "title"],
+    ["sessions", "SESSIONS", "sessions"],
+    ["é", "É", "title"],
+    ["İ", "i", "title"],
+    ["", "", "title"],
+])
+def test_row_copy_preserves_sqlite_column_lookup(names: list[str]) -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        query = "SELECT " + ", ".join('? AS "' + name + '"' for name in names)
+        values = ["[]" if name in db.JSON_COLUMNS else str(index) for index, name in enumerate(names)]
+        record = conn.execute(query, values).fetchone()
+        expected = dict(record)
+        for name in db.JSON_COLUMNS & expected.keys():
+            expected[name] = json.loads(expected[name])
+        assert db.row(record) == expected
+    finally:
+        conn.close()
+
+
+def test_row_batches_preserve_mixed_layouts_and_independent_json() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        same = conn.execute("SELECT 1 AS id, '[]' AS sessions UNION ALL SELECT 2, '[]'").fetchall()
+        other = conn.execute("SELECT '{\"nested\":[1]}' AS data, NULL AS title").fetchone()
+        duplicate = conn.execute("SELECT 4 AS id, 5 AS ID, '[]' AS sessions").fetchone()
+        records = [*same, other, duplicate]
+        expected = [db.row(record) for record in records]
+        assert db.rows(records) == expected
+        assert db.rows(iter(records)) == expected
+        assert db.rows(conn.execute("SELECT 1 AS id, '[]' AS sessions UNION ALL SELECT 2, '[]'")) == expected[:2]
+        assert db.rows([duplicate, *same]) == [db.row(duplicate), *expected[:2]]
+        assert db.rows([]) == []
+        copied = db.rows(same)
+        copied[0]["sessions"].append("local edit")
+        assert copied[1]["sessions"] == []
+        assert db.rows(same)[0]["sessions"] == []
+        bad = conn.execute("SELECT 'not JSON' AS data").fetchone()
+        with pytest.raises(json.JSONDecodeError):
+            db.rows([other, bad])
+    finally:
+        conn.close()
+
+
+def test_migration_97_names_opus_5_5_for_claude_sessions_started_on_the_default(tmp_path: Path) -> None:
+    conn = database_at(tmp_path / "old.db", 96)
+    insert = ("INSERT INTO messages (id, author, text, state, created_at, via, session_id, new_options)"
+              " VALUES (?, 'user', 'go', 'sent', '2026-11-09T00:00:00Z', ?, ?, ?)")
+    picked = json.dumps({"model": "claude-sonnet-5-5", "effort": None, "account": None})
+    conn.execute(insert, (1, "new", "s-default", None))
+    conn.execute(insert, (2, "new", "s-effort", json.dumps({"model": None, "effort": "low", "account": "work"})))
+    conn.execute(insert, (3, "new", "s-picked", picked))
+    conn.execute(insert, (4, "new", "s-codex", None))
+    conn.execute(insert, (5, "resume", "s-default", None))
+    conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at) VALUES ('s-codex', 'c', '/', 'now')")
+    conn.close()
+    conn = db.connect(tmp_path / "old.db")
+    db.migrate(conn)
+    rows = {row[0]: row[1] and json.loads(row[1]) for row in conn.execute("SELECT id, new_options FROM messages")}
+    conn.close()
+    assert rows == {
+        1: {"model": "claude-opus-5-5", "effort": None, "account": None},
+        2: {"model": "claude-opus-5-5", "effort": "low", "account": "work"},
+        3: json.loads(picked),
+        4: None,
+        5: None,
+    }

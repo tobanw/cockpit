@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import app, cli, config, local
+from cockpit import app, cli, config, local, parts
 from cockpit.app import create_app
 from tests.test_setup import write_setup
 
@@ -35,8 +35,14 @@ def sign_in(browser, origin):
 def client(world, peer="127.0.0.1", **changes):
     settings = dataclasses.replace(world.settings, **({"auth_mode": "local", "origin": ORIGIN, "google": None,
                                                       "local_login_token": LOGIN_TOKEN} | changes))
-    app = create_app(settings, world.deliverer, world.cache, world.spend_index, world.codex_index)
-    return TestClient(app, base_url=settings.origin, client=(peer, 12345), follow_redirects=False)
+    app = create_app(settings, world.deliverer, world.cache, world.spend_index, world.codex_index, [])
+    return TestClient(app, base_url=settings.origin, client=(peer, 15432), follow_redirects=False)
+
+
+def test_local_mode_has_no_public_pages(tmp_path):
+    changes = {"auth_mode": "local", "origin": ORIGIN, "public_origin": "https://pages.example.com"}
+    with pytest.raises(config.SetupError, match="public_origin"):
+        config.read_setup(write_setup(tmp_path, changes), parts.setup_tables())
 
 
 def test_local_login_needs_its_own_secret_and_cookie(world):
@@ -56,6 +62,15 @@ def test_local_login_needs_its_own_secret_and_cookie(world):
     assert browser.get("/api/state", headers={"X-Cockpit-Local": response.json()["page_secret"]}).status_code == 200
     assert browser.post("/auth/sign-out", headers={"Origin": ORIGIN}).status_code == 200
     assert browser.get("/api/state").status_code == 401
+
+
+def test_local_mode_refuses_to_make_a_page_public(world):
+    browser = client(world)
+    secret = sign_in(browser, ORIGIN).json()["page_secret"]
+    response = browser.post("/api/item-pages/1/public", json={"revision": 1},
+                            headers={"Origin": ORIGIN, "X-Cockpit-Local": secret})
+    assert response.status_code == 409
+    assert "local mode" in response.text
 
 
 def test_local_mode_rejects_cross_origin_rebinding_and_proxy_requests(world):
@@ -78,7 +93,7 @@ def test_local_token_is_not_a_user_credential_in_google_mode(world):
 def test_local_codes_are_private_single_use_and_expire_after_two_minutes(world, monkeypatch):
     browser = client(world)
     clock = [100.0]
-    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time, perf_counter=time.perf_counter))
     for token in ("wrong", world.settings.token):
         assert browser.post("/auth/local/code", headers={"Origin": ORIGIN,
                             "Authorization": f"Bearer {token}", "X-Cockpit-As": "test"}).status_code == 403
@@ -104,20 +119,38 @@ def test_local_codes_are_private_single_use_and_expire_after_two_minutes(world, 
     assert browser.post("/auth/local", json={"code": fresh}, headers=headers).status_code == 200
 
 
+@pytest.mark.parametrize("browser_result", [False, True])
+def test_login_prints_a_one_time_address_when_no_browser_opens(monkeypatch, capsys, browser_result):
+    setup = dataclasses.replace(config.setup(), auth_mode="local", origin=ORIGIN)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
+    monkeypatch.setattr(cli.LOCAL_OPENER, "open", lambda request, timeout: BytesIO(b'{"code": "one-time-test-code"}'))
+    monkeypatch.setattr(local.webbrowser, "open", lambda address: browser_result)
+
+    assert cli.main(["login"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert LOGIN_TOKEN not in captured.out
+    if browser_result:
+        assert captured.out == "Opened Cockpit in your browser.\n"
+    else:
+        assert captured.out == f"Open this one-time address within two minutes:\n{ORIGIN}/auth/local#one-time-test-code\n"
+
+
 @pytest.mark.parametrize("origin", ["http://0.0.0.0:8790", "http://127.0.0.1.evil.test:8790", "http://localhost:8790/",
                                     "https://localhost:8790", "http://localhost:8790@evil.test"])
 def test_local_setup_allows_only_exact_loopback_origin(tmp_path, origin):
     with pytest.raises(config.SetupError, match="local origin"):
-        config.read_setup(write_setup(tmp_path, {"auth_mode": "local", "origin": origin}))
+        config.read_setup(write_setup(tmp_path, {"auth_mode": "local", "origin": origin}), parts.setup_tables())
 
 
 def test_existing_setups_keep_google_and_claude_defaults(tmp_path):
-    setup = config.read_setup(write_setup(tmp_path, {}))
+    setup = config.read_setup(write_setup(tmp_path, {}), parts.setup_tables())
     assert (setup.auth_mode, setup.providers, setup.default_provider) == ("google", ("claude",), "claude")
     setup = config.read_setup(write_setup(tmp_path, {"auth_mode": "local", "origin": ORIGIN,
-                                                    "providers": ["codex"], "default_provider": "codex",
-                                                    "gcloud": ""}))
-    assert not setup.gcloud
+                                                    "providers": ["codex"], "default_provider": "codex"}),
+                              parts.setup_tables())
+    assert setup.providers == ("codex",)
 
 
 def test_bootstrap_and_login_work_without_existing_setup(tmp_path, monkeypatch):
@@ -210,7 +243,7 @@ def test_login_exchanges_the_token_on_loopback_without_a_proxy(monkeypatch, orig
     setup = dataclasses.replace(config.setup(), auth_mode="local", origin=origin)
     monkeypatch.setattr(config, "setup", lambda: setup)
     monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
-    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:3128")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:15432")
     monkeypatch.delenv("NO_PROXY", raising=False)
     monkeypatch.delenv("no_proxy", raising=False)
     opened, requests = [], []
@@ -270,17 +303,17 @@ def test_local_setup_preserves_unicode_in_toml(tmp_path, monkeypatch):
 
 
 def deploy_world(tmp_path, monkeypatch, *, imports=True):
-    """A Cockpit checkout on `me-main` with a committed file and an uncommitted edit, a LaunchAgent naming the
+    """A Cockpit checkout on `release` with a committed file and an uncommitted edit, a LaunchAgent naming the
     service's Python, and fakes for uv, the scratch import and the restart; returns what they were asked to do."""
     repo = tmp_path / "cockpit"
     (repo / "docs").mkdir(parents=True)
     (repo / "docs" / "SPEC.md").write_text("spec\n")
     (repo / "app.txt").write_text("committed\n")
-    for args in (["init", "-q", "-b", "me-main"], ["add", "."],
+    for args in (["init", "-q", "-b", "release"], ["add", "."],
                  ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"]):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
     (repo / "app.txt").write_text("not committed\n")
-    monkeypatch.setattr(config, "SETUP_PATH", write_setup(tmp_path, {"spec_repo": str(repo), "deploy_branch": "me-main"}))
+    monkeypatch.setattr(config, "SETUP_PATH", write_setup(tmp_path, {"spec_repo": str(repo), "deploy_branch": "release"}))
     config.setup.cache_clear()
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(local.sys, "platform", "darwin")
@@ -313,7 +346,7 @@ def test_deploy_installs_the_committed_branch_checked_first_then_restarts_apart(
         said = local.deploy()
     finally:
         config.setup.cache_clear()
-    assert said.startswith("Deployed me-main at ") and "Reload" in said
+    assert said.startswith("Deployed release at ") and "Reload" in said
     assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
     scratch, live, restart = calls[1], calls[3], calls[4]
     assert scratch[1].endswith("/venv/bin/python") and scratch[2] == "committed\n"
@@ -322,7 +355,7 @@ def test_deploy_installs_the_committed_branch_checked_first_then_restarts_apart(
 
 
 def test_deploy_on_linux_restarts_the_systemd_service_apart(tmp_path, monkeypatch):
-    """CODEX-63: on Linux deploy installed the commit and left the old code running, while its help and the sweep
+    """on Linux deploy installed the commit and left the old code running, while its help and the sweep
     skill promised the restart."""
     calls = deploy_world(tmp_path, monkeypatch)
     monkeypatch.setattr(local.sys, "platform", "linux")
@@ -365,12 +398,12 @@ def with_origin(tmp_path, *, merged=True, own=False, pushed=True):
     subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True, capture_output=True)
     git_in(repo, "remote", "add", "origin", str(origin))
     if pushed:
-        git_in(repo, "push", "-q", "origin", "me-main")
+        git_in(repo, "push", "-q", "origin", "release")
     if merged:
-        subprocess.run(["git", "clone", "-q", "-b", "me-main", str(origin), str(other)], check=True, capture_output=True)
+        subprocess.run(["git", "clone", "-q", "-b", "release", str(origin), str(other)], check=True, capture_output=True)
         (other / "app.txt").write_text("merged from a worktree\n")
         git_in(other, *COMMIT, "merged", "-a")
-        git_in(other, "push", "-q", "origin", "me-main")
+        git_in(other, "push", "-q", "origin", "release")
     if own:
         (repo / "own.txt").write_text("only here\n")
         git_in(repo, "add", "own.txt")
@@ -386,15 +419,15 @@ def deployed(calls):
 
 
 def test_deploy_first_brings_the_branch_up_to_origin(tmp_path, monkeypatch):
-    """CODE-10: a session in a worktree of its own may run no git in the deploy checkout, so deploy pulls itself."""
+    """A session in a worktree of its own may run no git in the deploy checkout, so deploy pulls itself."""
     calls = deploy_world(tmp_path, monkeypatch)
     origin = with_origin(tmp_path)
     try:
         said = local.deploy()
     finally:
         config.setup.cache_clear()
-    merged = git_in(origin, "rev-parse", "me-main")
-    assert said.startswith(f"Deployed me-main at {merged[:12]}.")
+    merged = git_in(origin, "rev-parse", "release")
+    assert said.startswith(f"Deployed release at {merged[:12]}.")
     assert deployed(calls) == ["merged from a worktree\n"] * 2
     assert git_in(tmp_path / "cockpit", "rev-parse", "HEAD") == merged
     assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
@@ -404,7 +437,7 @@ def test_deploy_refuses_a_branch_that_split_from_origin(tmp_path, monkeypatch):
     calls = deploy_world(tmp_path, monkeypatch)
     with_origin(tmp_path, own=True)
     try:
-        with pytest.raises(ValueError, match=r"bringing me-main up to origin/me-main \(nothing was deployed\) failed"):
+        with pytest.raises(ValueError, match=r"bringing release up to origin/release \(nothing was deployed\) failed"):
             local.deploy()
     finally:
         config.setup.cache_clear()
@@ -442,7 +475,7 @@ def test_deploy_refuses_an_off_branch_checkout_behind_origin(tmp_path, monkeypat
     with_origin(tmp_path)
     git_in(tmp_path / "cockpit", "checkout", "-q", "-b", "elsewhere")
     try:
-        with pytest.raises(ValueError, match=r"pushing me-main at \w+ to origin \(nothing was deployed\) failed"):
+        with pytest.raises(ValueError, match=r"pushing release at \w+ to origin \(nothing was deployed\) failed"):
             local.deploy()
     finally:
         config.setup.cache_clear()
@@ -470,7 +503,32 @@ def test_deploy_pushes_local_commits_origin_lacks(tmp_path, monkeypatch):
         local.deploy()
     finally:
         config.setup.cache_clear()
-    assert git_in(origin, "rev-parse", "me-main") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
+    assert git_in(origin, "rev-parse", "release") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
+    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+
+
+def test_deploy_installs_the_commit_when_origin_moves_on_during_the_install(tmp_path, monkeypatch):
+    """Other sessions' spec edits reach origin while a slow install runs; the push then fails, yet origin holds the
+    commit, so it deploys."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    origin = with_origin(tmp_path, merged=False)
+    started = git_in(origin, "rev-parse", "release")
+    other, fake = tmp_path / "other", local.subprocess.run
+
+    def run(args, **kwargs):
+        if args[:3] == ["uv", "pip", "install"] and not other.exists():
+            subprocess.run(["git", "clone", "-q", "-b", "release", str(origin), str(other)], check=True, capture_output=True)
+            (other / "docs" / "SPEC.md").write_text("edited meanwhile\n")
+            git_in(other, *COMMIT, "spec edit", "-a")
+            git_in(other, "push", "-q", "origin", "release")
+        return fake(args, **kwargs)
+
+    monkeypatch.setattr(local.subprocess, "run", run)
+    try:
+        said = local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert said.startswith(f"Deployed release at {started[:12]}.") and "moved past" in said
     assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
 
 
@@ -481,7 +539,7 @@ def test_deploy_publishes_a_branch_origin_does_not_have(tmp_path, monkeypatch):
         local.deploy()
     finally:
         config.setup.cache_clear()
-    assert git_in(origin, "rev-parse", "me-main") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
+    assert git_in(origin, "rev-parse", "release") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
     assert deployed(calls) == ["committed\n"] * 2
 
 
@@ -536,7 +594,7 @@ def test_local_subresources_work_with_only_a_cookie_and_api_aliases_require_secr
                         headers=headers).json()
     assert browser.get(f"/pages/{page['id']}").status_code == 200
     assert browser.get(f"/pages/{page['id']}/figure").status_code == 200
-    for path in ("/", "/classic", "/spec", "/skills", "/writing", "/usage", "/briefing", "/pages", "/emergency"):
+    for path in ("/", "/classic", "/spec", "/skills", "/writing", "/usage", "/server", "/briefing", "/pages", "/emergency"):
         response = browser.get(path)
         assert response.status_code == 200
         assert "local-auth.js" in response.text.split("<script", 1)[1].split("</script>", 1)[0]

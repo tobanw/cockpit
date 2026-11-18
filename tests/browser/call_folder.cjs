@@ -1,7 +1,7 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/call_folder.cjs.
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
-// PERM-26 (to-do 421, on a card asking to allow `rm .venv`): at desktop and phone width, in light and dark,
+// PERM-26: at desktop and phone width, in light and dark,
 // - a blocked call's card says under the call which folder it runs in, the home folder shown as `~`, the whole
 //   path in its tooltip;
 // - a folder outside the user's home folder, such as another user's, shows whole;
@@ -31,9 +31,9 @@ const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "permission-hook", "content-type": "application/json" };
 // The fixture server runs as this user, so its home folder is this one.
-const WORKTREE = path.join(require("node:os").homedir(), "dev/keeper/desk/.claude/worktrees/fb-416");
+const WORKTREE = path.join(require("node:os").homedir(), "dev/app/.claude/worktrees/reminders");
 // Another user's home folder shows whole, not as `~`.
-const OTHER = "/home/someone-else/project";
+const OTHER = "/home/alex/dev/app";
 let browser;
 
 (async () => {
@@ -52,15 +52,15 @@ let browser;
     const response = await fetch(origin + "/api/permissions/requests", {
       method: "POST", headers: AGENT,
       body: JSON.stringify({ kind: "asked", session_id, cwd, tool_name: "Bash",
-        tool_input: { command, description: "Remove the env link" }, tool_use_id: "", reason: "" }),
+        tool_input: { command, description: "Show the Tasks list files" }, tool_use_id: "", reason: "" }),
     });
     assert.equal(response.ok, true, await response.clone().text());
     return (await response.json()).id;
   };
   // The newer call shows as the open card on top; the older one as a line that opens on a press.
-  const outside = await ask(SESSION_B, OTHER, "ls");
+  const outside = await ask(SESSION_B, OTHER, "ls lists");
   await delay(1100);
-  const inHome = await ask(SESSION_A, WORKTREE, "rm .venv");
+  const inHome = await ask(SESSION_A, WORKTREE, "ls reminders");
   const executablePath = process.env.BROWSER_EXECUTABLE;
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   for (const [width, height] of [[1280, 900], [390, 844]]) {
@@ -75,7 +75,7 @@ let browser;
       const card = page.locator(`#blocked .blocked-card[data-request="${inHome}"]`);
       await card.waitFor();
       const folder = card.locator(".call-folder");
-      assert.equal((await folder.textContent()).trim(), "Runs in ~/dev/keeper/desk/.claude/worktrees/fb-416");
+      assert.equal((await folder.textContent()).trim(), "Runs in ~/dev/app/.claude/worktrees/reminders");
       // Cockpit's tooltips move a title into data-tip once shown.
       assert.equal(await folder.getAttribute("title") ?? await folder.getAttribute("data-tip"), WORKTREE);
       // The line sits right under the call, its left edge on the call's.

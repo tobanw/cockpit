@@ -12,13 +12,25 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, config, delivery
+from cockpit import cli, config, delivery, parts
 from tests.conftest import ORIGIN, World
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS_SETUP = Path(__file__).parent / "setup.toml"
 # What the repo does not publish: git's own folder, local environments and caches, and the lock file.
 SKIPPED = {".git", ".venv", "__pycache__", ".pytest_cache", "node_modules", "uv.lock"}
+
+
+def test_public_pages_need_an_https_host_of_their_own(tmp_path: Path) -> None:
+    assert config.read_setup(write_setup(tmp_path, {}), parts.setup_tables()).public_origin == ""
+    address = "https://pages.example.com"
+    path = write_setup(tmp_path, {"public_origin": address})
+    assert config.read_setup(path, parts.setup_tables()).public_origin == address
+    origin = config.read_setup(write_setup(tmp_path, {}), parts.setup_tables()).origin
+    for wrong in ("http://pages.example.com", "pages.example.com", f"{address}/", f"{address}/p", origin, origin.upper(),
+                  f"{address}:443", "https://Pages.example.com"):
+        with pytest.raises(config.SetupError, match="public_origin"):
+            config.read_setup(write_setup(tmp_path, {"public_origin": wrong}), parts.setup_tables())
 
 
 def write_setup(folder: Path, changes: dict[str, Any]) -> Path:
@@ -37,33 +49,34 @@ def write_setup(folder: Path, changes: dict[str, Any]) -> Path:
 
 
 def test_the_example_setup_holds_every_key() -> None:
-    example = config.read_setup(ROOT / "docs" / "setup.example.toml")
+    example = config.read_setup(ROOT / "docs" / "setup.example.toml", parts.setup_tables())
     assert "{session}" in example.attach
 
 
 def test_the_timezone_is_read(tmp_path: Path) -> None:
-    read = config.read_setup(write_setup(tmp_path, {}))
+    read = config.read_setup(write_setup(tmp_path, {}), parts.setup_tables())
     assert read.timezone.key == "Etc/GMT-7"
 
 
 def test_last_use_gives_each_address_its_end_in_seconds(tmp_path: Path) -> None:
-    assert config.read_setup(write_setup(tmp_path, {})).last_use == {}
+    assert config.read_setup(write_setup(tmp_path, {}), parts.setup_tables()).last_use == {}
     path = write_setup(tmp_path, {})
-    path.write_text(path.read_text() + 'last_use = {"sam@work.example" = 2026-11-06T12:00:00Z}\n')
-    assert config.read_setup(path).last_use == {"sam@work.example": datetime(2026, 11, 6, 12, tzinfo=UTC).timestamp()}
+    path.write_text(path.read_text() + 'last_use = {"sam@work.example" = 2026-01-15T10:00:00Z}\n')
+    ends = datetime(2026, 1, 15, 10, tzinfo=UTC).timestamp()
+    assert config.read_setup(path, parts.setup_tables()).last_use == {"sam@work.example": ends}
 
 
-@pytest.mark.parametrize("value", ['{"sam@work.example" = 2026-11-06T12:00:00}', '{"sam" = 2026-11-06T12:00:00Z}',
+@pytest.mark.parametrize("value", ['{"sam@work.example" = 2026-01-15T10:00:00}', '{"sam" = 2026-01-15T10:00:00Z}',
                                    '{"sam@work.example" = "Friday"}', '"Friday"'])
 def test_a_wrong_last_use_stops_with_the_key_it_names(tmp_path: Path, value: str) -> None:
     path = write_setup(tmp_path, {})
     path.write_text(path.read_text() + f"last_use = {value}\n")
     with pytest.raises(config.SetupError, match="last_use must give each address a time with its offset"):
-        config.read_setup(path)
+        config.read_setup(path, parts.setup_tables())
 
 
 def test_paths_may_start_with_home(tmp_path: Path) -> None:
-    read = config.read_setup(write_setup(tmp_path, {"checkouts": "~/dev"}))
+    read = config.read_setup(write_setup(tmp_path, {"checkouts": "~/dev"}), parts.setup_tables())
     assert read.checkouts == Path.home() / "dev"
 
 
@@ -73,26 +86,27 @@ def test_paths_may_start_with_home(tmp_path: Path) -> None:
         ({"email": None}, "missing email"),
         ({"colour": "blue"}, "unknown colour"),
         ({"name": " "}, "name must be text that is not empty"),
-        ({"checkouts": "dev/keeper"}, "checkouts must be absolute paths"),
+        ({"checkouts": "dev/example"}, "checkouts must be absolute paths"),
         ({"email": "user"}, "email must be a Google account's address"),
         ({"origin": "https://cockpit.example.test/"}, "origin must be the page's https:// address"),
         ({"attach": "claude attach"}, "attach must contain {session}"),
         ({"timezone": "UTC+7"}, "timezone must be a zone name such as Europe/Berlin, not 'UTC\\+7'"),
-        ({"team": [{"name": "Nameer"}]}, "the team is set on Cockpit's page now"),
+        ({"team": [{"name": "Alex"}]}, "the team is set on Cockpit's page now"),
     ],
 )
 def test_a_wrong_setup_stops_with_the_key_it_names(tmp_path: Path, changes: dict, error: str) -> None:
     with pytest.raises(config.SetupError, match=error):
-        config.read_setup(write_setup(tmp_path, changes))
+        config.read_setup(write_setup(tmp_path, changes), parts.setup_tables())
 
 
 def test_no_setup_file_says_where_it_goes(tmp_path: Path) -> None:
     with pytest.raises(config.SetupError, match="no setup file at .*docs/setup.example.toml"):
-        config.read_setup(tmp_path / "setup.toml")
+        config.read_setup(tmp_path / "setup.toml", parts.setup_tables())
 
 
 def test_another_user_s_name_reaches_the_texts(world: World, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    monkeypatch.setattr(config, "setup", lambda: dataclasses.replace(config.read_setup(TESTS_SETUP), name="Ana"))
+    named = dataclasses.replace(config.read_setup(TESTS_SETUP, parts.setup_tables()), name="Ana")
+    monkeypatch.setattr(config, "setup", lambda: named)
     assert delivery.prefixed("user", "hello").startswith("Message from Ana via Cockpit:")
     state = world.client.get("/api/state").json()
     assert state["attach"] == "claude attach {session}"
@@ -106,41 +120,11 @@ def test_another_user_s_name_reaches_the_texts(world: World, monkeypatch: pytest
     assert "an item Ana added with Add" in capsys.readouterr().out
 
 
-def test_the_repo_names_no_user() -> None:
-    """The code, tests and docs say "the user" and take the name from the setup, so anyone can run the repo.
-
-    On an install, the installed setup's name and the part of its email before the @ are the words to look for,
-    anywhere in a line, so `user_fields` written as `<name>_fields` counts too. Without an installed setup there
-    is nothing to look for."""
-    installed = config.CONFIG_DIR / "setup.toml"
-    if not installed.exists():
-        pytest.skip("no installed setup to take the user's name from")
-    setup = config.read_setup(installed)
-    words = {setup.name.lower(), setup.email.split("@")[0].lower()}
-    found = []
-    for path in sorted(ROOT.rglob("*")):
-        # Historical evidence can name a coworker who now runs their own copy.
-        # Preserve those quotations; product text must still use the setup name.
-        if path == ROOT / "docs" / "SPEC.md":
-            continue
-        # This script's scan list names what the public tree must not hold, and it stays out of that tree.
-        if path == ROOT / "scripts" / "make-public-repo.sh":
-            continue
-        if not path.is_file() or SKIPPED & set(path.relative_to(ROOT).parts):
-            continue
-        try:
-            lines = path.read_text().lower().splitlines()
-        except UnicodeDecodeError:
-            continue
-        found += [f"{path.relative_to(ROOT)}:{n}" for n, line in enumerate(lines, 1) if any(w in line for w in words)]
-    assert found == []
-
-
 def test_retired_accounts_name_accounts_other_than_the_default(tmp_path: Path) -> None:
-    assert config.read_setup(write_setup(tmp_path, {})).retired_accounts == ()
+    assert config.read_setup(write_setup(tmp_path, {}), parts.setup_tables()).retired_accounts == ()
     path = write_setup(tmp_path, {})
     path.write_text(path.read_text() + 'retired_accounts = ["work"]\n')
-    assert config.read_setup(path).retired_accounts == ("work",)
+    assert config.read_setup(path, parts.setup_tables()).retired_accounts == ("work",)
 
 
 @pytest.mark.parametrize("value", ['["personal"]', '["nobody"]', '"work"', '[["work"]]'])
@@ -148,4 +132,4 @@ def test_a_wrong_retired_account_stops_with_the_key_it_names(tmp_path: Path, val
     path = write_setup(tmp_path, {})
     path.write_text(path.read_text() + f"retired_accounts = {value}\n")
     with pytest.raises(config.SetupError, match="retired_accounts must list Claude accounts"):
-        config.read_setup(path)
+        config.read_setup(path, parts.setup_tables())

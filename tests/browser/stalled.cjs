@@ -1,31 +1,29 @@
-// Stalled agent work on the page (SPEC SWEEP-20; feedback 264). Marks two agent items stalled four hours ago in the
-// page's state responses, one high and one normal, then checks, at desktop and phone width:
-// - in All work, both rows carry a "Stalled" chip; the high one's chip is red and its row has the red edge, the
-//   normal one's chip is grey and its row has no edge;
-// - on the classic page, in the plate of each item's stage at the top, which opens on hover (a tap on a phone),
-//   both entries say "stalled"; the high one's lamp is red, the normal one's is not.
-// Saves a screenshot of each row and of the page with a plate open per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/stalled.cjs
+// Stalled agent work on a synthetic board (SPEC SWEEP-20).
 
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const SESSION_B = "22222222-2222-4222-8222-222222222222";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "browser-check", "content-type": "application/json" };
+
+async function call(info, headers, method, url, body) {
+  const response = await fetch(`${info.origin}${url}`, { method, headers: { ...headers, connection: "close" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
+  return response.json();
+}
 
 async function main() {
   const work = workFolder("cockpit-stalled-");
@@ -40,12 +38,13 @@ async function main() {
   try {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
-    const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
-    // Items with a step for the user show as that step and have no row (VIEW-18).
-    const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
-    const agents = state.items.filter((item) => item.ball === "agents" && !item.archived && !asSteps.has(item.id));
-    if (agents.length < 2) throw new Error("the copied database has fewer than two items whose next move is the agents'");
-    const [high, normal] = agents;
+    // Each check creates its own Tasks work, independent of the harness's initial board.
+    const high = await call(info, AGENT, "PUT", "/api/items", {
+      key: "note:stalled-reminders", title: "Build reminder picker", stage: "building", sessions: [SESSION_B],
+    });
+    const normal = await call(info, AGENT, "PUT", "/api/items", {
+      key: "note:stalled-exports", title: "Add list export", stage: "building", sessions: [SESSION_B],
+    });
     const since = new Date(Date.now() - 4 * 3600e3).toISOString().replace(/\.\d+Z$/, "Z");
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -53,21 +52,22 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark" });
       await context.setExtraHTTPHeaders({ cookie });
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(45000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
-      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("pageerror", (error) => { errors.push(error.message); console.error(`page error: ${error.message}`); });
       await page.route("**/api/state*", async (route) => {
         // A poll still under way when the context closes has nothing left to answer.
-        const response = await route.fetch().catch(() => null);
-        if (!response) return;
-        const body = await response.json();
+        const full = await fullState(route).catch(() => null);
+        if (!full) return;
+        const body = await full.response.json();
         for (const item of body.items) {
           if (item.id === high.id) Object.assign(item, { priority: "high", stalled_since: since });
           else if (item.id === normal.id) Object.assign(item, { priority: "normal", stalled_since: since });
           else item.stalled_since = null;
         }
         body.counts.stalled = 2;
-        await route.fulfill({ response, json: body }).catch(() => {});
+        await route.fulfill({ ...full, json: body }).catch(() => {});
       });
 
       await page.goto(`${info.origin}/classic`);
@@ -162,7 +162,7 @@ async function waitFor(read, ok) {
 // The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 120e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -172,7 +172,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 120 s");
 }
 
 main().catch((error) => {

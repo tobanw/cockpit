@@ -73,7 +73,9 @@ let server, browser, serverLog = "";
   await check("P1", async (page, context) => {
     for (const kind of ["goals", "inbox-settings"]) {
       await main(page);
-      const draft = kind === "goals" ? "Finish tasks\nReview reminders" : await call("GET", "/api/inbox-settings");
+      const draft = kind === "goals"
+        ? [{ text: "Finish tasks", paused: false }, { text: "Review reminders", paused: true }]
+        : await call("GET", "/api/inbox-settings");
       if (kind !== "goals") {
         draft.rules.points = ["Help Ana first", "Review tasks"];
         draft.sources.text = "Check the tasks list";
@@ -95,18 +97,20 @@ let server, browser, serverLog = "";
       await page.reload();
       await page.waitForFunction(() => ui.state);
       if (kind === "goals") {
-        await page.evaluate(() => openGoalsEditor());
-        assert.equal(await page.locator(".goals-field").inputValue(), draft);
-        await page.locator(".goals-field").fill("Finish tasks and reminders");
+        await page.evaluate(() => openSettings("goals"));
+        const rows = await page.locator("#settings-view .goal-entry").evaluateAll((items) => items.map((item) => ({
+          text: item.querySelector(".goal-entry-text").value, paused: item.classList.contains("paused") })));
+        assert.deepEqual(rows, draft);
+        await page.locator("#settings-view .goal-entry-text").first().fill("Finish tasks and reminders");
         await page.unroute(`**/api/${kind}`);
-        await page.locator("#goals-dialog button[type=submit]").click();
+        await page.locator("#settings-view button[type=submit]").click();
       } else {
-        await page.evaluate(() => openInboxSettings());
-        assert.deepEqual(await page.locator(".inbox-point-text").evaluateAll((boxes) => boxes.map((box) => box.value)), draft.rules.points);
-        assert.equal(await page.locator("#inbox-sources").inputValue(), draft.sources.text);
-        await page.locator("#inbox-sources").fill("Check reminders too");
+        await page.evaluate(() => openSettings("inbox"));
+        assert.deepEqual(await page.locator("#settings-view .inbox-point-text").evaluateAll((boxes) => boxes.map((box) => box.value)), draft.rules.points);
+        assert.equal(await page.locator("#settings-view #inbox-sources").inputValue(), draft.sources.text);
+        await page.locator("#settings-view #inbox-sources").fill("Check reminders too");
         await page.unroute(`**/api/${kind}`);
-        await page.locator("#inbox-settings-dialog button[type=submit]").click();
+        await page.locator("#settings-view button[type=submit]").click();
       }
       await page.waitForFunction((kind) => !localStorage.getItem(`cockpit.unsaved:/api/${kind}`), kind);
     }
@@ -186,7 +190,7 @@ let server, browser, serverLog = "";
     await page.clock.install();
     await page.evaluate((id) => {
       const step = STEP_LISTS.flatMap((name) => ui.state[name]).find((entry) => entry.id === id);
-      window.sendingCheck = handOffStep(step, "Review tasks", {session_id:step.target.session_id}, "Tasks session", null, null, null);
+      window.sendingCheck = handOffStep(step, "Review tasks", {session_id:step.target.session_id}, [], "Tasks session", null, null, null);
     }, data.step.id);
     await page.evaluate(() => window.sendingCheck);
     await page.locator("#toast .toast-more").click();

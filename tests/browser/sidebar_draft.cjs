@@ -1,5 +1,5 @@
-// An item holding an unsent draft is marked in the list at the left of / (SPEC NEXT-39, to-do 389): an amber
-// pencil before the row's age. Checks, at desktop width:
+// An item holding an unsent draft is marked in the list at the left of / (SPEC NEXT-39): an amber pencil before the
+// row's age. Checks, at desktop width:
 // - no pencil while nothing is typed;
 // - typing in the item's step's reply box shows the pencil on that item's row at once, and on no other row;
 // - it is there again after a reload, and while another item shows;
@@ -10,8 +10,8 @@
 // - the pencil is in the user's amber;
 // - no page errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/sidebar_draft.cjs
 
@@ -19,13 +19,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -53,9 +52,9 @@ async function main() {
     const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
       body === undefined ? undefined : JSON.stringify(body));
 
-    // The copied database's open steps are snoozed, so this run's steps lead the queue.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's steps lead the queue.
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     // Both steps answer to the fake session, but only the first item has it as its own (primary) session, so a draft
     // in that session's conversation view is the first item's alone.
@@ -67,7 +66,7 @@ async function main() {
       });
       return answer.step;
     };
-    const first = await put("pencil-first", "Pick the pilot", 100, [SESSION_B]);
+    const first = await put("pencil-first", "Pick the reminder time", 100, [SESSION_B]);
     const second = await put("pencil-second", "Merge the fix", 90, []);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -92,7 +91,7 @@ async function main() {
     check("no pencil while nothing is typed", JSON.stringify(await pencils()) === "[false,false]", JSON.stringify(await pencils()));
 
     await box.click();
-    await page.keyboard.type("Pilot B");
+    await page.keyboard.type("Friday at ten");
     const typed = await settle([true, false]);
     check("typing shows the pencil on its item's row only", JSON.stringify(typed) === "[true,false]", JSON.stringify(typed));
     const colour = await page.evaluate((id) => {
@@ -127,9 +126,9 @@ async function main() {
     const sent = await settle([false, false]);
     refuse();
     const back = await settle([true, false]);
-    const words = await waitFor(() => page.evaluate((key) => ui.drafts.get(key) || "", `msg:step:${first.id}`), (text) => text === "Pilot B", 30e3);
+    const words = await waitFor(() => page.evaluate((key) => ui.drafts.get(key) || "", `msg:step:${first.id}`), (text) => text === "Friday at ten", 30e3);
     check("Send takes the pencil away; refused, it comes back with the words",
-      JSON.stringify(sent) === "[false,false]" && JSON.stringify(back) === "[true,false]" && words === "Pilot B", JSON.stringify({ sent, back, words }));
+      JSON.stringify(sent) === "[false,false]" && JSON.stringify(back) === "[true,false]" && words === "Friday at ten", JSON.stringify({ sent, back, words }));
     await page.unroute("**/hand-off");
 
     await page.reload();
@@ -141,7 +140,7 @@ async function main() {
     check("emptying the box takes the pencil away", JSON.stringify(cleared) === "[false,false]", JSON.stringify(cleared));
 
     // Words kept from before, in the close reason and in the session's conversation view.
-    // The conversation view keeps one box per item it was opened for (CODEX-233): its words mark that item alone.
+    // The conversation view keeps one box per item it was opened for (regression check): its words mark that item alone.
     for (const [what, key, want] of [
       ["a close reason", `close:${first.id}`, [true, false]],
       ["the session's conversation view opened for the first item", `msg:view:${SESSION_B}:${first.item_id}`, [true, false]],
@@ -153,21 +152,23 @@ async function main() {
       const shown = await settle(want);
       check(`words left in ${what} show the pencil on that item`, JSON.stringify(shown) === JSON.stringify(want), JSON.stringify(shown));
     }
-    // Words kept under the key from before the view's box was per item (CODEX-233) still mark the item the session
-    // leads, and the view opened for that item takes them over.
-    await page.evaluate((key) => localStorage.setItem("cockpit.drafts", JSON.stringify([[key, "Older thought"]])), `msg:view:${SESSION_B}`);
+    // Words in the session's view opened without an item (regression check) mark no item, the view opened for the item
+    // the session leads leaves them where they are, and the view opened without an item shows them.
+    await page.evaluate((key) => localStorage.setItem("cockpit.drafts", JSON.stringify([[key, "Loose thought"]])), `msg:view:${SESSION_B}`);
     await page.reload();
     await box.waitFor({ timeout: 30e3 });
-    const old = await settle([true, false]);
-    check("words under the old key show the pencil on the item the session leads", JSON.stringify(old) === "[true,false]", JSON.stringify(old));
-    await page.evaluate(([session, itemId]) => window.openSessionView(session, itemId), [SESSION_B, first.item_id]);
-    const adopted = await waitFor(() => page.evaluate(() => {
-      const area = document.querySelector("#session-composer textarea");
-      return { box: area ? area.value : null, stored: JSON.parse(localStorage.getItem("cockpit.drafts") || "[]") };
-    }), (seen) => seen.box === "Older thought", 30e3);
-    check("the view opened for that item takes the old words over",
-      adopted.box === "Older thought" && JSON.stringify(adopted.stored.map(([key]) => key)) === JSON.stringify([`msg:view:${SESSION_B}:${first.item_id}`]),
-      JSON.stringify(adopted));
+    const loose = await settle([false, false]);
+    check("words in the view opened without an item show no pencil", JSON.stringify(loose) === "[false,false]", JSON.stringify(loose));
+    const viewBox = (itemId, words) => page.evaluate(([session, item]) => window.openSessionView(session, item), [SESSION_B, itemId])
+      .then(() => waitFor(() => page.evaluate(() => {
+        const area = document.querySelector("#session-composer textarea");
+        return { box: area ? area.value : null, stored: JSON.parse(localStorage.getItem("cockpit.drafts") || "[]") };
+      }), (seen) => seen.box === words, 30e3));
+    const forItem = await viewBox(first.item_id, "");
+    check("the view opened for the item leaves those words where they are",
+      forItem.box === "" && JSON.stringify(forItem.stored) === JSON.stringify([[`msg:view:${SESSION_B}`, "Loose thought"]]), JSON.stringify(forItem));
+    const alone = await viewBox(null, "Loose thought");
+    check("the view opened without an item shows them", alone.box === "Loose thought", JSON.stringify(alone));
     await page.evaluate(() => localStorage.setItem("cockpit.drafts", "[]"));
 
     check("no page errors", errors.length === 0, errors.join(" | "));

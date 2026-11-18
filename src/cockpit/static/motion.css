@@ -163,9 +163,9 @@
   }
 }
 
-/* After a close or a Send on Next up (to-do 455), the page starts a shade darker under the leaving card's animation
-   and lightens into place as the next step comes in; motion.js's dimNext() adds this shade and fades it out. It
-   covers the whole window, the header, the phone bar and the margins beside the column included (to-do 495), and
+/* After a close or a Send on Next up, the page starts a shade darker under the leaving card's animation
+   and lightens into place as the next step comes in; motion.js's dimNext adds this shade and fades it out. It
+   covers the whole window, the header, the phone bar and the margins beside the column included, and
    lets every click through. The toast with its Undo (30) and the leaving card's copies (.close-fx and .tear-piece at
    39) stay over it. */
 :root { --arrive-dim: oklch(0.25 0.01 65 / .16); }
@@ -181,15 +181,17 @@
   opacity: 0;
 }
 
-/* The last step's Task done key: one press completes the task (feedback 265), and its words show; with a last
-   message in the reply box it reads "Task done + send". */
+/* The last step's Task done key: one press completes the task, and its words show; with a last
+   message in the reply box, and a session to send it to, it reads "Task done + send". */
 .step-keys > .button.task-done { gap: 6px; padding: 0 12px 0 10px; font-weight: 600; }
 
 /* A closing answer: the reply and the completion in one press. */
 :root .answers > .button.answer.closes { gap: 6px; padding-left: 10px; font-weight: 600; }
 .answers > .button.answer.closes .icon { flex: none; }
+/* Beside a closing answer, Task done waits for a typed last message (CONTROL-31). */
+.answers > .button.task-done[hidden] { display: none; }
 
-/* The close keys go down as they are pressed (feedback 242); the close animation springs them back. */
+/* The close keys go down as they are pressed; the close animation springs them back. */
 @media (prefers-reduced-motion: no-preference) {
   :root :is(.step-keys > .button.task-done, .answers > .button.answer.closes, .button.close-item) { transition: transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
   :root :is(.step-keys > .button.task-done, .answers > .button.answer.closes, .button.close-item):active:not(:disabled) { transform: scale(0.94); transition-duration: 70ms; }
@@ -218,7 +220,7 @@
 .close-box .composer-foot { justify-content: flex-end; gap: 6px; }
 
 /* The completion. */
-/* The close (CONTROL-17, feedback 242): one of seven animations, each built from copies of the card and a few small
+/* The close (CONTROL-17): one of seven animations, each built from copies of the card and a few small
    pieces in boxes fixed over the page (.close-fx). The torn card's pieces are each a copy clipped to its shape, in a box
    the size of that shape, with a torn edge a shade off the card. */
 .close-fx { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }

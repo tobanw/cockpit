@@ -1,15 +1,15 @@
-// Feedback on the page at / (to-do 422): the crosshair key before + at the rail's top does what + does, with a part
+// Feedback on the page at /: the crosshair key before + at the rail's top does what + does, with a part
 // of the page picked first. Checks, at phone and desktop width:
 // - the rail's top line holds Feedback, then +, as two keys of the same size, Feedback drawn as the crosshair;
 // - pressing Feedback starts picking and keeps the Add dialog closed, Feedback lit;
 // - a click on a part opens the Add dialog with that part attached;
 // - Add makes the item, and its summary carries the part;
 // - Escape before a pick leaves no Add dialog open, and the F key does the same as the key;
-// - + clicked and closed leaves no focus ring on it (feedback 372); opened with the A key, focus returns to +;
+// - + clicked and closed leaves no focus ring on it; opened with the A key, focus returns to +;
 // - no page errors.
-// Saves a screenshot of the rail's top and of the dialog per width in the work dir.
+// Saves a screenshot of the two keys and of the dialog per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/feedback_add.cjs
@@ -18,13 +18,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -60,14 +59,15 @@ async function main() {
       if (width < 640) await page.evaluate(() => setPhoneScreen(true, false));
       await page.locator("#sidebar .side-row").first().waitFor({ timeout: 30e3 });
 
-      const keys = await page.evaluate(() => [...document.querySelector(".rail-actions").children].map((el) => {
+      // Reload leads these keys only while a newer Cockpit runs (UI-13).
+      const keys = await page.evaluate(() => [...document.querySelector(".rail-actions").children].filter((el) => !el.hidden).map((el) => {
         const box = el.getBoundingClientRect();
         return { id: el.id || el.className, w: Math.round(box.width), h: Math.round(box.height), icon: el.querySelector("svg")?.getAttribute("class") };
       }));
       check(`${width} px: Feedback comes first, then +`, keys[0]?.id === "feedback-mode" && keys[1]?.id.includes("sidebar-add"), JSON.stringify(keys));
       check(`${width} px: Feedback is drawn as the crosshair`, keys[0]?.icon === "icon icon-pick", JSON.stringify(keys[0]));
       check(`${width} px: Feedback and + are the same size`, keys[0]?.w === keys[1]?.w && keys[0]?.h === keys[1]?.h && keys[0]?.w > 0, JSON.stringify(keys));
-      await page.locator(".rail-top").screenshot({ path: path.join(work, `rail-top-${width}.png`) });
+      await page.locator(".rail-actions").screenshot({ path: path.join(work, `rail-keys-${width}.png`) });
 
       // Escape before a pick leaves nothing open.
       await page.locator("#feedback-mode").click();
@@ -107,7 +107,7 @@ async function main() {
       check(`${width} px: Add makes the item with the part in its summary`, Boolean(summary) && summary.includes("Attached part of the page"),
         `${summary} (row ${rowText})`);
 
-      // + opened with a click and closed with Escape leaves no ring on + (feedback 372); opened with the A key, the
+      // + opened with a click and closed with Escape leaves no ring on +; opened with the A key, the
       // focus goes back to it.
       if (width < 640) await page.evaluate(() => setPhoneScreen(true, false));
       await page.locator(".rail-actions .sidebar-add").click();

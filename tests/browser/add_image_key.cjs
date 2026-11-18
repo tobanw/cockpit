@@ -1,14 +1,13 @@
-// The Add dialog's image key (SPEC CONTROL-8, feedback 344): a key in the dialog's foot opens the browser's file
-// picker, and the images picked wait beside the text like pasted ones, then go onto the new item. Checks, at phone
-// and desktop width:
+// The Add dialog's image key (SPEC CONTROL-8): a key in the dialog's foot opens the browser's file picker, and the
+// images picked wait beside the text like pasted ones, then go onto the new item. Checks, at phone and desktop width:
 // - the key shows in the foot, named for what it does;
 // - two images picked through it show as thumbnails in the dialog, and focus stays on the key;
 // - Add makes the item with both images on it;
 // - no page errors.
 // Saves a screenshot of the dialog per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about half a minute.
 //
 // Usage, from the checkout: node tests/browser/add_image_key.cjs
@@ -17,14 +16,13 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 const zlib = require("node:zlib");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -55,7 +53,7 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);
-      // The first drawing can take a while on a busy devbox.
+      // The first drawing can take a while on a busy host.
       await page.locator(".layout > .primary").waitFor({ timeout: 30e3 });
       await page.locator("#add").click({ timeout: 30e3 });
       const area = page.locator('#add-box textarea[data-key="add:new"]');

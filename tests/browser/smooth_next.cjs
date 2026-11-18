@@ -1,29 +1,25 @@
 // The card that takes Next up after a Send shows whole and still (SPEC UI-16, UI-62): the steps after the card load
 // ahead (app.js warmNext), so the next card draws with its history, figure images and figure pages at their sizes,
-// rather than with a history placeholder that the history then pushes down, and images and frames that grow.
-// Checks, at 1440 px, after Send on Next up's reply box:
-// - the next card's first drawing shows no history placeholder, and each figure image in it has its height;
-// - for 3 s after, while the same step holds the card, none of its parts changes top or height by more than 2 px.
-//
-// The copied database's open steps are snoozed, and the test puts two steps of its own: the one it sends on, and the
-// next, whose body holds a paragraph, a figure page 420 px high and an image, so each would push the reply box down
-// as it arrived. Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says
-// what it needs) and drives a headless Chromium. Exits 1 when a check failed. A run takes about half a minute.
-//
-// Usage, from the checkout: node tests/browser/smooth_next.cjs
+// rather than with a history placeholder that the history then pushes down, and images and frames that grow. Checks,
+// at 1440 px, after Send on Next up's reply box: - the next card's first drawing shows no history placeholder, and
+// each figure image in it has its height; - for 3 s after, while the same step holds the card, none of its parts
+// changes top or height by more than 2 px.  The fixture database's open steps are snoozed, and the test puts two steps
+// of its own: the one it sends on, and the next, whose body holds a paragraph, a figure page 420 px high and an
+// image, so each would push the reply box down as it arrived. Starts serve_preview.py (this checkout's Cockpit on a
+// synthetic database; README.md says what it needs) and drives a headless Chromium. Exits 1 when a check
+// failed. A run takes about half a minute.  Usage, from the checkout: node tests/browser/smooth_next.cjs
 
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 const zlib = require("node:zlib");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const STILL_MS = 3000;
@@ -31,7 +27,7 @@ const STILL_MS = 3000;
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "smooth-next-test", "content-type": "application/json" };
 const CHART = `<!doctype html><style>body{margin:8px;font:14px sans-serif}.bar{height:40px;margin:10px 0;background:#5b7cfa}</style>
-<h3>Signups by week</h3>${[60, 75, 90, 120, 160].map((width) => `<div class="bar" style="width:${width * 2}px"></div>`).join("")}
+<h3>Exports by week</h3>${[20, 40, 60, 80, 100].map((width) => `<div class="bar" style="width:${width * 2}px"></div>`).join("")}
 <div style="height:100px"></div>`;
 
 const { chromium } = require(PLAYWRIGHT);
@@ -57,10 +53,13 @@ function recorder() {
     const start = performance.now();
     const tick = () => {
       const card = document.querySelector("#next > [data-step]:not(.motion-ghost)");
-      const parts = card ? [...card.querySelectorAll("section.history, .hist-ghost, .prose, img.figure-image, iframe.figure-frame, .composer")]
+      const parts = card ? [...card.querySelectorAll("section.hist-fold-card, section.history, .hist-ghost, .prose, img.figure-image, iframe.figure-frame, .composer")]
+        .filter((el) => !el.matches("section.history") || !el.closest(".hist-fold-card"))
         .map((el, index) => {
           const box = el.getBoundingClientRect();
-          return { key: `${index}:${el.tagName}.${el.classList[0]}`, top: Math.round(box.top), height: Math.round(box.height) };
+          return { key: `${index}:${el.tagName}.${el.classList[0]}`, item: el.dataset.item,
+            src: el.getAttribute("src") || el.dataset.src, text: el.textContent,
+            top: Math.round(box.top), width: box.width, height: Math.round(box.height) };
         }) : [];
       window.__frames.push({ t: Math.round(performance.now() - start), step: card ? card.dataset.step : null, parts });
       if (performance.now() - start < 8000) requestAnimationFrame(tick);
@@ -84,20 +83,20 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, JSON.stringify(body));
     const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
       body === undefined ? undefined : JSON.stringify(body));
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const first = await agent("PUT", "/api/items", { key: `note:smooth-first-${run}`, title: "Smooth test first", priority: "urgent" });
     const second = await agent("PUT", "/api/items", { key: `note:smooth-next-${run}`, title: "Smooth test next", priority: "urgent" });
-    const chart = await agent("POST", `/api/items/${second.id}/pages`, { title: "Signups by week", html: CHART });
+    const chart = await agent("POST", `/api/items/${second.id}/pages`, { title: "Exports by week", html: CHART });
     const image = await call(info.origin, { ...cookie, "content-type": "image/png" }, "POST", `/api/items/${second.id}/images`, png(240, 90));
     const sentStep = (await agent("POST", "/api/steps", {
       item_id: first.id, need: `send-${run}`, ask: "Reply to this step", score: 100, session_id: SESSION_B, body: "A step to send on.",
     })).step.id;
-    await agent("POST", "/api/steps", {
-      item_id: second.id, need: `next-${run}`, ask: "Ship the signup change?", score: 90, session_id: SESSION_B,
-      body: `Signups rose each week since the change.\n\n![Signups by week](page:${chart.id})\n\n![The new form](image:${image.id})\n\nThe form is shorter now.`,
-    });
+    const nextStep = (await agent("POST", "/api/steps", {
+      item_id: second.id, need: `next-${run}`, ask: "Ship the export change?", score: 90, session_id: SESSION_B,
+      body: `Exports rose each week since the change.\n\n![Exports by week](page:${chart.id})\n\n![The new form](image:${image.id})\n\nThe form is shorter now.`,
+    })).step.id;
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
@@ -122,10 +121,16 @@ async function main() {
     if (at < 0) throw new Error(`no other step took Next up within 8 s of the Send on step ${sent}`);
     const next = frames[at];
     console.error(`  sent step ${sent}; step ${next.step} took the card ${next.t} ms after`);
-    check("the next card's first drawing has its history", !next.parts.some((part) => part.key.endsWith(".hist-ghost")),
-      `a history placeholder showed: ${JSON.stringify(next.parts)}`);
-    const flat = next.parts.filter((part) => part.key.includes("IMG.") && part.height === 0);
-    check("each figure image on the next card has its height when it shows", flat.length === 0, `images at 0 px: ${JSON.stringify(flat)}`);
+    check("the expected step takes the next card", Number(next.step) === nextStep, `expected ${nextStep}, got ${next.step}`);
+    const history = next.parts.filter((part) => part.item === String(second.id));
+    const sized = (parts) => parts.length === 1 && parts[0].width > 0 && parts[0].height > 0;
+    check("the next card's first drawing has its history", sized(history)
+      && history[0].text.includes("Ship the export change?") && !next.parts.some((part) => part.key.endsWith(".hist-ghost")),
+      JSON.stringify(history));
+    const images = next.parts.filter((part) => part.key.includes("IMG.") && part.src === `/item-images/${image.id}`);
+    check("the known figure image has positive dimensions when it shows", sized(images), JSON.stringify(images));
+    const framesShown = next.parts.filter((part) => part.key.includes("IFRAME.") && part.src?.startsWith(`/pages/${chart.id}/figure?v=`));
+    check("the known figure frame has positive dimensions when it shows", sized(framesShown), JSON.stringify(framesShown));
     const still = frames.slice(at).filter((frame) => frame.t - next.t <= STILL_MS && frame.step === next.step);
     const moved = [];
     for (const frame of still) {

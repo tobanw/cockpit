@@ -1,14 +1,14 @@
-// The empty Inbox (SPEC UI-63; to-do 433). Once the last step is gone, the list at the left still shows the Inbox
-// with its count 0 and one "Nothing waiting" row, picked while the card shows the empty Inbox. The sweeper's ideas
-// for a next step come as ordinary steps (NEXT-45), so the empty card lists nothing under its notice. Checks, at
-// 1280 px dark and 390 px light:
+// The empty Inbox (SPEC UI-63). Once the last step is gone, the list at the left still shows the Inbox with its count 0
+// and one "Nothing waiting" row, picked while the card shows the empty Inbox. The sweeper's ideas for a next step come
+// as ordinary steps (NEXT-45), so the empty card lists nothing under its notice. Checks, at 1280 px dark and 390 px
+// light:
 // - Inbox shows with count 0 and its "Nothing waiting" row is picked (sel, aria-current);
 // - the card shows the empty notice and nothing under it;
 // - picking another item and then the "Nothing waiting" row brings the empty Inbox back, picked;
 // - no page errors.
 // Screenshots go to the work folder.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/empty_inbox.cjs
@@ -17,12 +17,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = process.env.BROWSER_EXECUTABLE || path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 
@@ -46,7 +45,7 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
       return response.json();
     };
-    // Empty the queue and ready next on the copy, so the Inbox is empty.
+    // Empty the queue and ready next in the fixture database, so the Inbox is empty.
     let state = await call(user, "GET", "/api/state");
     for (const step of [...state.queue, ...state.ready_next]) await call(user, "POST", `/api/steps/${step.id}/dismiss`, {});
     state = await call(user, "GET", "/api/state");

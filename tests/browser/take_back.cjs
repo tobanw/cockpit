@@ -1,19 +1,17 @@
-// Take back after Send says what became of the message, and gives its words back (feedback 244: "I clicked take
-// back but nothing clear happened, I wanted to add a follow up message"). Checks, at laptop and phone width:
+// Take back after Send says what became of the message, and gives its words back. Checks, at laptop and phone width:
 // - Send on Next up hands the step off, and the notice offers Take back;
 // - a notice the pointer rests on keeps the message waiting on Cockpit;
-// - Take back draws the step at the top of the queue at once, where Cockpit puts it, not in Ready next until
-//   Cockpit answers (item 362: "I clicked take back ... but it took a long time to come back");
-// - Take back brings the step back with its reply box open, holding the words that were not sent, and the
-//   notice says the message was not sent and its words are back in the box;
+// - Take back draws the step at the top of the queue at once, where Cockpit puts it, not in Ready next until Cockpit
+//   answers;
+// - Take back brings the step back with its reply box open, holding the words that were not sent, and the notice says
+//   the message was not sent and its words are back in the box;
 // - no failed receipt stays under the box, and on Cockpit the message is set aside unsent;
 // - Send from the box again hands the step off with the added words.
-// - Send pressed while a Take back is still on its way to Cockpit waits for it, and hands the step off with its
-//   receipt kept (CODEX-190); its notice keeps Take back, and says so when the Take back found the earlier message
-//   already gone.
+// - Send pressed while a Take back is still on its way to Cockpit waits for it, and hands the step off with its receipt
+//   kept; its notice keeps Take back, and says so when the Take back found the earlier message already gone.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
 // Usage, from the checkout: node tests/browser/take_back.cjs [screenshot folder]
@@ -22,13 +20,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -57,10 +54,10 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed and its timer paused, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed and its timer paused, so this run's step is Next up.
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
@@ -81,10 +78,10 @@ async function main() {
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/classic`, { timeout: 90000 });
       const card = page.locator(`#next article[data-step="${id}"]`).first();
-      // The first drawing of a copy of the live board can take long on a busy devbox.
+      // The first drawing of a synthetic board can take long on a busy host.
       await card.waitFor({ timeout: 90000 });
       // What the page draws at the press, before Cockpit answers: the step taken back leads the queue, as Cockpit puts
-      // it, rather than waiting in Ready next until Cockpit's answer moves it (item 362).
+      // it, rather than waiting in Ready next until Cockpit's answer moves it.
       const placed = await page.evaluate((id) => {
         const step = ui.state.queue.find((other) => other.id === id);
         const old = "2026-01-01T00:00:00Z";
@@ -120,7 +117,7 @@ async function main() {
       const takeBack = page.locator("#toast button", { hasText: "Take back" });
       await takeBack.waitFor();
       check(`${width}: Send hands the step off and the notice offers Take back`, true, "");
-      // The pointer keeps the notice up, so Cockpit's wait starts again before its limit ends under it (CODEX-247).
+      // The pointer keeps the notice up, so Cockpit's wait starts again before its limit ends under it.
       const holding = page.waitForRequest((request) => /\/api\/messages\/\d+\/hold$/.test(request.url()), { timeout: 25000 }).catch(() => null);
       await page.locator("#toast").hover();
       check(`${width}: a notice the pointer rests on holds the message on Cockpit`, (await holding) !== null, "no hold in 25 s");
@@ -152,7 +149,7 @@ async function main() {
       check(`${width}: Send again hands the step off with the added words`,
         handed && handed.handoff.text === `${words} and add a link to the PR.`, JSON.stringify(handed && handed.handoff.text));
 
-      // Take back slow to reach Cockpit, and Send pressed before it answers: the Send waits for it, and goes (CODEX-190).
+      // Take back slow to reach Cockpit, and Send pressed before it answers: the Send waits for it, and goes (regression check).
       let slowed = false;
       await page.route(`**/api/steps/${id}/return`, async (route) => {
         if (slowed) return route.fallback();
@@ -169,7 +166,7 @@ async function main() {
       page.on("request", onRelease);
       await card.locator(".composer:not(.feedback-box) button.send").first().click();
       await sleep(4000);
-      // The Take back's own notice leaves the Send's in place, so the Send can still be taken back (CODEX-190 port review).
+      // The Take back's own notice leaves the Send's in place, so the Send can still be taken back.
       const notice = await page.locator("#toast").evaluate((el) => !el.hidden && [...el.querySelectorAll("button")].some((button) => button.textContent === "Take back"));
       check(`${width}: the Send that waited keeps its notice with Take back`, notice && releases.length === 0,
         `notice with Take back: ${notice}; releases: ${releases.join(", ")}`);
@@ -179,14 +176,14 @@ async function main() {
       check(`${width}: Send pressed while Take back is on its way waits for it and hands the step off`,
         quickly && quickly.handoff.text.includes(`Sent before the Take back landed ${width}`) && !/Not sent/.test(refusal),
         `${JSON.stringify(quickly && quickly.handoff.text)}; notice: ${refusal}`);
-      // The Take back it waited for leaves the Send's receipt in place (CODE-3 round 1).
+      // The Take back it waited for leaves the Send's receipt in place (CODE-3).
       const mark = await page.evaluate((stepId) => { const sent = ui.sent.get(stepId); return sent ? sent.text : null; }, id);
       check(`${width}: the Send that waited keeps its receipt for when the step comes back`,
         mark === `Sent before the Take back landed ${width}`, JSON.stringify(mark));
       await page.unroute(`**/api/steps/${id}/return`);
 
       // A Take back that finds its message already gone, answering after a newer Send: the newer notice keeps Take back
-      // and adds that the earlier message had gone (CODEX-190 port review, round 2). The page gets Cockpit's answer with
+      // and adds that the earlier message had gone. The page gets Cockpit's answer with
       // `stopped` false, as when the message reached its session before the Take back.
       let answeredLate = false;
       await page.route(`**/api/steps/${id}/return`, async (route) => {
@@ -214,7 +211,7 @@ async function main() {
       check(`${width}: the correction's notice keeps Take back and its tooltip, and says the earlier message had gone`,
         lateNotice.shown && lateNotice.takeBack && lateNotice.text.includes("Your earlier message had already gone to the session.")
           && lateNotice.tip.startsWith("Your message goes once this notice is gone") && lateReleases.length === 0, JSON.stringify({ ...lateNotice, lateReleases }));
-      // Add more rewords the notice, and the sentence stays (CODE-3 round 8).
+      // Add more rewords the notice, and the sentence stays (CODE-3).
       await page.locator("#toast button.toast-more").click();
       await page.locator("#toast .toast-follow textarea").fill(`More for the correction ${width}`);
       await page.locator("#toast button.toast-follow-send").click();

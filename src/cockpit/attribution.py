@@ -1,10 +1,10 @@
-"""A PreToolUse hook that holds the user's posting rules: a comment or review an agent posts under
-The user's account says in its first line that Claude Code wrote it, and an HTML page a session
+"""A PreToolUse hook that holds two posting rules: a comment or review an agent posts under
+the user's account says in its first line that Claude Code wrote it, and an HTML page a session
 shares goes on Cockpit, never to Claude artifacts.
 
-The user's settings let Linear comments and `gh pr comment` / `gh issue comment` run without the
-auto-mode check, so this hook is what keeps the rule for them. It also checks `gh pr review`,
-which still goes to the auto-mode check. Of the Artifact tool's calls, it lets through only those
+Where permission settings let Linear comments run without the auto-mode check, this hook is what keeps
+the rule for them. It also checks GitHub comments, replies and reviews (from `gh pr comment`, `gh pr review`,
+`gh issue comment` and `gh api`) and Slack posts, which still go to the auto-mode check. Of the Artifact tool's calls, it lets through only those
 that read or show an artifact that already exists (SPEC API-3).
 
 Claude Code runs the hook before each matching call, with the call as JSON on stdin. The hook
@@ -27,7 +27,21 @@ from typing import Any
 from cockpit.config import user_name
 
 MARK = "[Claude Code]"
-LINEAR_COMMENT = "mcp__claude_ai_Linear__save_comment"
+# Linear's comment tool from the claude.ai connector, and from Linear's MCP server added to the machine as `linear`.
+LINEAR_COMMENTS = ("mcp__claude_ai_Linear__save_comment", "mcp__linear__save_comment")
+# Slack's tools that post text under the user's account, each with the field that holds the text: messages sent now,
+# scheduled or left as a draft, and the comment on a file shared to a channel. From the claude.ai connector, and from
+# Slack's MCP server added to the machine as `slack`.
+SLACK_POSTS = {
+    f"{server}__{tool}": field
+    for server in ("mcp__claude_ai_Slack", "mcp__slack")
+    for tool, field in (
+        ("slack_send_message", "message"),
+        ("slack_schedule_message", "message"),
+        ("slack_send_message_draft", "message"),
+        ("slack_complete_file_upload", "initial_comment"),
+    )
+}
 ARTIFACT = "Artifact"
 # The Artifact tool's actions that publish or change nothing; a call without an action publishes.
 ARTIFACT_READS = frozenset({"read", "list", "open"})
@@ -58,12 +72,32 @@ REPO_OPTIONS = {"--repo"}
 SHORT_BODY = {"b": "text", "F": "file"}
 SHORT_REPO = "R"
 GITHUB_URL = re.compile(r"^https://github\.com/([^/\s]+/[^/\s]+)")
-# Text a standing allow rule for comments matches (standing_rules.ALLOW); Claude Code matches it anywhere in the
-# command, quoted text included.
-KEEPER_REPO_TEXT = re.compile(r"--repo Keeper-Dating/")
-# Text that may run a GitHub post, read loosely for a call the hook cannot split into words: `gh`, then `comment` or
-# `review` as words, once quotes and backslashes are taken out; an API read of `/comments` or `reviewThreads` is none.
-GH_POST = re.compile(r"\bgh\b[\s\S]*\b(?:comment|review)\b")
+# gh api's options that take a value, each with what the value gives: a field sent as written ("text"), a field whose
+# `@FILE` value sends that file's text ("typed"), the file that holds the whole request ("input"), the method, or
+# nothing the hook reads (""). Its other options take none (`--paginate`, `-i`).
+API_OPTIONS = {
+    "--raw-field": "text", "--field": "typed", "--input": "input", "--method": "method", "--header": "", "--jq": "",
+    "--template": "", "--hostname": "", "--cache": "", "--preview": "",
+}  # fmt: skip
+API_SHORT = {"f": "text", "F": "typed", "X": "method", "H": "", "q": "", "t": "", "p": ""}
+# The REST addresses a GitHub post goes to: an issue's, pull request's, commit's or gist's comments, a review comment's
+# replies, and a pull request's reviews.
+API_POSTS = re.compile(r"(?:^|/)(?:comments|replies|reviews)$")
+# The REST addresses that change a post's text: one comment or review (`issues/comments/ID`, `pulls/comments/ID`,
+# `comments/ID`, `gists/GIST/comments/ID`, `pulls/N/reviews/ID`), and the submission of a pending review with its
+# text (`pulls/N/reviews/ID/events`). A DELETE to one removes the post and sends no text.
+API_EDITS = re.compile(r"(?:^|/)(?:comments/[^/]+|reviews/[^/]+(?:/events)?)$")
+# What a GraphQL mutation that posts text names: a `body`, or a mutation that adds or edits a comment or a review (its
+# text may come inside an input object, `addComment(input: $input)`, `updateIssueComment(input: $input)`).
+GRAPHQL_POST = re.compile(r"\bbody\b|\b(?:add|update)\w*(?:Comment|Review)\w*|\bsubmitPullRequestReview\b")
+# A mutation's `body` argument fed by its $body variable, the one text of a mutation the hook reads, and a `body`
+# argument fed by anything else.
+BODY_VARIABLE = re.compile(r"(?<![$\w])body\s*:\s*\$body\b")
+OTHER_BODY = re.compile(r"(?<![$\w])body\s*:(?!\s*\$body\b)")
+# Text that may run a GitHub post, read loosely for a call the hook cannot split into words, once quotes and
+# backslashes are taken out: `gh`, then `comment` or `review` as words, or `api` and then a body field, a mutation or
+# --input; an API read of `/comments` or `reviewThreads` is none.
+GH_POST = re.compile(r"\bgh\b[\s\S]*(?:\b(?:comment|review)\b|\bapi\b[\s\S]*(?:\bbody=(?!=)|\bmutation\b|--input\b))")
 # Outside quotes, bash expands a word that holds these (pathname and brace expansion); `_scan` puts GLOB_MARK before
 # each, so a word that holds one is no text or path the hook reads as written.
 GLOBS = "*?[{"
@@ -95,8 +129,10 @@ def refusal(call: dict[str, Any]) -> str | None:
     """Why the call breaks the posting rule, or None when it does not."""
     tool = call.get("tool_name")
     tool_input = call.get("tool_input") or {}
-    if tool == LINEAR_COMMENT:
+    if tool in LINEAR_COMMENTS:
         return _check(tool_input.get("body"), "This Linear comment")
+    if tool in SLACK_POSTS:
+        return _slack_refusal(tool_input, SLACK_POSTS[tool])
     if tool == ARTIFACT:
         if tool_input.get("action") in ARTIFACT_READS:
             return None
@@ -125,13 +161,17 @@ class Shell:
 
 @dataclass
 class Post:
-    """A GitHub post's command as gh reads its arguments: the options that give its text, each as its kind ("text"
-    or "file") and value, the repositories it names, and its stdin's sources, each as its kind ("heredoc", "file",
-    "text" or "other") and value."""
+    """A GitHub post's command as gh reads its arguments: the options that give its text, each as its kind ("text",
+    "file", or for gh api's --input the file of a JSON request, "json" or "graphql") and value, the repositories it
+    names, its stdin's sources, each as its kind ("heredoc", "file", "text" or "other") and value, a GraphQL call's
+    queries, each as its kind (the query as "text", the "file" that holds it, or the "graphql" request file of
+    --input) and value, and whether it is a `gh api` call."""
 
     bodies: list[tuple[str, str]]
     repos: list[str]
     stdin: list[tuple[str, str]]
+    queries: list[tuple[str, str]]
+    api: bool
 
 
 @dataclass
@@ -150,6 +190,19 @@ def _example() -> str:
     return f"**[Claude Code]** _written and posted by Claude Code on {user_name()}'s behalf_"
 
 
+def _slack_refusal(tool_input: dict[str, Any], field: str) -> str | None:
+    """Why a Slack post breaks the posting rule, or None. A file upload that names no channel shares nothing."""
+    if field == "initial_comment" and not tool_input.get("channel_id"):
+        return None
+    text = tool_input.get(field)
+    if not text:
+        return (
+            f"This Slack post goes out under {user_name()}'s account without text in `{field}`. Give it text that"
+            f" starts with the line: {_example()}"
+        )
+    return _check(text, "This Slack post")
+
+
 def _check(text: str | None, what: str) -> str | None:
     if text is None:
         return (
@@ -163,7 +216,7 @@ def _check(text: str | None, what: str) -> str | None:
         return None
     return (
         f"{what} goes out under {user_name()}'s account, so its first line must say Claude Code wrote it "
-        f"(the rule in ~/AGENTS.md). Start the text with: {_example()}"
+        f"on {user_name()}'s behalf. Start the text with: {_example()}"
     )
 
 
@@ -179,11 +232,12 @@ def _bash_refusal(command: str, whole: str, earlier: Earlier) -> str | None:
             return (
                 "The attribution hook cannot split this call into words (unbalanced quotes, an unended heredoc, a"
                 " `$(...)` or backtick in a heredoc bash expands, or a `$'...'` escape it does not read). Write the"
-                f" post's text to a file, pass it with --body-file FILE, and start it with the line: {_example()}"
+                " post's text to a file, pass it with --body-file FILE (with gh api, `-F body=@FILE`), and start it"
+                f" with the line: {_example()}"
             )
         return None
     # A substitution's commands run where the hook cannot follow them, and before the command they are in: what the
-    # call wrote may be in any file, also one a post in the same command reads (from the fix reviews of CODEX-92).
+    # call wrote may be in any file, also one a post in the same command reads.
     # A script of its own (a substitution's, a shell's) starts where the call may have changed any file before it.
     for inner in shell.substitutions:
         reason = _bash_refusal(inner, whole, Earlier(folder=None, files={}, changed=0))
@@ -225,8 +279,7 @@ def _bash_refusal(command: str, whole: str, earlier: Earlier) -> str | None:
                 return reason
         found = _gh_post(program)
         if found is not None:
-            wrapper, post_words = found
-            post = _post(post_words)
+            wrapper, post, post_words = found
             # A delete posts nothing, nor does a call for gh's help; one that also carries a body is checked like any
             # post.
             quiet = ("--delete-last" in program or {"--help", "-h"} & set(post_words)) and not post.bodies
@@ -235,7 +288,7 @@ def _bash_refusal(command: str, whole: str, earlier: Earlier) -> str | None:
             # A wrapper that starts gh in another folder leaves a relative body file unknown.
             moved = any(CHDIR.match(word) for word in wrapper)
             reason = None if quiet else _post_refusal(
-                whole, post, shell, Earlier(None, chain.files, chain.changed) if moved else chain
+                post, shell, Earlier(None, chain.files, chain.changed) if moved else chain
             )
             if reason:
                 return reason
@@ -332,10 +385,11 @@ def _redirections(words: list[str]) -> tuple[list[str], list[tuple[str, str, str
     return plain, redirections
 
 
-def _gh_post(program: list[str]) -> tuple[list[str], list[str]] | None:
-    """The words in front of a GitHub post's `gh` and its words after its subcommand, with options gh took before it
-    (`gh pr -R x comment`, `gh --repo x pr comment`, `gh pr --body TEXT comment`) put first; None for a command that runs no post. Any word in
-    front of `gh` may run it (`then gh`, `xargs gh`)."""
+def _gh_post(program: list[str]) -> tuple[list[str], Post, list[str]] | None:
+    """The words in front of a GitHub post's `gh`, the post, and its words after its subcommand (`gh pr comment`,
+    `gh api`), with options gh took before it (`gh pr -R x comment`, `gh --repo x pr comment`, `gh pr --body TEXT
+    comment`) put first; None for a command that runs no post. Any word in front of `gh` may run it (`then gh`,
+    `xargs gh`)."""
     for index, word in enumerate(program):
         if os.path.basename(word) != "gh":
             continue
@@ -353,7 +407,7 @@ def _gh_post(program: list[str]) -> tuple[list[str], list[str]] | None:
         # An option the hook does not know may take the word after it (`gh pr --attach shot.png comment`): that word
         # is its value unless it leads on to a post.
         unknown = False
-        while rest and len(names) < 2:
+        while rest and len(names) < 2 and names != ["api"]:
             word, rest = rest[0], rest[1:]
             if word in (*REPO_OPTIONS, *BODY_OPTIONS, *(f"-{char}" for char in (*SHORT_BODY, SHORT_REPO))):
                 moved += [word, *rest[:1]]
@@ -362,15 +416,125 @@ def _gh_post(program: list[str]) -> tuple[list[str], list[str]] | None:
             elif word.startswith("-"):
                 moved.append(word)
                 unknown = "=" not in word
-            elif unknown and not any(post[: len(names) + 1] == (*names, word) for post in POSTS):
+            elif unknown and not any(post[: len(names) + 1] == (*names, word) for post in (*POSTS, ("api",))):
                 moved.append(word)
                 unknown = False
             else:
                 names.append(word)
                 unknown = False
+        words = moved + rest + redirected
         if tuple(names) in POSTS:
-            return wrapper, moved + rest + redirected
+            return wrapper, _post(words), words
+        if names == ["api"] and (post := _api_post(words)) is not None:
+            return wrapper, post, words
     return None
+
+
+def _api_post(words: list[str]) -> Post | None:
+    """A `gh api` call as a post, from its words after `api`; None for a call that posts no text. A REST call posts
+    when it sends a request body (fields or --input, a method other than GET or HEAD) to an address that ends in
+    `comments`, `replies` or `reviews`, or sends one with a method other than DELETE to one comment or review
+    (`API_EDITS`). A GraphQL call may post when a query of it is a mutation that posts text (`_posts_text`), or is one
+    the call does not hold (`-F query=@FILE`, --input), which `_post_refusal` reads. The post's text is its `body` field
+    (sent as written, or the file a typed field's `@FILE` names), or the JSON request --input sends."""
+    words, redirections = _redirections(words)
+    address = None
+    methods: list[str] = []
+    fields: list[tuple[str, str, str]] = []
+    inputs: list[str] = []
+    options = True
+    index = 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if options and word == "--":
+            options = False
+            continue
+        if options and word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if name not in API_OPTIONS:
+                continue
+            kind = API_OPTIONS[name]
+        elif options and len(word) > 1 and word.startswith("-"):
+            # Short options run together (`-iXPOST`), read as gh reads them: an option followed by `=` and more takes
+            # that as its value, also one that needs none (`-f=body=TEXT`, `-i=t`); else the first that takes a value
+            # takes the rest of the word, or the next word.
+            position = next(
+                (
+                    at
+                    for at in range(1, len(word))
+                    if word[at] in API_SHORT or (word[at + 1 : at + 2] == "=" and word[at + 2 :])
+                ),
+                None,
+            )
+            if position is None or word[position] not in API_SHORT:
+                continue
+            kind = API_SHORT[word[position]]
+            equals = word[position + 1 :]
+            value = equals[1:] if len(equals) > 1 and equals[0] == "=" else equals
+        else:
+            address = word if address is None else address
+            continue
+        if not equals:
+            value = words[index] if index < len(words) else ""
+            index += 1
+        if kind == "method":
+            methods.append(value.upper())
+        elif kind == "input":
+            inputs.append(value)
+        elif kind and "=" in value:
+            key, _, field = value.partition("=")
+            fields.append((kind, key, field))
+    bodies = [
+        ("file", field[1:]) if kind == "typed" and field.startswith("@") else ("text", field)
+        for kind, key, field in fields
+        if key == "body"
+    ]
+    stdin = _stdin(redirections)
+    # The address's path, without its query string or `#` part, neither of which GitHub's routing reads.
+    endpoint = re.split("[?#]", (address or "").replace(GLOB_MARK, ""))[0].rstrip("/")
+    if endpoint.split("/")[-1] == "graphql":
+        requests = [("graphql", path) for path in inputs]
+        queries = [
+            ("file", field[1:]) if kind == "typed" and field.startswith("@") else ("text", field.replace(GLOB_MARK, ""))
+            for kind, key, field in fields
+            if key == "query"
+        ]
+        if all(kind == "text" and not _posts_text(query) for kind, query in queries + requests):
+            return None
+        return Post(bodies=bodies + requests, repos=[], stdin=stdin, queries=queries + requests, api=True)
+    # gh sends a GET unless told otherwise, or a POST when the call gives fields or --input.
+    method = methods[-1] if methods else ("POST" if fields or inputs else "GET")
+    if (method not in ("GET", "HEAD") and API_POSTS.search(endpoint)) or (
+        method not in ("GET", "HEAD", "DELETE") and API_EDITS.search(endpoint)
+    ):
+        return Post(bodies=bodies + [("json", path) for path in inputs], repos=[], stdin=stdin, queries=[], api=True)
+    return None
+
+
+def _posts_text(query: str) -> bool:
+    """The GraphQL query is a mutation that posts text."""
+    return bool(re.search(r"\bmutation\b", query) and GRAPHQL_POST.search(query))
+
+
+def _query(source: tuple[str, str], post: Post, shell: Shell, earlier: Earlier) -> str | None:
+    """A GraphQL call's query from one of its sources (`Post.queries`): the query as the call writes it, the text of
+    the file that holds it, or the `query` of the JSON request --input sends; None for one the hook cannot read, or
+    whose `$`s, backticks and backslashes bash may change."""
+    kind, value = source
+    if kind == "text":
+        return value
+    text = _stdin_text(post, shell, earlier) if value == "-" else _file(value, earlier)
+    if text is None or (text[1] and set("$`\\") & set(text[0])):
+        return None
+    if kind == "file":
+        return text[0]
+    try:
+        request = json.loads(text[0])
+    except ValueError:
+        return None
+    query = request.get("query") if isinstance(request, dict) else None
+    return query if isinstance(query, str) else None
 
 
 def _script(program: list[str], shell: Shell) -> str | None:
@@ -520,7 +684,7 @@ def _scan(command: str) -> Shell | None:
             stack.append(('"', -1))
             out.append(char)
             index += 1
-        # An escaped space or operator (`cd PR\\ #123`) is part of its word, so no comment starts after it.
+        # An escaped space or operator (`cd PR\\ #10`) is part of its word, so no comment starts after it.
         elif char == "#" and (previous := "".join(out[-1:]))[-1:] in ("", *WORD_START) and previous[:1] != "\\":
             close = command.find("\n", index)
             index = end if close < 0 else close
@@ -616,31 +780,32 @@ def _operator(word: str) -> str:
     return next((operator for operator in ("&&", "||", "|", "&") if operator in word), ";")
 
 
-def _post_refusal(whole: str, post: Post, shell: Shell, earlier: Earlier) -> str | None:
-    """Why a GitHub post breaks the posting rule, or None. gh takes the last of a repeated option, and its stdin is
-    the last redirection's, so a post gives each once (CODEX-92); and a standing rule allows a comment whose call
-    names a Keeper-Dating repository anywhere, quoted text included, so the repository gh posts to must be that one
-    (CODEX-91)."""
+def _post_refusal(post: Post, shell: Shell, earlier: Earlier) -> str | None:
+    """Why a GitHub post breaks the posting rule, or None. Repeated body, stdin and repository
+    arguments are refused because gh uses their last value."""
     # gh takes a repository as [HOST/]OWNER/REPO or its URL, and GitHub reads its name in any case.
     repos = list(dict.fromkeys(
         re.sub(r"^(?:https?://)?github\.com/", "", repo.casefold()).removesuffix("/").removesuffix(".git")
         for repo in post.repos
     ))
+    if len(post.bodies) > 1 and post.api:
+        return f"This GitHub post gives its text {len(post.bodies)} times, in body fields or --input. Give it once."
     if len(post.bodies) > 1:
         return f"This GitHub post gives its text {len(post.bodies)} times, and gh posts only the last. Give it once."
     if len(post.stdin) > 1:
         return f"This GitHub post redirects its stdin {len(post.stdin)} times, and gh reads only the last. Give it once."
     if len(repos) > 1:
         return f"This GitHub post names its repository {len(repos)} times ({', '.join(repos)}). Name it once."
-    # The whole call, as Claude Code may match the rule against any of it: the hook cannot tell which text it reads
-    # as this post's command.
-    if KEEPER_REPO_TEXT.search(whole) and not (repos and repos[0].startswith("keeper-dating/")):
-        return (
-            "This Bash call names a Keeper-Dating repository (`--repo Keeper-Dating/`), but this GitHub post goes"
-            " elsewhere. Run it in a call of its own, pass the repository it posts to with --repo OWNER/REPO, and"
-            " put text that names a Keeper-Dating repository in a file passed with --body-file FILE."
-        )
-    body = _body(post, shell, earlier)
+    # A GraphQL call posts nothing when the hook reads each of its queries and none posts text; one that posts gives
+    # the hook its text only as the $body variable its `body` arguments take.
+    queries = [_query(source, post, shell, earlier) for source in post.queries]
+    if queries and all(query is not None and not _posts_text(query) for query in queries):
+        return None
+    followed = all(
+        query is not None and (not _posts_text(query) or (BODY_VARIABLE.search(query) and not OTHER_BODY.search(query)))
+        for query in queries
+    )
+    body = _body(post, shell, earlier) if followed else None
     if body is not None and GLOB_MARK in body[0]:
         return (
             "This GitHub post's text has an unquoted `*`, `?`, `[` or `{`, which bash may expand into other text."
@@ -653,17 +818,34 @@ def _post_refusal(whole: str, post: Post, shell: Shell, earlier: Earlier) -> str
                 "This GitHub post's first line has a `$` or a backtick before [Claude Code], and bash may expand it"
                 f" into other text. Start the text with the line: {_example()}"
             )
+    if body is None and post.api:
+        return (
+            "This GitHub post through gh api has no text the attribution hook can read. Give the text as its body"
+            " field (`-f body=...`, `-F body=@FILE`, or `-F body=@-` with a heredoc), or as `body` in the JSON that"
+            " `--input FILE` sends; in a GraphQL mutation, as the $body variable its `body:` argument takes, the"
+            " query written in the call or in a file the hook can read. Start the text with the line:"
+            f" {_example()} The hook reads a file only when nothing but `cd`s, other posts and plain"
+            " `cat > FILE <<'EOF'` writes runs before the post in its call, and JSON from a heredoc only when the"
+            " heredoc is quoted (`<<'EOF'`)."
+        )
     return _check(body[0] if body else None, "This GitHub post")
+
+
+def _stdin(redirections: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
+    """A command's stdin's sources, from its redirections (`_redirections`), each as its kind ("heredoc", "file",
+    "text" or "other") and value. `2<<'EOF'` feeds another descriptor, not stdin."""
+    kinds = {"<": "file", "<<": "heredoc", "<<<": "text"}
+    return [
+        (kinds.get(operator, "other"), target)
+        for descriptor, operator, target in redirections
+        if "<" in operator and descriptor in ("", "0")
+    ]
 
 
 def _post(words: list[str]) -> Post:
     """The post as gh reads its arguments, from its words after `gh pr comment`."""
     words, redirections = _redirections(words)
-    kinds = {"<": "file", "<<": "heredoc", "<<<": "text"}
-    # `2<<'EOF'` feeds another descriptor, not gh's stdin.
-    stdin = [(kinds.get(operator, "other"), target) for descriptor, operator, target in redirections
-             if "<" in operator and descriptor in ("", "0")]
-    post = Post(bodies=[], repos=[], stdin=stdin)
+    post = Post(bodies=[], repos=[], stdin=_stdin(redirections), queries=[], api=False)
     options = True
     index = 0
     while index < len(words):
@@ -704,25 +886,43 @@ def _post(words: list[str]) -> Post:
 
 def _body(post: Post, shell: Shell, earlier: Earlier) -> tuple[str, bool] | None:
     """The text the post gives, with whether bash expands it from what the call says: its body option's text, the
-    file it names, or its stdin's heredoc, file or string, read from the post's own words alone; None when it gives
+    file it names, or its stdin's heredoc, file or string, read from the post's own words alone; for gh api's
+    --input, the `body` of the JSON request in that file (a GraphQL request's in its variables). None when it gives
     none the hook can read."""
     if not post.bodies:
         return None
     kind, value = post.bodies[0]
-    if kind == "file" and value == "-":
-        if not post.stdin:
-            return None
-        source, target = post.stdin[0]
-        if source == "heredoc":
-            return _heredoc(target, shell)
-        if source == "file":
-            return _file(target, earlier)
-        return (target + "\n", True) if source == "text" else None
-    if kind == "file":
-        return _file(value, earlier)
-    if cat := CAT_HEREDOC.fullmatch(value):
-        return _heredoc(f"{HEREDOC_MARK}{cat[1]}{HEREDOC_MARK}", shell)
-    return value, True
+    if kind == "text":
+        if cat := CAT_HEREDOC.fullmatch(value):
+            return _heredoc(f"{HEREDOC_MARK}{cat[1]}{HEREDOC_MARK}", shell)
+        return value, True
+    text = _stdin_text(post, shell, earlier) if value == "-" else _file(value, earlier)
+    if kind == "file" or text is None:
+        return text
+    # bash may change the `$`s, backticks and backslashes of a text it expands, and with them the JSON's text.
+    if text[1] and set("$`\\") & set(text[0]):
+        return None
+    try:
+        request = json.loads(text[0])
+    except ValueError:
+        return None
+    if kind == "graphql" and isinstance(request, dict):
+        request = request.get("variables")
+    body = request.get("body") if isinstance(request, dict) else None
+    return (body, False) if isinstance(body, str) else None
+
+
+def _stdin_text(post: Post, shell: Shell, earlier: Earlier) -> tuple[str, bool] | None:
+    """The text of the post's stdin, with whether bash expands it: its heredoc, file or string; None for none the
+    hook can read."""
+    if not post.stdin:
+        return None
+    source, target = post.stdin[0]
+    if source == "heredoc":
+        return _heredoc(target, shell)
+    if source == "file":
+        return _file(target, earlier)
+    return (target + "\n", True) if source == "text" else None
 
 
 def _heredoc(mark: str, shell: Shell) -> tuple[str, bool] | None:

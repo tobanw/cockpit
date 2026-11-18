@@ -4,9 +4,8 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const os = require("node:os");
-const { chromium } = require(path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright"));
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const staticDir = process.argv[2] || path.join(__dirname, "../../src/cockpit/static");
 const source = (name) => fs.readFileSync(path.join(staticDir, name), "utf8");
 const between = (text, start, end) => text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
@@ -16,6 +15,7 @@ async function setup(browser) {
   await page.route("http://127.0.0.1:8790/**", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Test</title><button>Act</button>" }));
   await page.goto("http://127.0.0.1:8790/");
   await page.addScriptTag({ content: source("errors.js") });
+  await page.addScriptTag({ content: source("reply.js") });
   return page;
 }
 

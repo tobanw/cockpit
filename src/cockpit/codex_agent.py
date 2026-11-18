@@ -2,7 +2,7 @@
 
 The user's Codex CLI login and model configuration are reused. Only threads started by
 Cockpit are controlled: another terminal or desktop app may already own its live threads.
-Thread IDs and replies survive a Cockpit restart; in-flight requests do not.
+The independent Codex worker keeps turns and live requests across web restarts.
 """
 
 from __future__ import annotations
@@ -18,9 +18,12 @@ import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from cockpit import db
+if TYPE_CHECKING:
+    from cockpit.codex_worker import WorkerClient
+
+from cockpit import config, db, patterns
 from cockpit.sessions import (
     SESSION_LOG_PARTS,
     SESSION_LOG_RESULT_MAX,
@@ -42,8 +45,7 @@ class CodexError(Exception):
 
 
 def installed_version(command: str) -> str | None:
-    """The version of the npm package that `command` runs; None for a Codex installed another way, which Cockpit's
-    daily update does not change either."""
+    """The version of the npm package that `command` runs; None when the executable is installed another way."""
     found = shutil.which(command)
     manifest = Path(os.path.realpath(found)).parent.parent / "package.json" if found else None
     if manifest is None:
@@ -61,68 +63,88 @@ class AppServer:
         self.command, self.on_event = command, on_event
         self._start_lock = threading.Lock()
         self._write_lock = threading.Lock()
+        # State and waiters share this lock; pipe writes and event callbacks run outside it.
         self._lock = threading.Lock()
         self._next_id = 0
         self._waiting: dict[int, queue.Queue] = {}
         self.process: subprocess.Popen | None = None
+        self._connected = False
         self.version: str | None = None
         self._reader: threading.Thread | None = None
 
-    def start(self) -> None:
+    def start(self) -> subprocess.Popen:
         with self._start_lock:
-            if self.process is not None and self.process.poll() is None:
-                return
-            if self._reader is not None:
-                self._reader.join(timeout=5)
-                if self._reader.is_alive():
-                    raise CodexError("Codex is still cleaning up its previous connection; try again shortly")
+            with self._lock:
+                if self._connected and self.process is not None and self.process.poll() is None:
+                    return self.process
+            # EOF can end the reader while the child is still alive. Reap that child
+            # and finish its disconnect callback before publishing a new connection.
+            self.close()
+            if self._reader is not None and self._reader.is_alive():
+                raise CodexError("Codex is still cleaning up its previous connection; try again shortly")
             try:
                 self.version = installed_version(self.command)
-                self.process = subprocess.Popen(
-                    [self.command, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                process = subprocess.Popen(
+                    [self.command, "app-server", "--enable", "fast_mode", "--enable", "ultrafast_mode"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, text=True, bufsize=1,
                     env={**os.environ, "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")},
                 )
             except OSError as exc:
                 raise CodexError(f"cannot start {self.command} app-server: {exc}; check codex --version and codex login") from exc
-            self._reader = threading.Thread(target=self._read, args=(self.process,), daemon=True)
+            with self._lock:
+                self.process = process
+                self._connected = True
+            self._reader = threading.Thread(target=self._read, args=(process,), daemon=True)
             self._reader.start()
             try:
-                self._request("initialize", {"clientInfo": {"name": "cockpit", "title": "Cockpit", "version": "0.1.0"}})
-                self.write({"method": "initialized", "params": {}})
+                self._request("initialize", {"clientInfo": {"name": "cockpit", "title": "Cockpit", "version": "0.1.0"}}, process)
+                self._write(process, {"method": "initialized", "params": {}})
             except Exception:
                 self.close()
                 raise
+            return process
+
+    def is_connected(self, process: subprocess.Popen | None) -> bool:
+        with self._lock:
+            return self._connected and process is self.process and process is not None and process.poll() is None
 
     def outdated(self) -> bool:
         """Whether another Codex was installed since this app-server started: it keeps the version it started on. A
         missing manifest, as midway through npm's install, is no new version yet."""
         installed = installed_version(self.command)
-        running = self.process is not None and self.process.poll() is None
+        running = self.is_connected(self.process)
         return running and installed is not None and installed != self.version
 
     def write(self, message: dict) -> None:
+        self._write(self.process, message)
+
+    def _write(self, process: subprocess.Popen | None, message: dict) -> None:
         with self._write_lock:
-            if self.process is None or self.process.poll() is not None or self.process.stdin is None:
-                raise CodexError("Codex app-server is not running")
+            with self._lock:
+                if (not self._connected or process is not self.process or process is None
+                        or process.poll() is not None or process.stdin is None):
+                    raise CodexError("Codex app-server disconnected; no request was sent")
             try:
-                self.process.stdin.write(json.dumps(message) + "\n")
-                self.process.stdin.flush()
+                process.stdin.write(json.dumps(message) + "\n")
+                process.stdin.flush()
             except OSError as exc:
                 raise CodexError("Delivery uncertain: connection to Codex broke; check the thread before retrying") from exc
 
     def request(self, method: str, params: dict) -> dict:
-        self.start()
-        return self._request(method, params)
+        return self.request_on(self.start(), method, params)
 
-    def _request(self, method: str, params: dict) -> dict:
+    def request_on(self, process: subprocess.Popen, method: str, params: dict) -> dict:
+        """Send on this connection; a dependent request must fail if it disconnected."""
+        return self._request(method, params, process)
+
+    def _request(self, method: str, params: dict, process: subprocess.Popen) -> dict:
         answer: queue.Queue = queue.Queue(maxsize=1)
         with self._lock:
             self._next_id += 1
             request_id = self._next_id
             self._waiting[request_id] = answer
         try:
-            self.write({"id": request_id, "method": method, "params": params})
+            self._write(process, {"id": request_id, "method": method, "params": params})
             try:
                 result = answer.get(timeout=60)
             except queue.Empty as exc:
@@ -151,15 +173,20 @@ class AppServer:
             process.terminate()
         finally:
             with self._lock:
+                if self.process is process:
+                    self._connected = False
                 for waiting in self._waiting.values():
                     if waiting.empty():
                         waiting.put_nowait({"error": {"message": "Delivery uncertain: Codex app-server disconnected"}})
             self.on_event({"method": "cockpit/disconnected", "params": {}})
 
     def close(self) -> None:
-        process = self.process
-        if process is not None and process.poll() is None:
-            process.terminate()
+        with self._lock:
+            process = self.process
+            self._connected = False
+        if process is not None:
+            if process.poll() is None:
+                process.terminate()
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -169,17 +196,18 @@ class AppServer:
             self._reader.join(timeout=5)
 
 
+# The most of a request's own words kept in its event.
+CALL_MAX = 2000
 APPROVAL_METHODS = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval",
                     "item/permissions/requestApproval", "item/tool/requestUserInput"}
 
 
 def mark_interrupted(conn) -> int:
-    """At start: the Codex turns a previous Cockpit left running are failed. Its app-server ended with it, so the turn
-    did not finish, and a thread still marked working would otherwise show as done."""
+    """At worker start, fail turns whose previous owner was lost. Web restarts keep the worker alive."""
     with db.transaction(conn):
         return conn.execute(
             "UPDATE codex_threads SET state = 'failed', detail = ?, updated_at = ? WHERE state = 'working'",
-            ("Cockpit stopped during this turn; check before continuing", db.now_iso()),
+            ("Codex worker stopped during this turn; check before continuing", db.now_iso()),
         ).rowcount
 
 
@@ -225,20 +253,42 @@ def _log_part(entry: dict[str, Any]) -> dict[str, Any] | None:
             "text": text.replace(home, "~")[:SESSION_LOG_TEXT_MAX], "result": cut, "error": error}
 
 
-def _choices(model: str | None, effort: str | None) -> dict[str, Any]:
-    """A thread's start or resume parameters for its model and effort; a thread Cockpit started before it recorded
-    them (2026-10-29) resumes on the user's own Codex defaults."""
+# Every Cockpit thread writes inside its folder and reaches the network without asking: the cockpit CLI talks to
+# Cockpit's local server, and gh, git fetch and curl need the network too. Without network access each of those
+# calls stops on an approval card. Codex keeps .git read-only in workspace-write, so a commit, a restart of a user
+# service or a write outside the folder asks to leave the sandbox: Codex's auto review decides those in place of the
+# user, and each verdict is logged as a codex.reviewed event.
+SANDBOX = {"approvalPolicy": "on-request", "sandbox": "workspace-write", "approvalsReviewer": "auto_review"}
+NETWORK = {"sandbox_workspace_write": {"network_access": True}}
+
+
+def _thread_params(model: str | None, effort: str | None, speed: str) -> dict[str, Any]:
+    """A thread's sandbox, model, effort and speed. Older threads keep the user's model and effort defaults.
+
+    The app-server uses priority for Fast; the CLI's service_tier also accepts the alias fast.
+    """
     return {
-        **({"model": model} if model else {}),
-        **({"config": {"model_reasoning_effort": effort}} if effort else {}),
+        **SANDBOX,
+        **({"model": config.codex_model(model, speed)} if model else {}),
+        "serviceTier": {"standard": "default", "fast": "priority", "ultrafast": "ultrafast"}[speed],
+        "config": NETWORK | ({"model_reasoning_effort": effort} if effort else {}) | (
+            {"features": {"fast_mode": True, "ultrafast_mode": True}} if speed == "ultrafast" else
+            {"features": {"fast_mode": True}} if speed == "fast" else {}),
     }
+
+
+def _check_speed(result: dict[str, Any], speed: str) -> None:
+    expected = {"standard": "default", "fast": "priority", "ultrafast": "ultrafast"}[speed]
+    applied = result.get("serviceTier") or "default"
+    if applied != expected:
+        raise CodexError(f"Codex did not apply {speed} speed (it selected {applied}); no prompt was sent. Check the model catalogue and provider account eligibility.")
 
 
 class CodexAgent:
     def __init__(self, db_path: Path, command: str = "codex") -> None:
         self.db_path = db_path
         self._lock = threading.RLock()
-        self._loaded: set[str] = set()
+        self._loaded: dict[str, subprocess.Popen] = {}
         self._active: dict[str, tuple[str, str]] = {}
         self._pending: dict[str, dict] = {}
         self._items: dict[str, dict] = {}
@@ -300,27 +350,50 @@ class CodexAgent:
             log.info("Codex was updated since its app-server started; restarting it")
             self.rpc.close()
 
-    def start(self, cwd: Path, name: str, text: str, model: str, effort: str) -> str:
-        """Start a thread in `cwd` on `model` at `effort` (SPEC SESSION-22) and send it `text`; its resumes keep both."""
+    def start(self, cwd: Path, name: str, text: str, model: str, effort: str, speed: str) -> str:
+        """Start a thread on the picked model, effort and speed and send it `text`; resumes keep those picks."""
         with self._sending:
-            return self._start(cwd, name, text, model, effort)
+            config.validate_speed("codex", model, speed)
+            return self._start(cwd, name, text, model, effort, speed, None)
 
-    def _start(self, cwd: Path, name: str, text: str, model: str, effort: str) -> str:
+    def start_for_message(self, message_id: int, cwd: Path, name: str, text: str, model: str, effort: str, speed: str) -> str:
+        """Attach the created thread before sending a prompt, even if the web caller disappears."""
+        with self._sending:
+            config.validate_speed("codex", model, speed)
+            return self._start(cwd, name, text, model, effort, speed, message_id)
+
+    def _start(self, cwd: Path, name: str, text: str, model: str, effort: str, speed: str,
+               message_id: int | None) -> str:
         self._restart_if_updated()
-        thread = self.rpc.request("thread/start", {
-            "cwd": str(cwd), "approvalPolicy": "on-request", "sandbox": "workspace-write", **_choices(model, effort),
-        })["thread"]
+        connection = self.rpc.start()
+        result = self.rpc.request_on(connection, "thread/start", {
+            "cwd": str(cwd), **_thread_params(model, effort, speed),
+        })
+        thread = result["thread"]
         session_id = thread["id"]
         conn = db.connect(self.db_path)
         try:
-            conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at, model, effort) VALUES (?, ?, ?, ?, ?, ?)",
-                         (session_id, name, str(cwd), db.now_iso(), model, effort))
+            with db.transaction(conn):
+                conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at, model, effort, speed) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (session_id, name, str(cwd), db.now_iso(), model, effort, speed))
+                if message_id is not None:
+                    from cockpit.delivery import _after_send
+
+                    message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())
+                    if message is None or message["session_id"] is not None:
+                        raise CodexError("new Codex message is missing or already has a thread; no prompt was sent")
+                    conn.execute("UPDATE messages SET session_id = ? WHERE id = ?", (session_id, message_id))
+                    if message["item_id"] is not None:
+                        _after_send(conn, message, True, session_id)
         finally:
             conn.close()
-        with self._lock:
-            self._loaded.add(session_id)
         try:
-            self.rpc.request("thread/name/set", {"threadId": session_id, "name": name})
+            _check_speed(result, speed)
+            with self._lock:
+                if not self.rpc.is_connected(connection):
+                    raise CodexError("Codex app-server disconnected; no prompt was sent")
+                self._loaded[session_id] = connection
+            self.rpc.request_on(connection, "thread/name/set", {"threadId": session_id, "name": name})
             self.send(session_id, text)
         except Exception as exc:
             self._save(session_id, state="failed", detail=str(exc))
@@ -341,19 +414,29 @@ class CodexAgent:
         with self._lock:
             if session_id in self._active:
                 raise CodexError("Codex is still working; wait for the current turn or use Send now")
-            loaded = session_id in self._loaded
+        connection = self.rpc.start()
+        with self._lock:
+            loaded = self._loaded.get(session_id) is connection
         if not loaded:
             conn = db.connect(self.db_path)
             try:
-                chosen = conn.execute("SELECT model, effort FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone()
+                chosen = conn.execute("SELECT model, effort, speed FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone()
             finally:
                 conn.close()
-            self.rpc.request("thread/resume", {
-                "threadId": session_id, "approvalPolicy": "on-request", "sandbox": "workspace-write",
-                **_choices(chosen["model"], chosen["effort"]),
+            result = self.rpc.request_on(connection, "thread/resume", {
+                "threadId": session_id, **_thread_params(chosen["model"], chosen["effort"], chosen["speed"]),
             })
-            with self._lock:
-                self._loaded.add(session_id)
+            try:
+                _check_speed(result, chosen["speed"])
+                with self._lock:
+                    # The reader clears loaded threads under this same lock. Check
+                    # identity here so its disconnect cannot precede a stale insert.
+                    if not self.rpc.is_connected(connection):
+                        raise CodexError("Codex app-server disconnected; no prompt was sent")
+                    self._loaded[session_id] = connection
+            except CodexError as exc:
+                self._save(session_id, state="failed", detail=str(exc))
+                raise
         prompt = (text + CONTROL_PLANE + " Use the cockpit CLI to update items and put steps when you need"
                   " the user. Run cockpit --help and cockpit send --help for its contract. Your session UUID is "
                   + session_id + ".")
@@ -373,7 +456,7 @@ class CodexAgent:
                     self._active.pop(session_id)
             raise
         try:
-            result = self.rpc.request("turn/start", {"threadId": session_id, "input": [{"type": "text", "text": prompt}]})
+            result = self.rpc.request_on(connection, "turn/start", {"threadId": session_id, "input": [{"type": "text", "text": prompt}]})
             turn_id = result.get("turn", {}).get("id")
             if not turn_id:
                 raise CodexError("Delivery uncertain: Codex returned no turn ID")
@@ -404,11 +487,11 @@ class CodexAgent:
         if loaded:
             self.rpc.request("thread/unsubscribe", {"threadId": session_id})
             with self._lock:
-                self._loaded.discard(session_id)
+                self._loaded.pop(session_id, None)
 
     def log(self, session_id: str) -> dict[str, Any]:
         """The end of a Cockpit thread's conversation in sessions.session_log's shape, for the session view (SPEC
-        VIEW-26, CODEX-141): Codex keeps the thread's items, read newest first a page at a time until the parts fill
+        VIEW-26): Codex keeps the thread's items, read newest first a page at a time until the parts fill
         SESSION_LOG_PARTS. `total` counts the parts read, more than shown when older items remain."""
         if not self.owns(session_id):
             raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
@@ -426,11 +509,27 @@ class CodexAgent:
         with self._lock:
             return [dict(p) for p in self._pending.values()]
 
+    def _record(self, kind: str, actor: str, pending: dict, data: dict[str, Any]) -> None:
+        """Log a request for the user's approval or its answer (SPEC PERM-20): the pending request itself lives in
+        memory and goes when it ends."""
+        self._log(kind, actor, {"request": pending["id"], "session_id": pending["params"].get("threadId"),
+                                "method": pending["method"]} | data)
+
+    def _log(self, kind: str, actor: str, data: dict[str, Any]) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            with db.transaction(conn):
+                patterns.record(conn, kind, actor, None, None, None, data)
+        finally:
+            conn.close()
+
     def answer(self, key: str, result: dict) -> None:
+        """The user's answer to a pending request, sent to Codex."""
         with self._lock:
             pending = self._pending.get(key)
             if pending is None:
                 raise CodexError("this Codex request has already ended")
+            decision = result.get("decision")
             method, params = pending["method"], pending["params"]
             if method in {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}:
                 if not isinstance(result.get("decision"), str) or result["decision"] not in {"accept", "decline", "cancel"}:
@@ -454,6 +553,7 @@ class CodexAgent:
                 result = {"answers": answers}
             self.rpc.write({"id": pending["request_id"], "result": result})
             del self._pending[key]
+            self._record("codex.answered", "user", pending, {"decision": decision})
 
     def event(self, message: dict[str, Any]) -> None:
         method, params = message["method"], message.get("params", {})
@@ -475,6 +575,9 @@ class CodexAgent:
                 item = self._items.get(session_id, {}).get(params.get("itemId"))
                 self._pending[key] = {"id": key, "request_id": message["id"], "method": method,
                                       "params": params | ({"item": item} if item else {})}
+                self._record("codex.requested", "codex", self._pending[key], {
+                    "call": json.dumps({k: v for k, v in params.items() if k not in ("threadId", "turnId", "itemId")},
+                                       ensure_ascii=False)[:CALL_MAX]})
             elif method == "turn/started":
                 self._active[session_id] = (params["turn"]["id"], db.now_iso())
                 self._items[session_id] = {}
@@ -512,28 +615,57 @@ class CodexAgent:
                 self._items.pop(session_id, None)
                 self._pending = {k: p for k, p in self._pending.items() if p["params"].get("threadId") != session_id}
                 self._ended.notify_all()
+            elif method == "item/autoApprovalReview/completed":
+                review = params.get("review", {})
+                self._log("codex.reviewed", "codex", {
+                    "session_id": session_id, "status": review.get("status"), "risk": review.get("riskLevel"),
+                    "rationale": (review.get("rationale") or "")[:CALL_MAX],
+                    "action": json.dumps(params.get("action"), ensure_ascii=False)[:CALL_MAX]})
             elif method == "serverRequest/resolved":
                 self._pending = {k: p for k, p in self._pending.items()
                                  if not (p["request_id"] == params.get("requestId") and p["params"].get("threadId") == session_id)}
 
 
 class ProviderSessions:
-    """Merge enabled providers while preserving errors and last known Claude state."""
+    """Merge enabled providers while preserving errors and last known Claude and Codex state.
 
-    def __init__(self, claude, codex: CodexAgent | None) -> None:
+    `get`, `last` and `snapshot(wait=False)` show what is there, so when the Codex worker cannot answer they keep
+    the last Codex sessions it listed and log an error. `current` counts the sessions at work for delivery's limit
+    and `snapshot(wait=True)` decides whether a session exists, so both raise; so does every call before the
+    worker's first listing, when "none yet" would read as "none"."""
+
+    def __init__(self, claude, codex: CodexAgent | WorkerClient | None) -> None:
         self.claude, self.codex = claude, codex
+        self._codex_last: list[Session] | None = None
 
     def get(self) -> list[Session]:
         return self.snapshot(wait=False).sessions
 
+    def current(self) -> list[Session]:
+        claude = self.claude.get() if self.claude is not None else []
+        return claude + self._codex(keep_last=False)
+
     def last(self) -> list[Session]:
         claude = self.claude.last() if self.claude is not None else []
-        return claude + (self.codex.sessions() if self.codex is not None else [])
+        return claude + self._codex(keep_last=True)
 
     def snapshot(self, wait: bool) -> Listing:
         claude = self.claude.snapshot(wait) if self.claude is not None else Listing([], [], [], frozenset())
-        codex = self.codex.sessions() if self.codex is not None else []
+        codex = self._codex(keep_last=not wait)
         return Listing(claude.sessions + codex, claude.warnings, claude.account_problems, claude.failed)
+
+    def _codex(self, keep_last: bool) -> list[Session]:
+        if self.codex is None:
+            return []
+        try:
+            listed = self.codex.sessions()
+        except CodexError as exc:
+            if not keep_last or self._codex_last is None:
+                raise
+            log.error("Listing Codex sessions failed; showing the last Codex sessions listed: %s", exc)
+            return self._codex_last
+        self._codex_last = listed
+        return listed
 
     def invalidate(self) -> None:
         if self.claude is not None:

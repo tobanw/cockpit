@@ -64,4 +64,4 @@
 .page-comment-on { grid-column: 1; overflow-wrap: anywhere; }
 .page-comment-text { grid-column: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
 .page-comments-pending li > .button { grid-column: 2; grid-row: 1 / span 3; }
-.figure-comment { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: var(--fs-meta); color: var(--text-2); }
+.figure-comment { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-meta); color: var(--text-2); }

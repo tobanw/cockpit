@@ -32,15 +32,12 @@ log = logging.getLogger(__name__)
 
 ACTOR = "cockpit"
 NEED = store.MOVE_NEED
-PRIORITIES = ("urgent", "high")
 # Room another account must have for a recommendation: no window at its limit, and at most this share used.
 ROOM = {"seven_day": 70, "five_hour": 80}
 # A message of the user's sent this long before the stop counts as the one the stopped turn worked on (_body).
 TURN = timedelta(minutes=30)
 # The step's one-press answers. The page carries out each one's `action` itself rather than hand the step to a
 # session: the stopped session cannot answer, and a message to it would resume it on the account at its limit.
-# The user, 2026-10-31, on step 844, which offered none: "I don't see premade answers here, weird, it seems yes
-# and mo would have been quite obvious choices".
 ANSWERS = [
     {"text": "Yes, move it", "closes": False, "action": "move"},
     {"text": "No, let it wait", "closes": False, "action": "dismiss"},
@@ -214,9 +211,7 @@ def _held(
     """The step's session no longer waits on the limit, as a message or Cockpit resumed it, but its last turn still
     ended on a limit that has not reset, so it stops again on its first call: the step stays while the move it asks
     still holds. A turn that ends without the limit ends the hold, as does the limit's reset. A session
-    that stopped or ended does not hold it, as one closed on purpose is done with its limit. Item 384, 2026-10-31
-    03:02: the user's message resumed a session on the work account at its weekly limit, Cockpit withdrew the move
-    step (the user saw it leave their queue), and 23 seconds later the new stop put the same step again."""
+    that stopped or ended does not hold it, as one closed on purpose is done with its limit."""
     if session is None or session.state not in ("working", "blocked") or not session.account:
         return False
     if account == session.account or account not in [other.name for other in in_use]:
@@ -261,10 +256,9 @@ def _body(
     readings: dict[str, dict[str, Any] | None],
     now: datetime,
 ) -> str:
-    """What waits on the stopped session, when it goes on by itself, and what Move costs, in words. Item 384,
-    2026-10-31, the user on the earlier text: "Not sure what to make of this"."""
+    """What waits on the stopped session, when it goes on by itself, and what Move costs, in words."""
     until = f" until {stop.resets:%a %H:%M} UTC" if stop.resets else ""
-    first = f"The session working on this item is stopped: the {session.account} account is at its usage limit{until}."
+    first = f"This item's session is stopped: the {session.account} account is at its usage limit{until}."
     message = conn.execute(
         "SELECT created_at, step_ask FROM messages WHERE session_id = ? AND author = 'user' AND state = 'sent'"
         " AND created_at >= ?"
@@ -272,16 +266,15 @@ def _body(
         (session.session_id, (stop.at - TURN).strftime("%Y-%m-%dT%H:%M:%SZ")),
     ).fetchone()
     if message is not None:
-        on = f' on "{message["step_ask"]}"' if message["step_ask"] else ""
+        on = f' on "{store._clip(message["step_ask"], 70)}"' if message["step_ask"] else ""
         first += f" It stopped while working on your message of {message['created_at'][11:16]} UTC{on}."
     week = usage.room(readings.get(account), now.timestamp(), [], None, 0).week_used
     return "\n\n".join([
         first,
-        f"Left alone, it goes on by itself once the {session.account} account has room again.",
-        f"**Yes, move it** continues it now on the {account} account, whose week is {week:.0f} % used. Its first turn"
-        " there costs more of that account's usage, as the conversation's cache stays on the old account. **No, let it"
-        " wait** closes this step.",
-    ])[: store.TEXT_LIMITS["body"]]
+        f"**Yes, move it** continues it now on the {account} account, whose week is {week:.0f} % used; its first turn"
+        " there costs more, as the cache stays behind. **No, let it wait** closes this step, and the session goes on"
+        " by itself once its account has room.",
+    ])
 
 
 def _put(

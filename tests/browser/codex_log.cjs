@@ -1,4 +1,4 @@
-// A Codex session's conversation in the session view of the Cockpit page (SPEC VIEW-26, CODEX-141). Marks the
+// A Codex session's conversation in the session view of the Cockpit page (SPEC VIEW-26, regression check). Marks the
 // harness's second fake session as a Codex one in the page's state responses and answers its log with a Codex
 // thread's parts, then checks, at desktop width and at phone width:
 // - opening the session's view asks for its conversation and shows it: the user's message, the command folded into
@@ -7,7 +7,7 @@
 // - when more was read than shown, the first line says Codex keeps the earlier entries;
 // - no sideways scroll and no page errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/codex_log.cjs
@@ -16,13 +16,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -34,10 +33,10 @@ const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "code
 const LOG = {
   total: 80,
   parts: [
-    { at: "2026-10-30T06:10:00Z", kind: "instruction", author: "user", text: "Run the tests (Codex log check)" },
-    { at: "2026-10-30T06:10:02Z", kind: "call", id: "call-1", tool_name: "Bash", title: "", text: "pytest -q", result: "1 failed", error: true },
-    { at: "2026-10-30T06:10:02Z", kind: "call", id: "call-2", tool_name: "Bash", title: "", text: "git status", result: "clean", error: false },
-    { at: "2026-10-30T06:10:04Z", kind: "says", text: "One test **fails**", html: "<p>One test <strong>fails</strong></p>" },
+    { at: "2026-01-15T10:00:00Z", kind: "instruction", author: "user", text: "Run the tests (Codex log check)" },
+    { at: "2026-01-15T10:00:02Z", kind: "call", id: "call-1", tool_name: "Bash", title: "", text: "pytest -q", result: "1 failed", error: true },
+    { at: "2026-01-15T10:00:02Z", kind: "call", id: "call-2", tool_name: "Bash", title: "", text: "git status", result: "clean", error: false },
+    { at: "2026-01-15T10:00:04Z", kind: "says", text: "One test **fails**", html: "<p>One test <strong>fails</strong></p>" },
   ],
 };
 
@@ -67,19 +66,19 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/api/state*", async (route) => {
-        const response = await route.fetch().catch(() => null);
-        if (!response) return;
-        const body = await response.json();
+        const full = await fullState(route).catch(() => null);
+        if (!full) return;
+        const body = await full.response.json();
         const known = body.sessions.find((session) => session.session_id === SESSION_B);
         if (known) known.provider = "codex";
         else body.sessions.push({ session_id: SESSION_B, id: SESSION_B.slice(0, 8), name: "codex test", provider: "codex", state: "done" });
-        await route.fulfill({ response, json: body }).catch(() => {});
+        await route.fulfill({ ...full, json: body }).catch(() => {});
       });
       let asked = 0;
       await page.route(`**/api/sessions/${SESSION_B}/log`, (route) => {
         asked += 1;
         // Each later read has one more line, so the view draws it anew (it skips an unchanged log).
-        const more = Array.from({ length: asked - 1 }, (_, n) => ({ at: "2026-10-30T06:11:00Z", kind: "says", text: `Still working (${n})` }));
+        const more = Array.from({ length: asked - 1 }, (_, n) => ({ at: "2026-01-15T10:01:00Z", kind: "says", text: `Still working (${n})` }));
         const body = { total: LOG.total + more.length, parts: [...LOG.parts, ...more] };
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
       });

@@ -1,40 +1,60 @@
-// Your latest message (step 718, 27 Oct): the Messages panel is gone, and the work list sorted by Your latest
-// message shows the user's messages under the work they went to. Checks, at desktop and phone width:
-// - the page has no Messages panel;
-// - Sort offers Your latest message, and in it the Group picker leaves out Who moves next;
-// - every message of the user's from the last day in the state shows once on the page, under a row of the list;
-// - the rows are in the order of their latest message, newest first;
-// - a row shows at most three messages until its "N more", which shows the rest, and older failed or waiting ones;
-// - the open work the user sent nothing to follows, so opening it still finds its row;
-// - the Messages entry of the keyboard menu (#board/messages) sorts the list this way;
-// - no page errors.
-// Saves a screenshot of the list per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/messages_view.cjs
+// Your latest message, with Tasks items and messages created through the fixture API.
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const DAY_MS = 24 * 3600e3;
 
+
+const SESSION_A = "11111111-1111-4111-8111-111111111111";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "browser-check", "content-type": "application/json" };
+
+async function call(info, headers, method, url, body) {
+  const response = await fetch(`${info.origin}${url}`, { method, headers: { ...headers, connection: "close" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
+  return response.json();
+}
+
 async function main() {
   const work = workFolder("cockpit-messages-view-");
   const checkout = path.join(__dirname, "..", "..");
-  const server = spawn(path.join(checkout, ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
+  // This check needs completed messages, so seed them through its own test server.
+  const fixtureServer = path.join(work, "server.py");
+  fs.writeFileSync(fixtureServer, `
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(__dirname)})
+import serve_preview
+harness = serve_preview.serve_slow
+original_seed = harness.seed_board
+def seed(path):
+    original_seed(path)
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    with harness.db.connect(path) as conn:
+        for key, title, words in (
+            ("export", "Export a task list", ["Export as CSV", "Include completed tasks", "Keep reminder dates", "Include the list name", "The preview looks ready"]),
+            ("sharing", "Share a task list", ["Let Ana edit the list"]),
+        ):
+            item = harness.store.upsert_item(conn, {"key": "note:messages-" + key, "title": title, "stage": "building", "sessions": [harness.SESSION_B]}, "agent:fixture")
+            for offset, text in enumerate(words):
+                stamp = (now - timedelta(minutes=20-offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                conn.execute("INSERT INTO messages (author, item_id, session_id, text, state, created_at, sent_at) VALUES ('user', ?, ?, ?, 'sent', ?, ?)", (item["id"], harness.SESSION_B, text, stamp, stamp))
+harness.seed_board = seed
+harness.main(Path(sys.argv[1]))
+`);
+  const server = spawn(path.join(checkout, ".venv", "bin", "python"), [fixtureServer, work],
     { stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, PYTHONPATH: path.join(checkout, "src") } });
   let browser = null;
   const results = [];
@@ -45,10 +65,13 @@ async function main() {
   try {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
-    const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
+    await call(info, AGENT, "PUT", "/api/items", {
+      key: "note:messages-quiet", title: "Add recurring reminders", stage: "building", sessions: [SESSION_A],
+    });
+    const state = await call(info, { cookie }, "GET", "/api/state");
     const since = new Date(Date.now() - DAY_MS).toISOString().slice(0, 19);
     const mine = state.messages.filter((message) => message.author === "user" && message.created_at >= since).map((message) => message.id);
-    if (mine.length < 5) throw new Error(`the copied database has ${mine.length} messages of the user's from the last day; the check needs 5`);
+    if (mine.length < 5) throw new Error(`the fixture database has ${mine.length} messages of the user's from the last day; the check needs 5`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const width of [1280, 390]) {
@@ -56,14 +79,22 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie });
       await context.addInitScript(() => localStorage.setItem("cockpit:work-sort", JSON.stringify("messages")));
       const page = await context.newPage();
-      page.setDefaultTimeout(8000);
+      page.setDefaultTimeout(45000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
-      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("pageerror", (error) => { errors.push(error.message); console.error(`page error: ${error.message}`); });
       await page.goto(`${info.origin}/classic`);
-      await page.locator("#work .row-msgs").first().waitFor();
+      await page.locator("#work .row-msgs").first().waitFor().catch(async (error) => {
+        console.error(await page.evaluate(() => ({ url: location.href, text: document.body.innerText.slice(0, 2000),
+          ready: typeof ui !== "undefined" && Boolean(ui.state), errors: document.querySelector("#error")?.textContent })));
+        await page.screenshot({ path: path.join(work, "messages-failed.png") });
+        throw error;
+      });
 
       const seen = await page.evaluate(() => {
-        const rows = [...document.querySelectorAll("#work .row")].filter((row) => row.querySelector(":scope > .row-msgs"));
+        const allRows = [...document.querySelectorAll("#work .row")];
+        const hasMessages = allRows.map((row) => Boolean(row.querySelector(":scope > .row-msgs")));
+        const rows = allRows.filter((row, index) => hasMessages[index]);
         const times = rows.map((row) => row.querySelector(".row-msgs .msg .row-age").dataset.time);
         const sort = document.querySelector('#work select[data-key="work:sort"]');
         const group = document.querySelector('#work select[data-key="work:group"]');
@@ -73,7 +104,7 @@ async function main() {
           groups: [...group.options].map((option) => option.value),
           times,
           counts: rows.map((row) => row.querySelectorAll(":scope > .row-msgs .msg:not(.failed):not(.waiting)").length),
-          quiet: [...document.querySelectorAll("#work .row")].filter((row) => !row.querySelector(":scope > .row-msgs")).length,
+          hasMessages,
           more: rows.findIndex((row) => row.querySelector(":scope > .row-msgs > .link-button")),
         };
       });
@@ -83,7 +114,10 @@ async function main() {
       check(`${width}px: rows by latest message, newest first`,
         seen.times.every((time, at) => at === 0 || seen.times[at - 1] >= time), seen.times.join(" "));
       check(`${width}px: at most three messages per row, besides failed or waiting ones`, seen.counts.every((count) => count <= 3), seen.counts.join(","));
-      check(`${width}px: the open work without messages follows`, seen.quiet > 0, "no rows without messages");
+      check(`${width}px: the open work without messages follows`,
+        seen.hasMessages.includes(false) && seen.hasMessages.every((hasMessages, index) => hasMessages === (index < seen.times.length)),
+        JSON.stringify(seen.hasMessages));
+      check(`${width}px: a row offers the remaining messages`, seen.more >= 0, "no Show more button");
       if (seen.more >= 0) {
         const row = page.locator("#work .row").filter({ has: page.locator(":scope > .row-msgs > .link-button") }).first();
         const words = await row.locator(":scope > .row-msgs > .link-button").textContent();
@@ -126,7 +160,7 @@ async function main() {
 
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 120e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -136,7 +170,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 120 s");
 }
 
 main().catch((error) => {

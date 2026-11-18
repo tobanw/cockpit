@@ -1,8 +1,8 @@
 """The user's Claude subscription usage: the rate-limit windows and the account (SPEC UI-12).
 
 Claude Code hands its status line the account's rate limits after each API response.
-The user's status line script (`~/.claude/statusline-command.sh`) saves the latest ones per
-account to `~/.claude/rate-limits.json`, shared by every Claude instance on the devbox:
+An optional status-line capture script (README, "Claude usage meters") saves the latest ones per
+account to `~/.claude/rate-limits.json`, shared by every Claude instance on the host:
 
     {"accounts": {"sam@example.com": {
         "account": {"emailAddress", "displayName", "organizationName", "organizationType",
@@ -17,17 +17,7 @@ Each window is shown as the share used and the share of the window that has pass
 coloured by pace exactly as the status line colours it.
 
 Each window's share passed counts over the window's own length, also while another account's week is
-used up (SPEC UI-21, dropped on 2026-10-30). The status line script counts the same way.
-
-An account the user can use up before its week resets (`last_use` in the setup file) has its 7-day window counted up to that time instead
-of its reset (SPEC UI-75): share passed, pace and the bar's length. The reset itself, and so the limit and the picker's
-numbers, stay as Claude and Codex report them.
-Each banked usage-limit reset that clears the week adds a week of room to the estimate (week_counted); the new-session pick does not count them as room (Room.banked).
-
-Each record is labelled with the account folder signed in with its address (accounts.py), and carries
-the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it
-(they use more of the week yet), whether the 5-hour window is way over, and until when a used-up window holds the account. Accounts come in the picker's order, the one new work goes to first.
-"""
+used up (SPEC UI-21, dropped)."""
 
 from __future__ import annotations
 
@@ -52,18 +42,14 @@ WINDOWS = {"five_hour": ("5h", "5-hour", 5 * 3600), "seven_day": ("7d", "7-day",
 FIVE_HOUR_NEAR = 90
 FILLS_BY = 0.8
 # New work goes to the account at no limit with the highest score (pick_score): the product of four parts, each
-# between 0 and 1 and smooth in its numbers, so a small change in use or time moves the pick only a little.
-# How soon the week resets: exp(-hours / WEEK_HOURS); a week ending a day sooner weighs 1.6 times, six days 20 times.
+# between 0 and 1 and smooth in its numbers, so a small change in use or time moves the pick only a little. How soon
+# the week resets: exp(-hours / WEEK_HOURS); a week ending a day sooner weighs 1.6 times, six days 20 times.
 WEEK_HOURS = 48
-# The week's room for a session: 1 / (1 + exp((WEEK_LEFT_MIDPOINT - left) / WEEK_LEFT_SPREAD)), left in percent; a
-# session used 1.5 % of a week on average (0.4 % median) over the 7 days to 2026-10-23, so 3 % left gives 0.99, 2 %
-# 0.5, 1 % 0.007 and 0.5 % 0.0006. That steep a fall keeps a week with no room for a session below a week with room
-# that runs out early (WEEK_EARLY_FLOOR), even when it resets six days sooner (Codex sol 6.1, 2026-10-25).
 WEEK_LEFT_MIDPOINT = 2
 WEEK_LEFT_SPREAD = 0.2
-# What each session already running on the account is expected to use yet, in percent of its week: the average
-# session's use above. The week left counts net of it (Room.week_left), so an account near its limit with sessions
-# running takes no new one (SPEC SESSION-17: work at 98 % with six sessions running still won the pick on 2026-10-24).
+# What each session already running on the account is expected to use yet, in percent of its week: the average session's
+# use above. The week left counts net of it (Room.week_left), so an account near its limit with sessions running takes
+# no new one (SPEC SESSION-17).
 RUNNING_SESSION_USE = 1.5
 # The 5-hour window lasting: 1 / (1 + exp((projected - FIVE_HOUR_MIDPOINT) / FIVE_HOUR_SPREAD)), where projected is
 # its use at its end at its rate so far; 80 % projected gives 0.95, 95 % 0.5, 110 % 0.05.
@@ -74,12 +60,9 @@ FIVE_HOUR_MIN_SPAN = 0.5
 # The week lasting: WEEK_EARLY_FLOOR + (1 - WEEK_EARLY_FLOOR) / (1 + exp((early - WEEK_EARLY_MIDPOINT) /
 # WEEK_EARLY_SPREAD)), where early is how many hours before its reset the week runs out at its rate so far
 # (Room.week_runs_out_early); lasting to its reset gives 0.98, running out 12 hours early 0.89, a day early 0.53, two
-# days or more about the floor. The floor keeps a week with room ahead of one with none (SPEC SESSION-17: on
-# 2026-10-24 personal, 43 % used a day into its week, still had to win over work at 98 % with six sessions running on
-# it). A week that resets first but is on course to run
-# out days before then gives new work to an account with room (SPEC SESSION-17: on 2026-10-25 personal, 43 % used
-# 26 % into its week, out-scored work at 6 % because its week reset 30 hours sooner), while one nearly finished a day
-# before its reset still wins (work at 96 % with 28 hours to go on 2026-10-23 ran out about 23 hours early).
+# days or more about the floor. The floor keeps a week with room ahead of one with none (SPEC SESSION-17). A week that
+# resets first but is on course to run out days before then gives new work to an account with room, while one nearly
+# finished a day before its reset still wins.
 WEEK_EARLY_MIDPOINT = 24
 WEEK_EARLY_SPREAD = 6
 WEEK_EARLY_FLOOR = 0.05
@@ -107,40 +90,38 @@ def pace(used: float, elapsed_share: float) -> str:
     return "near"
 
 
-def week_counted(email: str, used: float, resets_at: float, now: float, banked: int) -> dict[str, Any]:
+def week_counted(email: str, used: float, resets_at: float, now: float) -> dict[str, Any]:
     """A 7-day window's share passed (`elapsed`) and `pace` at `now`, counted to the account's `last_use` (config.Setup) when that falls
     before the reset and is still ahead, else to the reset. `counted_until` names that earlier end (None without one)
-    and `span` the counted length in percent of seven days, which the weekly lanes draw. Each of the `banked` usage-limit
-    resets adds a full week of room, so `room_used` is `used` as a share of all that room, and the pace goes by it."""
+    and `span` the counted length in percent of seven days, which the weekly lanes draw. The pace goes by `used`, the
+    share the account reports: a banked usage-limit reset adds no room, since spending one is the user's choice."""
     length = WINDOWS["seven_day"][2]
     start = resets_at - length
     last_use = config.setup().last_use.get(email)
     ends = last_use if last_use is not None and now < last_use and start < last_use < resets_at else resets_at
     elapsed_share = min(1.0, max(0.0, (now - start) / (ends - start)))
-    room_used = used / (1 + banked)
     return {
         "elapsed": round(elapsed_share * 100),
-        "pace": pace(room_used, elapsed_share),
+        "pace": pace(used, elapsed_share),
         "counted_until": _iso(ends) if ends != resets_at else None,
         "span": round((ends - start) / length * 100, 2),
-        "banked": banked,
-        "room_used": round(room_used),
     }
 
 
-def _window(key: str, reported: dict[str, Any] | None, now: float, email: str) -> dict[str, Any]:
+def window(key: str, reported: dict[str, Any] | None, now: float, email: str) -> dict[str, Any]:
+    """One limit window of `email`'s account at `now`, from its reported {used_percentage, resets_at} (None when not
+    reported): its use, share of the time gone and pace, as the usage bars draw them."""
     label, name, length = WINDOWS[key]
     window: dict[str, Any] = {
         "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None,
-        "counted_until": None, "span": 100, "banked": 0, "room_used": None,
+        "counted_until": None, "span": 100,
     }
     # A window that has reset since the numbers were saved has unknown use.
     if reported is None or reported["resets_at"] <= now:
         return window
     used = float(reported["used_percentage"])
     if key == "seven_day":
-        banked = resets.weeks_banked(resets.known(email), datetime.fromtimestamp(now, UTC))
-        return window | week_counted(email, used, reported["resets_at"], now, banked) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
+        return window | week_counted(email, used, reported["resets_at"], now) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
     elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
     return window | {
         "used": round(used),
@@ -150,9 +131,25 @@ def _window(key: str, reported: dict[str, Any] | None, now: float, email: str) -
     }
 
 
+def model_week(limit: dict[str, Any], now: float, email: str) -> dict[str, Any]:
+    """The weekly limit that counts one model's use alone on `email`'s account at `now`, from its entry in the shape
+    resets.model_limits gives, as the usage bars draw a week, with the model's name as `model` and `label`. `used` is
+    the share of this limit's own allowance. A limit without numbers, or one that has reset since they were read, has
+    unknown use."""
+    week: dict[str, Any] = {
+        "key": "model_week", "model": limit["model"], "label": limit["model"], "name": f"{limit['model']} weekly",
+        "used": None, "elapsed": None, "pace": None, "resets_at": None, "counted_until": None, "span": 100,
+    }
+    reported = limit["reported"]
+    if reported is None or reported["resets_at"] <= now:
+        return week
+    used = float(reported["used_percentage"])
+    return week | week_counted(email, used, reported["resets_at"], now) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
+
+
 def _week_start(week: dict[str, Any] | None, now: float) -> float | None:
     """When the account's current 7-day window started. An account's windows follow one another without a gap
-    (seen in October 2026: each reset at the same hour a week after the last, used or not), so a window that reset
+    (each resets at the same hour a week after the last, used or not), so a window that reset
     since its numbers were saved was followed by one that started at that reset. None without numbers."""
     if week is None:
         return None
@@ -378,7 +375,8 @@ def read(
                 "extra_usage": bool(account.get("hasExtraUsageEnabled")),
                 "captured_at": _iso(record["captured_at"]),
                 "session_id": record["session_id"],
-                "windows": [_window(key, limits.get(key), seconds, email) for key in WINDOWS],
+                "windows": [window(key, limits.get(key), seconds, email) for key in WINDOWS],
+                "model_weeks": [model_week(each, seconds, email) for each in resets.model_limits_of(email)],
                 "week_start": week_start and _iso(week_start),
             })
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
@@ -405,7 +403,8 @@ def read(
             "extra_usage": False,
             "captured_at": None,
             "session_id": "",
-            "windows": [_window(key, None, seconds, email) for key in WINDOWS],
+            "windows": [window(key, None, seconds, email) for key in WINDOWS],
+            "model_weeks": [],
             "week_start": None,
         })
     listed.sort(key=lambda entry: entry["captured_at"] or "", reverse=True)

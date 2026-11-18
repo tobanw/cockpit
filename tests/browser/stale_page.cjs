@@ -1,11 +1,10 @@
-// A page left open across a deploy runs the code it loaded against the newer Cockpit's state (page error 9:
-// a page from before RANK-18 read the steps' rank_chips, which Cockpit had stopped sending). The page then
-// shows Reload and says in its status that it is older than the running Cockpit, and the error it meets
-// reaches the log marked as from an older page (SPEC CODE-2, UI-13). The same broken state from the same
-// Cockpit stays an error of the running code, unmarked.
+// A page left open across an update can receive state in a different shape. This fixture omits the steps'
+// `details` field to exercise that case. The page shows Reload, says it is older than the running Cockpit,
+// and marks the error as coming from an older page (SPEC CODE-2, UI-13). The same incomplete state under
+// the page's own version is logged as an error of the running code.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs), loads the main page in a headless Chromium, then answers its polls with the live state less
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
+// it needs), loads the main page in a headless Chromium, then answers its polls with the fixture state less
 // the queue steps' `details`, first under the page's own version and then under a newer one. Prints one
 // line per check and exits 1 when one failed. A run takes about two minutes.
 //
@@ -15,13 +14,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -60,10 +58,10 @@ async function main() {
     await page.waitForLoadState("networkidle");
     await page.waitForFunction(() => ui.version !== null);
     const queued = await page.evaluate(() => ui.state.queue.length);
-    check("the copied state has steps in the queue", queued > 0, `${queued} steps`);
+    check("the fixture state has steps in the queue", queued > 0, `${queued} steps`);
     check("the page loads without an error", reports.length === 0, JSON.stringify(reports));
 
-    // The live state as the page read it, with every queue step's details gone, under `version` (null keeps
+    // The fixture state as the page read it, with every queue step's details gone, under `version` (null keeps
     // the server's). Each poll gets it at once.
     const live = await page.evaluate(() => fetch("/api/state").then((response) => response.json()));
     const broken = (version) => (route) => {
@@ -106,7 +104,7 @@ async function main() {
         && placed("refreshing the page").length === 0,
       JSON.stringify(reports));
     // Each poll draws the state again and fails again: the status keeps saying so, and a failure past a minute
-    // shows in the banner. Both once cleared or waited on the next identical poll (Codex review).
+    // shows in the banner. Repeated errors stay visible until a valid state clears them.
     console.error("  waiting 70 s of identical polls");
     await sleep(70e3);
     const lasting = await page.evaluate(() => ({

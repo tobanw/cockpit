@@ -8,17 +8,18 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from cockpit import codex, codex_login, config, db, store
+from cockpit import codex, codex_login, db, store
 
 FAKE = Path(__file__).parent / "fake_codex.py"
 CODE = "ABCD-EFGH"
-NOW = datetime(2026, 11, 4, 12, tzinfo=UTC)
+NOW = datetime(2026, 2, 4, 12, tzinfo=UTC)
 
 
 def part(value: dict) -> str:
@@ -66,6 +67,31 @@ def test_a_used_folder_signed_out_before_cockpit_noted_it_shows(world):
     assert found["problem"] == "signed_out" and found["held"] == ""
 
 
+CUSTOM_CONFIG = """model_provider = "custom"
+
+[model_providers.custom]
+base_url = "https://models.example.test/v1"
+"""
+
+
+def test_a_used_folder_on_a_custom_provider_is_not_signed_out(world):
+    (world.home / "sessions").mkdir()
+    (world.home / "config.toml").write_text(CUSTOM_CONFIG)
+    assert world.client.get("/api/state").json()["codex_sign_ins"] == []
+
+
+def test_a_folder_on_a_custom_provider_refuses_a_sign_in_of_its_own(world):
+    (world.home / "config.toml").write_text(CUSTOM_CONFIG)
+    answer = world.client.post("/api/codex/codex/sign-in", headers=world.user())
+    assert answer.status_code == 400 and "custom model provider" in answer.text
+
+
+def test_a_folder_naming_a_provider_it_does_not_define_still_signs_in(world):
+    (world.home / "sessions").mkdir()
+    (world.home / "config.toml").write_text('model_provider = "openai"\n')
+    assert entry(world)["problem"] == "signed_out"
+
+
 def test_error_text_masks_a_long_run():
     secret = "ac_" + "x" * 40
     login = codex_login._Login(None, None, "", text=f"waiting\nError: exchange failed code={secret}\n", code="ABCD-EFGH")
@@ -83,9 +109,9 @@ def test_a_login_whose_child_holds_the_output_is_stopped(tmp_path):
     """The login exits and a child keeps its output open: the stop still ends the child, so the reader ends."""
     process = subprocess.Popen(["bash", "-c", "sleep 60 & exit 0"], stdout=subprocess.PIPE, text=True, start_new_session=True)
     process.wait()
-    codex_login.SignIn("/bin/false")._stop(process)
+    codex_login.SignIn()._stop(process)
     assert process.stdout.read() == ""
-    codex_login.SignIn("/bin/false")._stop(process)  # An empty group is no error.
+    codex_login.SignIn()._stop(process)  # An empty group is no error.
 
 
 def test_a_sign_in_made_during_the_question_gets_no_banked_resets(tmp_path, monkeypatch):
@@ -175,6 +201,29 @@ def test_another_account_in_the_folder_shows_until_kept(world):
     assert kept["problem"] is None and kept["held"] == "other@example.com"
 
 
+def test_a_sign_in_that_ends_while_the_folders_are_read_shows_as_finished_only_with_its_address(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    home.mkdir()
+    (home / "sessions").mkdir()
+    conn = db.connect(tmp_path / "db.sqlite")
+    db.migrate(conn)
+    index, sign_in = codex.CodexIndex((home,)), codex_login.SignIn()
+    read_address = codex.email
+
+    def read_then_finish(folder: Path) -> str:
+        before = read_address(folder)
+        sign_in_file(home, "me@example.com")
+        sign_in._finished["codex"] = {"before": "me@example.com", "at": "2026-02-04T12:00:00Z"}
+        return before
+
+    monkeypatch.setattr(codex, "email", read_then_finish)
+    [during] = codex_login.status(conn, index, sign_in, True)
+    assert during["finished"] is None
+    monkeypatch.setattr(codex, "email", read_address)
+    [after] = codex_login.status(conn, index, sign_in, True)
+    assert after["finished"]["after"] == "me@example.com"
+
+
 def test_an_unknown_folder_is_refused(world):
     assert world.client.post("/api/codex/..%2Fx/sign-in", headers=world.user()).status_code in (404, 405)
     assert world.client.post("/api/codex/secrets/sign-in", headers=world.user()).status_code == 404
@@ -187,7 +236,7 @@ def test_the_same_account_in_two_folders_shows(tmp_path):
     conn = db.connect(tmp_path / "db.sqlite")
     db.migrate(conn)
     index = codex.CodexIndex((first, second))
-    found = codex_login.status(conn, index, codex_login.SignIn("/bin/false"), True)
+    found = codex_login.status(conn, index, codex_login.SignIn(), True)
     assert [row["problem"] for row in found] == ["other_account", "other_account"]
     assert all(row["doubled"] for row in found)
 
@@ -245,12 +294,60 @@ def test_one_refusal_then_an_answer_is_no_refusal(tmp_path, monkeypatch):
     assert not account.refused()
 
 
-def test_the_stand_in_refuses_the_real_folders():
-    for home in config.CODEX_HOMES:
-        done = subprocess.run([str(FAKE), "login", "--device-auth"], env=os.environ | {"CODEX_HOME": str(home)}, capture_output=True, text=True, check=False)
-        assert done.returncode == 2 and "refuses" in done.stdout
+@pytest.mark.parametrize("name", [".codex", ".codex-2"])
+def test_the_stand_in_reserves_absent_default_folders(tmp_path, name):
+    user_home = tmp_path / "home"
+    user_home.mkdir()
+    home = user_home / name
+    done = subprocess.run(
+        [sys.executable, str(FAKE), "login", "--device-auth"],
+        env={"HOME": str(user_home), "CODEX_HOME": str(home)},
+        capture_output=True, text=True, check=False, timeout=5,
+    )
+    assert done.returncode == 2 and "refuses" in done.stdout
+    assert not home.exists()
+
+
+@pytest.mark.parametrize("name", [".codex", ".codex-2", ".codex-3", ".codex-linked", "outside-alias"])
+def test_the_stand_in_refuses_discovered_folders_and_aliases(tmp_path, name):
+    user_home = tmp_path / "home"
+    user_home.mkdir()
+    target = user_home / (".codex-3" if name == "outside-alias" else name)
+    if name == ".codex-linked":
+        target = tmp_path / "shared"
+        target.mkdir()
+        (user_home / name).symlink_to(target, target_is_directory=True)
+    else:
+        target.mkdir()
+    home = user_home / name
+    if name == "outside-alias":
+        home = tmp_path / "alias"
+        home.symlink_to(target, target_is_directory=True)
+    sentinel = target / "auth.json"
+    sentinel.write_text("synthetic sign-in stays in place")
+    done = subprocess.run(
+        [sys.executable, str(FAKE), "login", "--device-auth"],
+        env={"HOME": str(user_home), "CODEX_HOME": str(home)},
+        capture_output=True, text=True, check=False, timeout=5,
+    )
+    assert done.returncode == 2 and "refuses" in done.stdout
+    assert sentinel.read_text() == "synthetic sign-in stays in place"
+
+
+def test_the_stand_in_accepts_a_scratch_folder(tmp_path):
+    user_home = tmp_path / "home"
+    user_home.mkdir()
+    home = tmp_path / "scratch"
+    home.mkdir()
+    (home / "no-link").touch()
+    done = subprocess.run(
+        [sys.executable, str(FAKE), "login", "--device-auth"],
+        env={"HOME": str(user_home), "CODEX_HOME": str(home)},
+        capture_output=True, text=True, check=False, timeout=5,
+    )
+    assert done.returncode == 1 and "could not reach" in done.stdout
 
 
 def test_a_start_that_fails_to_run_names_the_folder(tmp_path):
     with pytest.raises(store.Invalid, match="did not start"):
-        codex_login.SignIn(str(tmp_path / "missing")).start(tmp_path, "", NOW)
+        codex_login.SignIn().start(tmp_path.name, [str(tmp_path / "missing"), "login", "--device-auth"], {}, "", NOW)

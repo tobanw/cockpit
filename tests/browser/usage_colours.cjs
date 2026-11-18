@@ -2,9 +2,10 @@
 // is drawn in its pace's colour (green under, orange near, red over), every colour meets 3:1 on the ground behind
 // the lane, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
 // dimmed, no bar changes width (UI-16), Claude's mark is in Claude's orange, and each family's mark sits right beside its lane
-// with a hairline between Claude and Codex and another between Codex and the devbox.
+// with a hairline between Claude and Codex and another between Codex and the host.
+// Fixed machine readings exercise the host indicator; unavailable readings leave the page usable without it.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/usage_colours.cjs
@@ -15,10 +16,11 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
+const { LOW_MACHINE, routeMachine } = require("./machine_fixture.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = require("path").join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = require("path").join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -75,14 +77,22 @@ function usageNow() {
     return { family: fam.classList.contains("claude") ? "claude" : "codex", gap: Math.min(...bars) - mark.right };
   });
   const codex = document.querySelector("#usage .fam.codex");
+  const claude = document.querySelector("#usage .fam.claude");
+  const host = document.querySelector("#usage .machine-lamp");
+  const separator = (el) => el?.matches(".fam-sep") && el.checkVisibility()
+    && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0;
   const claudeMark = document.querySelector("#usage .fam-mark.claude");
   return {
     claudeMark: claudeMark && { colour: rgba(getComputedStyle(claudeMark).color), ground: ground(claudeMark) },
     stale: Boolean(document.querySelector("#usage .lane.claude .wk.stale")),
     tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber") },
     families,
-    divided: !codex || Boolean(codex.previousElementSibling?.matches(".fam-sep")),
-    dividedAfter: !codex || !document.querySelector("#usage .machine-lamp") || Boolean(codex.nextElementSibling?.matches(".fam-sep")),
+    subjects: [claude, codex, host].map((el) => Boolean(el?.checkVisibility()
+      && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)),
+    divided: Boolean(claude && codex && separator(codex.previousElementSibling)
+      && codex.previousElementSibling.previousElementSibling === claude),
+    dividedAfter: Boolean(codex && host && separator(codex.nextElementSibling)
+      && codex.nextElementSibling.nextElementSibling === host),
     windows: [...document.querySelectorAll("#usage .lane.claude .wk")].map((bar) => ({
       pace: ["under", "near", "over"].find((pace) => bar.classList.contains(pace)) || null,
       lit: paceOf(bar),
@@ -141,6 +151,18 @@ function usageRecord(address, fiveHour, sevenDay, ago) {
 
 async function main() {
   const work = workFolder("cockpit-usage-");
+  const now = Date.now();
+  const counts = { input_tokens: 1000, cached_input_tokens: 100, output_tokens: 100, total_tokens: 1100 };
+  fs.writeFileSync(path.join(work, "codex-usage.json"), JSON.stringify([[
+    { type: "session_meta", timestamp: new Date(now - 60000).toISOString(),
+      payload: { id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000000", cwd: "/tmp/tasks", source: "exec" } },
+    { type: "event_msg", timestamp: new Date(now - 50000).toISOString(), payload: {
+      type: "token_count", info: { total_token_usage: counts, last_token_usage: counts },
+      rate_limits: { limit_id: "codex", plan_type: "pro", primary: {
+        used_percent: 20, window_minutes: 10080, resets_at: Math.round(now / 1000 + 4 * 86400),
+      }, secondary: null },
+    } },
+  ]]));
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -168,13 +190,16 @@ async function main() {
         const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
         await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
         const page = await context.newPage();
+        await routeMachine(page, LOW_MACHINE);
         page.on("pageerror", (error) => pageErrors.push(error.message));
         await page.goto(`${info.origin}/classic`);
         await page.waitForSelector(`#usage .lane.claude .wk.${round.pace}`, { state: "attached", timeout: 15e3 });
         await page.evaluate(() => document.fonts.ready);
         const usage = await page.evaluate(usageNow);
+        await page.unrouteAll({ behavior: "wait" });
         await context.close();
         const where = `${scheme}, ${round.name}`;
+        check(`usage ${where}: Claude, Codex and the host are visible`, usage.subjects.every(Boolean), JSON.stringify(usage.subjects));
         const paces = usage.windows.map((win) => win.pace);
         // Each signed-in account has its bar, all in the round's pace.
         check(`usage ${where}: every Claude bar ${round.pace}`, paces.length >= 1 && paces.every((pace) => pace === round.pace), JSON.stringify(paces));
@@ -198,7 +223,7 @@ async function main() {
         check(`usage ${where}: Claude's mark orange (hue ${markHue.toFixed(0)}, ${markRatio.toFixed(2)}:1)`,
           markHue >= 30 && markHue <= 60 && Math.hypot(ma, mb) >= 0.1 && markRatio >= 2.5, JSON.stringify(usage.claudeMark));
         check(`usage ${where}: a hairline between Claude and Codex`, usage.divided, "no .fam-sep before Codex");
-        check(`usage ${where}: a hairline between Codex and the devbox`, usage.dividedAfter, "no .fam-sep after Codex");
+        check(`usage ${where}: a hairline between Codex and the host`, usage.dividedAfter, "no .fam-sep after Codex");
         check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
           distance(near, amber) >= 0.085 && distance(near, over) >= 0.085, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
         const stale = !round.name.startsWith("fresh");
@@ -211,8 +236,8 @@ async function main() {
       }
     }
 
-    // A banked reset adds a week of room (UI-76): 70 % of a half-gone week is over its pace alone and under with one
-    // reset. The hover card's bar fills to 35 %, and its text keeps the reported 70 % beside the share of all the room.
+    // A banked reset adds no room (UI-76): 70 % of a half-gone week is over its pace though the account holds a reset
+    // that clears the week. The hover card lists the reset, and its bar fills to the reported 70 %.
     writeUsage(work, 10, 70, 0);
     const signedIn = fs.readdirSync(path.join(work, "accounts")).filter((file) => file.endsWith(".json"))
       .map((file) => JSON.parse(fs.readFileSync(path.join(work, "accounts", file))).oauthAccount.emailAddress);
@@ -222,17 +247,39 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
     const page = await context.newPage();
+    await routeMachine(page, LOW_MACHINE);
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`${info.origin}/classic`);
-    await page.waitForSelector("#usage .lane.claude .wk.under", { state: "attached", timeout: 15e3 });
+    await page.waitForSelector("#usage .lane.claude .wk.over", { state: "attached", timeout: 15e3 });
     await page.hover("#usage .lane.claude");
     await page.waitForSelector(".tip.tip-card .uc-window", { timeout: 15e3 });
     const card = await page.locator(".tip.tip-card").innerText();
-    check("usage card: the reported figure and the share of all the room", /70% used/.test(card) && /With 1 banked reset, that is 35% of all its room/.test(card), card.slice(0, 400));
+    check("usage card: the reported figure", /70% used/.test(card), card.slice(0, 400));
     check("usage card: the banked reset listed", /banked/i.test(card) && !/No banked usage-limit resets/.test(card), card.slice(0, 400));
     const barUsed = await page.evaluate(() => getComputedStyle(document.querySelector(".tip.tip-card .uc-graphic > *")).getPropertyValue("--used").trim());
-    check("usage card: the bar fills to that share", barUsed === "35%", barUsed);
+    check("usage card: the bar fills to the reported share", barUsed === "70%", barUsed);
+    await page.unrouteAll({ behavior: "wait" });
     await context.close();
+
+    // An unavailable load reader leaves the usage lanes and the rest of the page usable.
+    const unavailableContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await unavailableContext.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+    const unavailablePage = await unavailableContext.newPage();
+    unavailablePage.on("pageerror", (error) => pageErrors.push(error.message));
+    await routeMachine(unavailablePage, { unavailable: "Load readings are not available on this system" });
+    await unavailablePage.goto(`${info.origin}/classic`);
+    await unavailablePage.waitForSelector("#usage .lane.claude .wk", { timeout: 15e3 });
+    check("unavailable machine: the indicator is absent", await unavailablePage.locator("#usage .machine-lamp").count() === 0, "indicator present");
+    check("unavailable machine: usage and work still render",
+      await unavailablePage.locator("#usage .lane.claude").isVisible()
+        && await unavailablePage.locator("#usage .lane.codex").isVisible()
+        && await unavailablePage.locator(".card").count() > 0,
+      "missing usage lanes or work cards");
+    await unavailablePage.evaluate(() => { ui.pendingRender = true; return refresh(); });
+    check("unavailable machine: a later state request keeps the indicator absent",
+      await unavailablePage.locator("#usage .machine-lamp").count() === 0, "indicator present after refresh");
+    await unavailablePage.unrouteAll({ behavior: "wait" });
+    await unavailableContext.close();
 
     check("no page errors", pageErrors.length === 0, pageErrors.join(" | "));
   } finally {

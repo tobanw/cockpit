@@ -1,19 +1,18 @@
-// A close's Undo sits in Finished this week (to-do 468, 2 Nov: "Task done should move it to finished this week, and
-// there can be an undo there, no need for the undo at the very bottom"). On a copy of the live data, on the page with
-// the list at its left, at 1440 px:
-// - after Task done no notice shows at the foot (to-do 481: "closed is not needed we have the animation in the
-//   finished"), and the closes that fly to a target (Slingshot, Coin) aim at Finished this week's heading;
-// - Finished this week, folded, lights up in plum, its count rolls up and pulses once, and an Undo sits at its
-//   heading's right;
-// - that Undo reopens the task and its step, and Finished this week stays folded;
-// - with Finished this week open, the task's row is the Undo, in plum, and it reopens the task;
-// - once the Undo time ends the heading and the row are plain again, and a last message typed before Task done goes
-//   to the session then (its release request), not before;
+// A close's Undo sits in Finished this week. On a synthetic database, on the page with the list at its left, at
+// 1440 px:
+// - with Finished this week folded, Task done shows no notice at the foot; the group's count pulses once and rolls up
+//   by one, Slingshot and Coin aim at it, and the heading lights up with a plum Undo, which reopens the task and its
+//   step and leaves the group folded;
+// - with the group open, the heading shows no Undo; the task's row is the Undo, plum and named for the task, and it
+//   reopens the task and its step;
+// - after Task done with a reply typed, the last message waits while the Undo is on offer; after the Undo time the
+//   heading is plain, the last message goes to the session once, at least 7 s after the press, and the task stays
+//   as a plain row;
 // - no page errors.
-// Saves screenshots of the page after the close, and of the heading and the row, light and dark, in the work dir.
+// Saves screenshots of the row and the heading, light and dark, and of the page, in the work folder.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
-// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives
+// a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/close_undo_list.cjs
 
@@ -21,12 +20,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -56,9 +54,9 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${text}`);
       return JSON.parse(text);
     };
-    // The copied database's open steps are snoozed, so this run's step is the queue's first.
-    const copied = await call("GET", "/api/state", user);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's step is the queue's first.
+    const initial = await call("GET", "/api/state", user);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:close-undo-${Date.now()}`;
     const title = "Close undo test";
     const itemId = (await call("PUT", "/api/items", agent, { key, title, stage: "building", priority: "urgent", sessions: [SESSION] })).id;
@@ -108,8 +106,24 @@ async function main() {
 
     // 1. Task done with Finished this week folded: no notice at the foot; the heading lights up with an Undo.
     await setOpen(false);
+    // The count's pulse runs from the press until 3.45 s after it (sidebar.css count-pulse-close), and on a busy machine
+    // the press's click can return seconds later, so the page reads the count's pulse at the first frame it shows one.
+    await page.evaluate(() => {
+      window.pulseSeen = [];
+      const look = () => {
+        const count = document.querySelector("#sidebar .sidebar-group.done > summary .count-now");
+        const pulses = count ? count.getAnimations().filter((one) => one.animationName === "count-pulse-close") : [];
+        if (pulses.length) window.pulseSeen = pulses.map((one) => one.effect.getTiming().iterations);
+        else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
     await press();
     await headingUndo.waitFor();
+    // Read in the next frame, after that frame's look at the count, which was asked for first.
+    const pulse = await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(window.pulseSeen))));
+    check("its count pulses once, up and back", pulse.length === 1 && pulse[0] === 2, JSON.stringify(pulse));
+    // This section takes no pictures: its Undo press has to land inside the Undo time.
     await sleep(600);
     check("no Closed! notice shows at the foot", await page.evaluate(() => {
       const el = document.getElementById("toast");
@@ -122,29 +136,12 @@ async function main() {
     });
     check("Slingshot and Coin aim at Finished this week's count",
       aim.x >= aim.count.left && aim.x <= aim.count.right && aim.y >= aim.count.top && aim.y <= aim.count.bottom, JSON.stringify(aim));
-    await page.screenshot({ path: path.join(work, "closed-1440.png") });
     check("Finished this week's heading lights up", await heading.evaluate((el) => el.classList.contains("holding")), await heading.getAttribute("class"));
     check("its Undo is plum", (await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color)) === await plum(),
       await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color));
     const counts = await heading.locator(".count-roll").evaluate((el) => [el.querySelector(".count-was").textContent, el.querySelector(".count-now").textContent]);
     check("its count rolls up by one", Number(counts[1]) === Number(counts[0]) + 1, JSON.stringify(counts));
-    // to-do 483: "when a task is done the number increase should pulse just once": up and back, then still.
-    const pulse = await heading.locator(".count-now").evaluate((el) => el.getAnimations()
-      .filter((one) => one.animationName === "count-pulse-close").map((one) => one.effect.getTiming().iterations));
-    check("its count pulses once, up and back", pulse.length === 1 && pulse[0] === 2, JSON.stringify(pulse));
     await settle((item) => item.stage === "done");
-    await sleep(1800);
-    // A redraw can replace the heading while it is shot: retry a replaced one.
-    const shotHeading = async (file) => {
-      for (let tries = 0; ; tries += 1) {
-        try { return await heading.screenshot({ path: path.join(work, file), timeout: 2000 }); } catch (error) { if (tries >= 3) throw error; }
-      }
-    };
-    await shotHeading("heading-light.png");
-    await page.emulateMedia({ colorScheme: "dark" });
-    await sleep(200);
-    await shotHeading("heading-dark.png");
-    await page.emulateMedia({ colorScheme: "light" });
     await headingUndo.click();
     let item = await settle(reopened);
     check("the heading's Undo reopens the task and its step", reopened(item), JSON.stringify({ stage: item.stage }));
@@ -157,7 +154,14 @@ async function main() {
     const row = doneGroup.locator(`li.held-close[data-item="${itemId}"] > button.undo-close`);
     await row.waitFor();
     check("the open group's heading shows no Undo", !(await headingUndo.isVisible().catch(() => false)), "visible");
-    check("the row's Undo is plum", (await row.locator(".sidebar-lead .icon").evaluate((el) => getComputedStyle(el).color)) === await plum(), "not plum");
+    // A redraw can replace the row just as it shows, and the replaced row has no style; read the row that stays.
+    const want = await plum();
+    let color = "";
+    for (let tries = 0; tries < 20 && color !== want; tries += 1) {
+      if (tries) await sleep(50);
+      color = await row.locator(".sidebar-lead .icon").evaluate((el) => (el.isConnected ? getComputedStyle(el).color : "")).catch(() => "");
+    }
+    check("the row's Undo is plum", color === want, `its icon is ${color || "unstyled"}`);
     check("the row names the task", (await row.locator(".sidebar-title").textContent()) === title, await row.textContent());
     // A redraw can replace the row while it is shot; the Undo time is short, so shoot at once and retry a replaced row.
     const shot = async (file) => {
@@ -185,8 +189,22 @@ async function main() {
     const pressedAt = Date.now();
     await page.locator(`#next [data-step="${step.id}"] .button.task-done`).first().click();
     await headingUndo.waitFor();
-    await sleep(4000);
-    check("the last message waits while the Undo is on offer", releases.length === 0, `released after ${releases[0] - pressedAt} ms`);
+    // The pictures of the lit heading and the page are taken here, once the count has rolled after 1.8 s, as no press
+    // has to land inside this Undo time. A redraw can replace the heading while it is shot: retry a replaced one.
+    await sleep(1800);
+    const shotHeading = async (file) => {
+      for (let tries = 0; ; tries += 1) {
+        try { return await heading.screenshot({ path: path.join(work, file), timeout: 2000 }); } catch (error) { if (tries >= 3) throw error; }
+      }
+    };
+    await shotHeading("heading-light.png");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await sleep(200);
+    await shotHeading("heading-dark.png");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.screenshot({ path: path.join(work, "closed-1440.png") });
+    await sleep(Math.max(0, pressedAt + 4000 - Date.now()));
+    check("the last message waits while the Undo is on offer", releases.every((at) => at - pressedAt >= 4000), `released after ${releases[0] - pressedAt} ms`);
     await headingUndo.waitFor({ state: "detached", timeout: 12000 });
     const plain = await heading.evaluate((el) => !el.classList.contains("holding"));
     check("after the Undo time the heading is plain", plain, await heading.getAttribute("class"));

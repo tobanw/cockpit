@@ -1,15 +1,14 @@
-// Signing a signed-out Claude account in again from the page (SPEC UI-37, UI-40), at 1280 px in the light look and
-// 390 px in the dark: the banner at the top says the work account is signed out and what that does to its sessions;
-// "Sign in to work" opens Claude's page in a new tab, and the banner itself takes the code (SPEC UI-53), with no
-// dialog over the page: its code field has the focus, has it again when the user comes back to the tab, and keeps it
-// through the page's refreshes; a wrong code is refused with what Claude said and the form goes; the right one signs
-// the account in, says so, and the banner goes. Nothing is wider than the window. gcloud_sign_in.cjs checks gcloud's
-// sign-in on the main page.
+// Signing a signed-out Claude account in again from the page (SPEC UI-37, UI-40), at 1280 px in the light look and 390
+// px in the dark: the banner at the top names the signed-out account and explains the effect on its sessions; the
+// sign-in key opens Claude's page in a new tab, and the banner itself takes the code (SPEC UI-53), with no dialog over
+// the page: its code field has the focus, has it again when the user comes back to the tab, and keeps it through the
+// page's refreshes; a wrong code is refused with what Claude said and the form goes; the right one signs the account
+// in, says so, and the banner goes. Nothing is wider than the window.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs),
-// whose `claude` is tests/fake_claude.py, empties the work account's sign-in the way Claude Code does, and drives a
-// headless Chromium. Prints one line per check, saves the banner at each width as claude-sign-in-<width>.png in the
-// work folder, the banner with its code field as claude-code-<width>.png, and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs), whose
+// `claude` is tests/fake_claude.py, clears the test account's sign-in the way Claude Code does, and drives a headless
+// Chromium. Prints one line per check, saves the banner at each width as claude-sign-in-<width>.png in the work folder,
+// the banner with its code field as claude-code-<width>.png, and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/claude_sign_in.cjs
 
@@ -17,13 +16,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // tests/fake_claude.py's code that signs in.
@@ -49,8 +47,9 @@ function signOut(work) {
 async function main() {
   const work = workFolder("cockpit-claude-sign-in-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
-  const browser = await chromium.launch({ executablePath: CHROMIUM });
+  let browser;
   try {
+    browser = await chromium.launch({ executablePath: CHROMIUM });
     const info = await harnessUp(work, server);
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
       signOut(work);
@@ -66,7 +65,7 @@ async function main() {
       const at = `${width} px ${scheme}`;
       const banner = page.locator("#banner .warn-card").first();
       await page.waitForSelector("#banner .warn-card.fail", { timeout: 90e3 });
-      // The copy of the live database may hold the inactivity question, which opens over the page: Return answers it.
+      // The fixture may hold the inactivity question, which opens over the page: Return answers it.
       // The page asks it on a one-second timer, so the check waits past a few of its rounds.
       const idle = page.locator("dialog#idle[open]");
       await page.waitForTimeout(3000);
@@ -119,8 +118,12 @@ async function main() {
       await context.close();
     }
   } finally {
-    await browser.close();
-    server.kill();
+    try {
+      if (browser) await browser.close();
+    } finally {
+      server.kill();
+      await new Promise((resolve) => (server.exitCode !== null || server.signalCode !== null ? resolve() : server.once("exit", resolve)));
+    }
   }
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;

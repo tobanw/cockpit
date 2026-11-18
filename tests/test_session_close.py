@@ -1,4 +1,4 @@
-"""The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130)."""
+"""The sweeper closes a live session it judged done."""
 
 from __future__ import annotations
 
@@ -17,16 +17,31 @@ from cockpit import cli, db, delivery, server, sessions, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
-REASON = {"reason": "PR merged on 10-09; nothing left on its item"}
+REASON = {"reason": "The reminder text is approved; nothing remains on its item"}
 
 
 def idle(cwd: Path, **changes) -> Session:
     """A live background session whose turn ended long ago, with nothing running in it."""
     session = replace(
         make_session(SESSION_A, pid=4242, state="done", cwd=str(cwd)),
-        status="idle", tempo="idle", job_state="done", updated_at="2026-10-06T10:42:09.159Z",
+        status="idle", tempo="idle", job_state="done", updated_at="2026-01-06T10:00:00.000Z",
     )
     return replace(session, **changes)
+
+
+def sweeps_in(world: World, session_id: str) -> None:
+    """The last sweeper launch reached `session_id`, so it is the current sweeper (store.sweeper_session)."""
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            cursor = conn.execute(
+                "INSERT INTO messages (author, text, session_id, state, created_at)"
+                " VALUES (?, 'Cockpit sweep', ?, 'sent', '2026-01-06T09:00:00Z')",
+                (store.AGENT_SWEEP, session_id),
+            )
+            db.kv_set(conn, "sweep_launch", {"message_id": cursor.lastrowid, "kind": "sweep", "step_ids": []})
+    finally:
+        conn.close()
 
 
 def close(world: World, as_: str = "sweep", session_id: str = SESSION_A):
@@ -63,14 +78,14 @@ def test_the_sweeper_closes_an_idle_session_and_records_why(world: World, tmp_pa
     [event] = events(world)
     assert event["actor"] == "agent:sweep"
     assert event["data"] == {
-        "session_id": SESSION_A, "reason": REASON["reason"], "idle_since": "2026-10-06T10:42:09.159Z",
+        "session_id": SESSION_A, "reason": REASON["reason"], "idle_since": "2026-01-06T10:00:00.000Z",
         "in_flight": ["artifact_watch"],
     }
 
 
 def test_only_the_sweeper_closes_sessions(world: World, tmp_path: Path) -> None:
     stops(world, idle(tmp_path))
-    assert close(world, as_="algo-fix").status_code == 403
+    assert close(world, as_="app-fix").status_code == 403
     page = world.client.post(f"/api/sessions/{SESSION_A}/close", json=REASON, headers=world.user())
     assert page.status_code == 403
     assert world.runner.calls == []
@@ -111,6 +126,7 @@ def test_a_stopped_session_with_an_open_step_keeps_its_wake_up(world: World, tmp
 
 
 def test_cockpit_keeps_a_session_running_while_something_in_it_runs_or_waits(world: World, tmp_path: Path) -> None:
+    sweeps_in(world, SESSION_A)
     for changes, why in (
         ({"name": "Cockpit sweep"}, "the sweeper closes other sessions, not itself"),
         ({"job_state": ""}, "it is not a background session"),
@@ -137,7 +153,7 @@ def test_an_open_step_or_a_waiting_message_keeps_the_session_running(world: Worl
         with db.transaction(conn):
             conn.execute(
                 "INSERT INTO messages (author, text, session_id, state, as_prompt, waits_since, created_at)"
-                " VALUES ('user', 'Go with A', ?, 'queued', 1, '2026-10-13T09:00:00Z', '2026-10-13T09:00:00Z')",
+                " VALUES ('user', 'Go with A', ?, 'queued', 1, '2026-01-13T09:00:00Z', '2026-01-13T09:00:00Z')",
                 (SESSION_A,),
             )
     finally:
@@ -149,16 +165,16 @@ def test_an_open_step_or_a_waiting_message_keeps_the_session_running(world: Worl
 def test_cockpit_get_lists_the_idle_sessions_the_sweeper_may_close(world: World, tmp_path: Path) -> None:
     working = replace(
         make_session(SESSION_B, pid=7, state="working", cwd=str(tmp_path)),
-        status="busy", tempo="active", job_state="working", updated_at="2026-10-06T10:42:09.159Z",
+        status="busy", tempo="active", job_state="working", updated_at="2026-01-06T10:00:00.000Z",
     )
-    world.cache.sessions = [idle(tmp_path, name="Nameer asks", in_flight=["artifact_watch"]), working]
+    world.cache.sessions = [idle(tmp_path, name="Alex asks", in_flight=["artifact_watch"]), working]
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "note:x", "title": "Final Judge hand-over", "sessions": [SESSION_A]}, headers=world.agent())
+    agent.put("/api/items", json={"key": "note:x", "title": "export help", "sessions": [SESSION_A]}, headers=world.agent())
     state = world.client.get("/api/state").json()
     text = cli.summary(state)
     item_id = state["items"][0]["id"]
-    assert f"  {SESSION_A[:8]} Nameer asks [{SESSION_A}]\n    done, last change " in text
-    assert f"\n    background: artifact_watch\n    items: {item_id} Final Judge hand-over" in text
+    assert f"  {SESSION_A[:8]} Alex asks [{SESSION_A}]\n    done, last change " in text
+    assert f"\n    background: artifact_watch\n    items: {item_id} export help" in text
     assert SESSION_B not in text.split("Sessions idle over an hour")[1].split("Items by who holds the ball")[0]
     entries = {entry["session_id"]: entry for entry in state["sessions"]}
     assert entries[SESSION_A]["close_refusal"] is None
@@ -166,7 +182,7 @@ def test_cockpit_get_lists_the_idle_sessions_the_sweeper_may_close(world: World,
 
 
 # SPEC SESSION-15: Cockpit stops a session itself once it has been idle an hour.
-NOW = datetime.fromisoformat("2026-10-06T12:00:00Z")
+NOW = datetime.fromisoformat("2026-01-06T12:00:00Z")
 
 
 def stops_due(world: World, listed: list[Session]) -> list[str]:
@@ -185,22 +201,22 @@ def idle_stop(world: World, session: Session, after: timedelta) -> str | None:
         conn.close()
 
 
-MEMINFO = "MemTotal:       32858520 kB\nMemFree:         4814000 kB\nMemAvailable:   {available} kB\nBuffers:  0 kB\n"
+MEMINFO = "MemTotal:       33554432 kB\nMemFree:         4194304 kB\nMemAvailable:   {available} kB\nBuffers:  0 kB\n"
 
 
 def test_while_memory_is_low_an_idle_session_stops_after_15_minutes(world: World, tmp_path: Path) -> None:
     assert delivery.idle_stop_after(MEMINFO.format(available=12_000_000)) == delivery.IDLE_STOP_AFTER
     low = delivery.idle_stop_after(MEMINFO.format(available=8_100_000))
     assert low == timedelta(minutes=15)
-    quarter = idle(tmp_path, updated_at="2026-10-06T11:40:00Z")
+    quarter = idle(tmp_path, updated_at="2026-01-06T11:40:00Z")
     assert idle_stop(world, quarter, delivery.IDLE_STOP_AFTER) is None
     assert idle_stop(world, quarter, low) == (
-        "idle for 20 minutes with nothing running or waiting in it, while the devbox is low on memory"
+        "idle for 20 minutes with nothing running or waiting in it, while the host is low on memory"
     )
-    assert idle_stop(world, replace(quarter, updated_at="2026-10-06T11:50:00Z"), low) is None
+    assert idle_stop(world, replace(quarter, updated_at="2026-01-06T11:50:00Z"), low) is None
     # Without /proc (macOS), or when it does not parse, the hour holds and the wake poll goes on.
     assert server.idle_stop_after(tmp_path / "meminfo") == delivery.IDLE_STOP_AFTER
-    (tmp_path / "meminfo").write_text("MemTotal:       32858520 kB\n")
+    (tmp_path / "meminfo").write_text("MemTotal:       33554432 kB\n")
     assert server.idle_stop_after(tmp_path / "meminfo") == delivery.IDLE_STOP_AFTER
     (tmp_path / "meminfo").write_text(MEMINFO.format(available=8_100_000))
     assert server.idle_stop_after(tmp_path / "meminfo") == low
@@ -209,15 +225,16 @@ def test_while_memory_is_low_an_idle_session_stops_after_15_minutes(world: World
 
 
 def test_an_idle_session_stops_after_an_hour(world: World, tmp_path: Path) -> None:
-    hour = idle(tmp_path, updated_at="2026-10-06T10:59:00Z")
+    hour = idle(tmp_path, updated_at="2026-01-06T10:59:00Z")
     assert stops_due(world, [hour]) == [SESSION_A]
     assert idle_stop(world, hour, delivery.IDLE_STOP_AFTER) == "idle for 1 hour with nothing running or waiting in it"
-    assert stops_due(world, [replace(hour, updated_at="2026-10-06T11:01:00Z")]) == []
-    days = idle(tmp_path, updated_at="2026-10-04T11:00:00Z")
+    assert stops_due(world, [replace(hour, updated_at="2026-01-06T11:01:00Z")]) == []
+    days = idle(tmp_path, updated_at="2026-01-04T11:00:00Z")
     assert idle_stop(world, days, delivery.IDLE_STOP_AFTER) == "idle for 49 hours with nothing running or waiting in it"
 
 
 def test_an_idle_stop_leaves_alone_what_the_sweepers_close_would(world: World, tmp_path: Path) -> None:
+    sweeps_in(world, SESSION_A)
     old = idle(tmp_path)
     for changes in (
         {"name": "Cockpit sweep"},

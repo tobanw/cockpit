@@ -1,6 +1,5 @@
-// Send from a session's conversation hands the step off (SPEC CONTROL-5, to-do 518). Puts an item whose step goes
-// to the harness's second fake session, opens that session's view from the page, writes in its box and presses
-// Send, then checks:
+// Send from a session's conversation hands the step off (SPEC CONTROL-5). Puts an item whose step goes to the harness's
+// second fake session, opens that session's view from the page, writes in its box and presses Send, then checks:
 // - the box shows the step's reply hint, so it reads as the step's reply;
 // - Send hands the step off: the server holds it under You handed these, with the message as its hand-off;
 // - the step leaves the user's queue, and the box redraws as a plain message box;
@@ -8,8 +7,8 @@
 // - with a second step for the same session scored higher, the box keeps answering the step it opened on;
 // - no page errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/session_view_hands_off.cjs
 
@@ -17,18 +16,17 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "hand-off-test", "content-type": "application/json" };
-const HINT = "Say skip or keep the count";
+const HINT = "Choose daily or weekly reminders";
 const TEXT = "Sent from the conversation (hand-off check)";
 
 const { chromium } = require(PLAYWRIGHT);
@@ -50,8 +48,8 @@ async function main() {
     for (const width of [1280, 390]) {
       const key = `note:session-hand-off-${width}-${Date.now()}`;
       const item = await agent("PUT", "/api/items", { key, title: "Hand-off test", priority: "urgent", sessions: [SESSION_B] });
-      const { step } = await agent("POST", "/api/steps", { item_key: key, need: "decide:count", ask: "answered; skip the count?",
-        body: "Hand-off from the conversation view.", reply_hint: HINT, score: 60, session_id: SESSION_B });
+      const { step } = await agent("POST", "/api/steps", { item_key: key, need: "decide:reminder", ask: "How often should Tasks remind Sam?",
+        body: "The grocery list can have a daily or weekly reminder.", reply_hint: HINT, score: 60, session_id: SESSION_B });
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();

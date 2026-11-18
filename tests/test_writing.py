@@ -25,11 +25,11 @@ def _agent(world: World) -> TestClient:
 
 
 def _item_and_step(world: World) -> tuple[int, int]:
-    item = _agent(world).put("/api/items", json={"key": ITEM, "title": "Spend report", "sessions": [SESSION_A]},
+    item = _agent(world).put("/api/items", json={"key": ITEM, "title": "Export format", "sessions": [SESSION_A]},
                              headers=world.agent("spend"))
     assert item.status_code == 200, item.text
-    body = {"item_key": ITEM, "need": "decide", "ask": "Keep the **cheaper** model?", "why": "It costs half.",
-            "body": "Both pass the eval.", "details": [{"title": "Numbers", "body": "40 vs 80 dollars"}], "draft": ""}
+    body = {"item_key": ITEM, "need": "decide", "ask": "Keep the **text** export?", "why": "It opens in a text editor.",
+            "body": "Both include completed tasks.", "details": [{"title": "Numbers", "body": "10 tasks in each file"}], "draft": ""}
     step = _agent(world).post("/api/steps", json=body, headers=world.agent("spend"))
     assert step.status_code == 200, step.text
     return item.json()["id"], step.json()["step"]["id"]
@@ -47,14 +47,14 @@ def test_a_marked_step_keeps_its_markdown_and_the_session_that_wrote_it(world: W
     assert marked.status_code == 200, marked.text
     example = marked.json()
     assert example["text"] == (
-        "# Keep the **cheaper** model?\n\nIt costs half.\n\nBoth pass the eval.\n\n## Numbers\n\n40 vs 80 dollars"
+        "# Keep the **text** export?\n\nIt opens in a text editor.\n\nBoth include completed tasks.\n\n## Numbers\n\n10 tasks in each file"
     )
     assert (example["verdict"], example["kind"], example["format"], example["target"], example["note"]) == (
         "good", "step", "markdown", f"step:{step_id}", "Short and plain")
     assert (example["item_id"], example["item_title"], example["session_id"], example["session_name"]) == (
-        item_id, "Spend report", SESSION_A, "session 1111")
+        item_id, "Export format", SESSION_A, "session 1111")
     assert example["written_by"] == "agent:spend"
-    assert "<strong>cheaper</strong>" in example["text_html"]
+    assert "<strong>text</strong>" in example["text_html"]
     assert world.client.get("/api/writing").json() == [example]
 
 
@@ -63,28 +63,28 @@ def test_a_part_keeps_the_words_the_user_saw_and_the_session_its_message_names(w
     example = _mark(world, target=f"page:next/step {step_id}/session {SESSION_B}/hist-text", quote="Merged; CI green.",
                     step_id=step_id, session_id=SESSION_B).json()
     assert (example["kind"], example["format"], example["text"], example["title"]) == (
-        "part", "text", "Merged; CI green.", "Keep the **cheaper** model?")
+        "part", "text", "Merged; CI green.", "Keep the **text** export?")
     # The session the message names wrote it, not the step's last writer.
     assert (example["session_id"], example["written_by"]) == (SESSION_B, "")
 
 
 def test_a_marked_page_keeps_its_html_as_it_was(world: World) -> None:
     item_id, _ = _item_and_step(world)
-    page = _agent(world).post(f"/api/items/{item_id}/pages", json={"title": "Spend in October", "html": "<h1>Spend</h1>"},
+    page = _agent(world).post(f"/api/items/{item_id}/pages", json={"title": "Completed tasks in January", "html": "<h1>Completed tasks</h1>"},
                               headers=world.agent("spend")).json()
     example = _mark(world, kind="page", page_id=page["id"], note="Clear charts").json()
     assert (example["kind"], example["format"], example["text"], example["title"], example["target"]) == (
-        "page", "html", "<h1>Spend</h1>", "Spend in October", f"page:/pages/{page['id']}")
+        "page", "html", "<h1>Completed tasks</h1>", "Completed tasks in January", f"page:/pages/{page['id']}")
     assert (example["written_by"], example["session_id"], example["text_html"]) == ("agent:spend", SESSION_A, "")
-    updated = _agent(world).put(f"/api/item-pages/{page['id']}", json={"title": "Spend in October", "html": "<h1>New</h1>"},
+    updated = _agent(world).put(f"/api/item-pages/{page['id']}", json={"title": "Completed tasks in January", "html": "<h1>New</h1>"},
                                 headers=world.agent("spend"))
     assert updated.status_code == 200, updated.text
-    assert world.client.get(f"/api/writing/{example['id']}").json()["text"] == "<h1>Spend</h1>"
+    assert world.client.get(f"/api/writing/{example['id']}").json()["text"] == "<h1>Completed tasks</h1>"
 
 
 def test_a_marked_step_credits_who_wrote_its_text_not_who_ranked_it(world: World) -> None:
     _, step_id = _item_and_step(world)
-    ranked = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "score": 70, "reasons": ["cheap"]},
+    ranked = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "score": 70, "reasons": ["clear"]},
                                 headers=world.agent("sweep"))
     assert ranked.status_code == 200, ranked.text
     sized = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "size": "small", "progress": 40},
@@ -103,17 +103,17 @@ def test_a_marked_step_keeps_the_text_and_writer_of_one_version(world: World, mo
     def rewritten_after(conn: sqlite3.Connection, step: int) -> dict[str, Any]:
         monkeypatch.setattr(store, "get_step", read_step)
         found = read_step(conn, step)
-        conn.execute("UPDATE steps SET ask = 'Keep the new model?' WHERE id = ?", (step,))
+        conn.execute("UPDATE steps SET ask = 'Keep the new export?' WHERE id = ?", (step,))
         conn.execute(
             "INSERT INTO step_versions (step_id, at, actor, ask, why, body, details, draft, answers, command, permission)"
-            " SELECT step_id, at, 'agent:rewriter', 'Keep the new model?', why, body, details, draft, answers, command,"
+            " SELECT step_id, at, 'agent:rewriter', 'Keep the new export?', why, body, details, draft, answers, command,"
             " permission FROM step_versions WHERE step_id = ? ORDER BY id DESC LIMIT 1", (step,))
         return found
 
     monkeypatch.setattr(store, "get_step", rewritten_after)
     example = _mark(world, kind="step", step_id=step_id).json()
     assert (example["title"], example["text"].splitlines()[0], example["written_by"]) == (
-        "Keep the new model?", "# Keep the new model?", "agent:rewriter")
+        "Keep the new export?", "# Keep the new export?", "agent:rewriter")
 
 
 def _loaded(folder: Path, text: str) -> str:
@@ -132,7 +132,7 @@ def _skill_load(at: str, folder: Path, text: str) -> dict[str, Any]:
 def test_an_example_keeps_the_skills_its_session_had_loaded_when_it_wrote_it(
     world: World, transcripts: Path, tmp_path: Path
 ) -> None:
-    # Feedback 283: an example says which skills, and which version of each, made the writing.
+    #: an example says which skills, and which version of each, made the writing.
     repo = tmp_path / "skills"
     style = repo / "writing-style"
     style.mkdir(parents=True)
@@ -187,7 +187,7 @@ def _shown_verdict(world: World, step_id: int) -> str | None:
 
 
 def test_a_step_marked_again_on_the_same_text_keeps_only_the_last_verdict(world: World) -> None:
-    """Feedback 358: a press that seemed not to land was pressed again, and each press was kept as its own example."""
+    """Keep the latest writing verdict for unchanged text, including repeated presses."""
     _, step_id = _item_and_step(world)
     assert _shown_verdict(world, step_id) is None
     _mark(world, kind="step", step_id=step_id)
@@ -195,7 +195,7 @@ def test_a_step_marked_again_on_the_same_text_keeps_only_the_last_verdict(world:
     assert [example["id"] for example in world.client.get("/api/writing").json()] == [bad["id"]]
     assert _shown_verdict(world, step_id) == "bad"
     # A rewrite is new text: it shows no verdict, and a mark on it is kept beside the one on the old text.
-    rewritten = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "ask": "Keep the new model?"},
+    rewritten = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "ask": "Keep the new export?"},
                                    headers=world.agent("spend"))
     assert rewritten.status_code == 200, rewritten.text
     assert _shown_verdict(world, step_id) is None
@@ -205,10 +205,10 @@ def test_a_step_marked_again_on_the_same_text_keeps_only_the_last_verdict(world:
 
 
 def test_pressing_the_pressed_key_again_clears_the_mark_on_the_current_text(world: World) -> None:
-    """Feedback 366: a mark "can easily just be reclicked", so a second press on the pressed key clears it."""
+    """Pressing the selected writing mark again clears it for the current text."""
     _, step_id = _item_and_step(world)
     _mark(world, kind="step", step_id=step_id)
-    rewritten = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "ask": "Keep the new model?"},
+    rewritten = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "ask": "Keep the new export?"},
                                    headers=world.agent("spend"))
     assert rewritten.status_code == 200, rewritten.text
     _mark(world, verdict="bad", kind="step", step_id=step_id)
@@ -259,7 +259,7 @@ def test_cli_lists_examples_with_the_transcript_that_shows_how(
     route_cli_to(world, monkeypatch)
     assert cli.main(["writing", "list"]) == 0
     text = capsys.readouterr().out
-    assert f"Example {example['id']}, step, marked {example['created_at']}: Keep the **cheaper** model?" in text
+    assert f"Example {example['id']}, step, marked {example['created_at']}: Keep the **text** export?" in text
     assert f"  written by session {SESSION_A} (session 1111)\n  transcript: {transcript}\n  Sam's note: Short" in text
     # The good examples come first, then the ones to avoid, each under its heading.
     good_head = text.index("== Good writing: reproduce what the note praises (1) ==")
@@ -267,4 +267,4 @@ def test_cli_lists_examples_with_the_transcript_that_shows_how(
     assert good_head < text.index(f"Example {example['id']},") < bad_head < text.index(f"Example {bad['id']},")
     assert "  Sam's note: Lost me\n  text (text): Dense words." in text
     assert cli.main(["writing", "get", str(example["id"])]) == 0
-    assert capsys.readouterr().out.startswith("# Keep the **cheaper** model?\n\nIt costs half.")
+    assert capsys.readouterr().out.startswith("# Keep the **text** export?\n\nIt opens in a text editor.")

@@ -1,21 +1,20 @@
 "use strict";
 
-// A shell command laid out for reading on a blocked call's card (SPEC PERM-22, feedback 314: "maybe it should be
-// formatted more nicely and in color for better redability").
+// A shell command laid out for reading on a blocked call's card (SPEC PERM-22).
 //
 // `CockpitShell.lines(command)` splits the command into its parts, one per line: at `;` and line breaks, which it
-// drops, and after `&&`, `||`, `|` and `&`, which end their line, so the text still runs when copied. A `{ }` or
-// `( )` group opens a line of its own and indents what is inside it by two spaces; a line continued with `\` keeps
-// its break and indents the next line. Quoted text, `$( )`, backticks and a heredoc's body stay as written.
+// drops, and after `&&`, `||`, `|` and `&`, which end their line, so the text still runs when copied. A `{ }` or `( )`
+// group opens a line of its own and indents what is inside it by two spaces; a line continued with `\` keeps its break
+// and indents the next line. Quoted text, `$( )`, backticks and a heredoc's body stay as written.
 //
-// Each line is `{ indent, tokens }`, each token `{ kind, text }`: kind is "command" (the word a part runs),
-// "keyword" (if, then, for, do, done...), "option" (-x, --flag), "string" (quoted text), "variable" ($NAME,
-// ${...}, $( ), backticks, NAME= before a command), "operator" (the separators, redirections and group marks),
-// "comment", "heredoc" (a heredoc's body, with its end line) or "text". Joining every line's indent and tokens
-// with line breaks gives back the command, save the dropped `;` and the spaces around the breaks.
+// Each line is `{ indent, tokens }`, each token `{ kind, text }`: kind is "command" (the word a part runs), "keyword"
+// (if, then, for, do, done...), "option" (-x, --flag), "string" (quoted text), "variable" ($NAME, ${...}, $( ),
+// backticks, NAME= before a command), "operator" (the separators, redirections and group marks), "comment", "heredoc"
+// (a heredoc's body, with its end line) or "text". Joining every line's indent and tokens with line breaks gives back
+// the command, save the dropped `;` and the spaces around the breaks.
 //
-// It reads no more than a person skimming would need: it does not check that the command is valid, and a part it
-// cannot read (an unclosed quote) runs to the end of the command as written.
+// It reads no more than a person skimming would need: it does not check that the command is valid, and a part it cannot
+// read (an unclosed quote) runs to the end of the command as written.
 
 (() => {
   const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "select", "function", "!"]);
@@ -124,7 +123,7 @@
         wordStart = true;
       } else if (c === ";") {
         m = /^(;;&|;&|;+)/.exec(rest);
-        // `;;`, `;&` and `;;&` end a case branch: kept, as they read as part of the syntax (CODEX-61).
+        // `;;`, `;&` and `;;&` end a case branch: kept, as they read as part of the syntax.
         if (m[0].length > 1 || heredocs.length) push("operator", m[0]);
         if (!heredocs.length) push("break", ";");
         i += m[0].length;
@@ -141,7 +140,7 @@
       } else if ((wordStart && (rest.startsWith("((") || /^\[\[\s/.test(rest)) && commandStart())
           || (rest.startsWith("((") && afterFor())) {
         // Arithmetic (( )), also a `for (( ; ; ))` header (written `for((` too), and a test [[ ]] are one part: their
-        // parentheses, `;` and | are not the shell's (CODEX-61).
+        // parentheses, `;` and | are not the shell's.
         const end = rest.startsWith("((") ? closing(s, i + 1) : s.indexOf("]]", i) < 0 ? s.length : s.indexOf("]]", i) + 2;
         const close = rest.startsWith("((") && s[end] === ")" ? end + 1 : end;
         push("test", s.slice(i, close));

@@ -1,18 +1,4 @@
-"""Keep Codex's CLI up to date on the devbox, and notice when it or Claude Code falls behind (SPEC SESSION-15).
-
-Claude Code updates itself: its installer puts each release under ~/.local/share/claude/versions, and its daemon
-restarts on the new one and moves its idle sessions over. Codex's app-server updates itself too, under
-~/.codex/packages. Codex's CLI comes from npm (`npm install -g @openai/codex`, into the prefix ~/.npmrc names) and
-stays on the version installed until someone updates it: on 2026-10-16 it was 0.159.2 from 30 Sep, with 0.163.0 out.
-
-Once a day Cockpit installs the newest release that has been out for MIN_AGE, the guard npm's min-release-age gives
-against a freshly published bad release (npm 10 on the devbox lacks that setting). A running Codex keeps its
-version; each new run starts on the new one.
-
-Either updater can stop without anyone seeing it, so once a day Cockpit also checks both against their newest releases
-and wakes the sweeper when one has stayed behind, or could not be checked, for a day (`behind`, `record_behind`):
-Claude Code against the release its channel serves, Codex's CLI against the newest release out for MIN_AGE.
-"""
+"""Warn when an enabled provider falls behind, leaving installation to the user (SPEC SESSION-15)."""
 
 from __future__ import annotations
 
@@ -72,29 +58,6 @@ def _npm(run: Runner, args: list[str]) -> str:
     return result.stdout
 
 
-def update_codex(run: Runner, package_json: Path, now: datetime) -> str | None:
-    """Install the newest ready release when it is newer than the one installed; returns it, or None when the
-    installed one is current or Codex's CLI was not installed with npm here (on a Mac it can come with the ChatGPT
-    or Codex app, which updates it), so there is nothing for npm to update."""
-    if not package_json.is_file():
-        log.info("Codex's CLI is not installed with npm at %s; leaving its updates to how it was installed",
-                 package_json.parent)
-        return None
-    published = json.loads(_npm(run, ["view", PACKAGE, "time", "--json"]))
-    target = newest_ready(published, now)
-    if target is None:
-        raise RuntimeError(f"npm lists no release of {PACKAGE} out for {MIN_AGE.days} days")
-    installed = installed_version(package_json)
-    if installed == target or (installed in published and published[installed] >= published[target]):
-        return None
-    _npm(run, ["install", "--global", f"{PACKAGE}@{target}"])
-    now_installed = installed_version(package_json)
-    if now_installed != target:
-        raise RuntimeError(f"`npm install` of {PACKAGE}@{target} finished, but {now_installed} is installed")
-    log.info("updated Codex's CLI from %s to %s", installed, target)
-    return target
-
-
 def fetch_text(url: str) -> str:
     with urllib.request.urlopen(url, timeout=60) as response:
         return response.read().decode().strip()
@@ -136,7 +99,7 @@ def claude_behind(fetch: Callable[[str], str], claude_bin: Path, settings: Path)
 
 
 def codex_behind(run: Runner, package_json: Path, now: datetime) -> tuple[str, str] | None:
-    """(installed version, sentence) when Codex's CLI is older than the newest release out for MIN_AGE, which update_codex installs;
+    """(installed version, sentence) when Codex's CLI is older than the newest release out for MIN_AGE;
     None when it is current or was not installed with npm here."""
     if not package_json.is_file():
         return None
@@ -150,13 +113,14 @@ def codex_behind(run: Runner, package_json: Path, now: datetime) -> tuple[str, s
     return (
         installed,
         (f"Codex's CLI on this machine is {installed}, but {target} has been out since {published[target][:10]}"
-         f" and Cockpit's daily update has not installed it for a day. If `codex --version` still says {installed},"
-         f" run `npm install --global {PACKAGE}@{target}`; Cockpit's log says why its own update failed."),
+         f". If `codex --version` still says {installed},"
+         f" run `npm install --global {PACKAGE}@{target}`."),
     )
 
 
 def behind(
-    run: Runner, fetch: Callable[[str], str], claude_bin: Path, settings: Path, package_json: Path, now: datetime
+    run: Runner, fetch: Callable[[str], str], claude_bin: Path, settings: Path, package_json: Path, now: datetime,
+    providers: tuple[str, ...],
 ) -> list[tuple[str, str | None, str]]:
     """(tool, installed version, sentence) for each tool that is behind or could not be checked, so a check that
     fails is seen too; the version is None when the check failed."""
@@ -167,6 +131,8 @@ def behind(
         ("codex", "Codex's CLI", lambda: codex_behind(run, package_json, now),
          f"compare `codex --version` with `npm view {PACKAGE} version`"),
     ):
+        if key not in providers:
+            continue
         try:
             found = check()
             problem = None if found is None else (key, *found)

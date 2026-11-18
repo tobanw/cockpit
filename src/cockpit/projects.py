@@ -1,7 +1,8 @@
 """Projects: every task is in one, and each has a logo Cockpit designs (SPEC VIEW-34, SWEEP-23, CONTROL-26).
 
 A project is a name that items.project holds, a line on what it covers (`about`), the names of projects merged into
-it (`aliases`) and an SVG logo. A put of an item naming a project that does not exist is refused with the list of
+it (`aliases`), an SVG logo and, if it has one, its own git checkout (`checkout`), where a new session for one of
+its items starts (SESSION-24). A put of an item naming a project that does not exist is refused with the list of
 projects, so the session decides whether the task belongs to one of them or needs a new one, which it creates with
 `cockpit project put` (CONTROL-26). A name that differs only in case, or a merged project's name, is stored as the
 project's own name.
@@ -18,22 +19,23 @@ once every TIDY_SOON_MINUTES, while a task has gone UNSORTED_MINUTES without a p
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import xml.etree.ElementTree as ET
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
-from cockpit import db, store
+from cockpit import db, parts, store
 from cockpit.config import Setup
 
 SESSION_NAME = "Cockpit projects"
 NAME_CHARS = 40
 ABOUT_CHARS = 200
 LOGO_BYTES = 6000
-# Projects are a few broad areas or big bodies of work, each with its own logo in the list at the left: past this many, a session
-# puts its task in the broad one it fits, or the tidy session merges two first (SPEC VIEW-34, 2026-11-03, to-do 527).
 MAX_PROJECTS = 10
 TIDY_HOURS = 24
 TIDY_SOON_MINUTES = 60
@@ -69,20 +71,23 @@ def _row(record: dict[str, Any]) -> dict[str, Any]:
         "aliases": json.loads(record["aliases"]),
         "has_logo": record["logo"] is not None,
         "logo_at": record["logo_at"],
+        "checkout": record["checkout"],
         "created_at": record["created_at"],
         "updated_at": record["updated_at"],
     }
 
 
 def listing(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Every project with its count of open items, the busiest first."""
-    counts = {
-        row["project"]: row["n"]
-        for row in conn.execute(
-            "SELECT project, count(*) AS n FROM items WHERE archived = 0 AND coalesce(stage, '') != 'done'"
-            " GROUP BY project"
-        )
-    }
+    """Every project with its count of open items, the busiest first;
+    items a part keeps off the main page are not counted."""
+    hidden = parts.hidden_items(conn)
+    counts = Counter(
+        row["project"]
+        for row in db.rows(conn.execute(
+            "SELECT id, project FROM items WHERE archived = 0 AND coalesce(stage, '') != 'done'"
+        ).fetchall())
+        if row["id"] not in hidden
+    )
     found = [_row(record) | {"open_items": counts.get(record["name"], 0)}
              for record in db.rows(conn.execute("SELECT * FROM projects").fetchall())]
     return sorted(found, key=lambda project: (-project["open_items"], project["name"].casefold()))
@@ -145,14 +150,38 @@ def _project(conn: sqlite3.Connection, name: str) -> dict[str, Any]:
     return db.row(conn.execute("SELECT * FROM projects WHERE name = ?", (found,)).fetchone())  # ty: ignore[invalid-return-type]
 
 
-def put(conn: sqlite3.Connection, actor: str, name: str, about: str | None, logo: str | None) -> dict[str, Any]:
-    """Create the project `name`, or change its `about` or logo; None leaves a field as it is."""
+def check_checkout(checkout: str, checkouts_dir: Path) -> str:
+    """The checkout as stored: an absolute path, normalized, to a git checkout inside the checkouts folder, at any
+    depth; Invalid otherwise."""
+    if not Path(checkout).is_absolute():
+        raise store.Invalid(f"a project's checkout is an absolute path; {checkout!r} is not")
+    path = Path(os.path.normpath(checkout))
+    if not path.resolve().is_relative_to(checkouts_dir.resolve()) or path.resolve() == checkouts_dir.resolve():
+        raise store.Invalid(f"a project's checkout is a git checkout inside {checkouts_dir}; {path} is not inside it")
+    if not path.is_dir() or not (path / ".git").exists():
+        raise store.Invalid(f"a project's checkout is a git checkout; {path} has no .git")
+    return str(path)
+
+
+def put(
+    conn: sqlite3.Connection,
+    actor: str,
+    name: str,
+    about: str | None,
+    logo: str | None,
+    checkout_given: bool,
+    checkout: str | None,
+    checkouts_dir: Path,
+) -> dict[str, Any]:
+    """Create the project `name`, or change its `about` or logo, where None leaves a field as it is, and, when
+    `checkout_given`, set its checkout to `checkout`, where None clears it."""
     words = name.strip()
     if not words or len(words) > NAME_CHARS or "\n" in words or "/" in words:
         raise store.Invalid(f"a project's name is one line of 1 to {NAME_CHARS} characters, without /")
     if about is not None and len(about.strip()) > ABOUT_CHARS:
         raise store.Invalid(f"a project's about is at most {ABOUT_CHARS} characters")
     checked = check_logo(logo) if logo is not None else None
+    place = check_checkout(checkout, checkouts_dir) if checkout is not None else None
     now = db.now_iso()
     with db.transaction(conn):
         found = resolve(conn, words)
@@ -179,6 +208,11 @@ def put(conn: sqlite3.Connection, actor: str, name: str, about: str | None, logo
             conn.execute(
                 "UPDATE projects SET logo = ?, logo_at = ?, updated_at = ?, updated_by = ? WHERE name = ?",
                 (checked, now, now, actor, found),
+            )
+        if checkout_given:
+            conn.execute(
+                "UPDATE projects SET checkout = ?, updated_at = ?, updated_by = ? WHERE name = ?",
+                (place, now, actor, found),
             )
     return _row(_project(conn, found))
 
@@ -251,11 +285,9 @@ def tidy_prompt(setup: Setup, unsorted_items: list[dict[str, Any]], without_logo
     logos = ", ".join(without_logo) or "none"
     return store.defused(f"""Tidy the projects on Cockpit, {name}'s work page. Every task on Cockpit is in a project. \
 Projects are a few broad areas of {name}'s work, such as a product repository, research, infrastructure, the team or \
-Cockpit itself, and big bodies of work that span many tasks, such as autoresearch: at most {MAX_PROJECTS}, and fewer \
+Cockpit itself, and big bodies of work that span many tasks, such as a new export format: at most {MAX_PROJECTS}, and fewer \
 is better. Each has its own logo before every task in the list at \
-the left, so every extra project is one more logo to tell apart. {name}, 2026-11-03 (to-do 527): "it creates too many \
-icons right now.. it should be fewer high level ones"; later that day: "autoresearch project can have another in \
-general bigger projects can have a new logo..".
+the left, so every extra project is one more logo to tell apart. Keep projects broad and few.
 
 Read them first: `cockpit project list` shows each project with what it covers and its open items, and \
 `cockpit get --json` shows every item's title, summary, links and project.
@@ -272,7 +304,7 @@ now covers.
 only for work that starts a new broad area or a big body of work that will span many tasks, with `cockpit project put --as projects` and the JSON \
 {{"name": "...", "about": "..."}} on stdin. A name is short and lowercase, like the repository's name or one or two \
 plain words.
-3. Give each project without an about a line on what it covers, with `cockpit project put`.
+3. Give each project without an about a line on what it covers, with `cockpit project put --as projects`.
 4. Design a logo for each project without one ({logos}), and for each project you create. A logo is a small badge \
 that shows at 14 to 20 pixels before the task's title in the list at the left, on a light and a dark page. Draw it as \
 one SVG: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">`, a rounded square filling it (`rx` about 5) in \

@@ -1,25 +1,24 @@
-// A step the user opened or started answering keeps its place (SPEC NEXT-16, item 318). On a copy of the live
-// database, with the copied steps snoozed, puts four steps on a normal item, presses Next up without starting its
-// timer, and types in a queue row's reply box. Then urgent steps scored 95 arrive: Next up and the row keep their places on
-// the page and on the server, and Next up shows Resorted, whose press shows the urgent step first. Then an opened
-// row shows Resorted while urgent steps wait in Ready next, and its press takes one to Next up. Saves
-// screenshots of Next up with Resorted (desktop light and dark, phone) to the work folder.
+// A step the user opened or started answering keeps its place. On a synthetic database, with the seeded steps
+// snoozed, puts four steps, each on a normal item of its own, presses Next up without starting its timer, and types
+// in a queue row's reply box. Then urgent steps scored 95 arrive, each on an urgent item of its own: Next up and the
+// row keep their places on the page and on the server, and Next up shows Resorted, whose press shows the urgent step
+// first. Then an opened row shows Resorted while urgent steps wait in Ready next, and its press takes one to Next up.
+// Saves screenshots of Next up with Resorted (desktop light and dark, phone) to the work folder.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives
+// a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/held_step.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -46,14 +45,16 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
       return response.json();
     };
-    const copied = await call(user, "GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await call(user, "GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const stamp = Date.now();
-    const key = `note:held-step-${stamp}`;
-    await call(AGENT, "PUT", "/api/items", { key, title: "Debug 99% attractiveness", stage: "building", sessions: [SESSION_B] });
-    const asks = ["Change the scoring job order?", "Merge the photo fix?", "Read the holdout result", "Reply to Nameer?"];
+    // One normal item per step: an item shows one card at a time (SPEC NEXT-55).
+    const asks = [["Batch job order", "Change the batch job order?"], ["Export fix", "Merge the export fix?"],
+      ["Export result", "Read the export result"], ["Reply to Alex", "Reply to Alex?"]];
     const steps = [];
-    for (const [n, ask] of asks.entries()) {
+    for (const [n, [title, ask]] of asks.entries()) {
+      const key = `note:held-step-${stamp}-${n}`;
+      await call(AGENT, "PUT", "/api/items", { key, title, stage: "building", sessions: [SESSION_B] });
       steps.push((await call(AGENT, "POST", "/api/steps", { item_key: key, need: `n${n}`, ask, session_id: SESSION_B, score: 60 - 10 * n })).step);
     }
     const queued = async () => (await call(user, "GET", "/api/state")).queue.map((step) => step.id);
@@ -90,13 +91,16 @@ async function main() {
     await box.fill("Looks right; one question first");
     await sleep(500);
 
-    const urgentKey = `note:held-step-urgent-${stamp}`;
-    await call(AGENT, "PUT", "/api/items", { key: urgentKey, title: "Prod login broken", stage: "building", sessions: [SESSION_B] });
-    const urgentItem = (await call(user, "GET", "/api/state")).items.find((item) => item.key === urgentKey);
-    await call(user, "PATCH", `/api/items/${urgentItem.id}`, { priority: "urgent" });
+    // Four urgent items, one step each, every title naming the missing reminder dates.
+    const urgentTitles = ["Reminder dates missing on lists", "Reminder dates missing in exports", "Reminder dates missing on phone",
+      "Reminder dates missing in mail"];
     const urgent = [];
-    for (let n = 0; n < 4; n++) {
-      urgent.push((await call(AGENT, "POST", "/api/steps", { item_key: urgentKey, need: `u${n}`, ask: `Restart the login service? (${n})`, session_id: SESSION_B, score: 95 })).step);
+    for (const [n, title] of urgentTitles.entries()) {
+      const urgentKey = `note:held-step-urgent-${stamp}-${n}`;
+      await call(AGENT, "PUT", "/api/items", { key: urgentKey, title, stage: "building", sessions: [SESSION_B] });
+      const urgentItem = (await call(user, "GET", "/api/state")).items.find((item) => item.key === urgentKey);
+      await call(user, "PATCH", `/api/items/${urgentItem.id}`, { priority: "urgent" });
+      urgent.push((await call(AGENT, "POST", "/api/steps", { item_key: urgentKey, need: `u${n}`, ask: `Restore the reminder date? (${n})`, session_id: SESSION_B, score: 95 })).step);
     }
     const queue = await queued();
     check("the pressed and the answered step keep their places on the server", queue.includes(steps[0].id) && queue.includes(steps[1].id), queue.join(","));
@@ -115,7 +119,7 @@ async function main() {
     const words = shown ? await page.locator(resorted).evaluate((el) => `${el.getAttribute("aria-label")}|${el.innerText.trim()}`) : "";
     check("the key is the arrows icon, named Resorted", words.startsWith("Resorted:") && words.endsWith("|"), words);
     const tip = shown ? await page.locator(resorted).evaluate((el) => el.getAttribute("title") || el.dataset.tip || "") : "";
-    check("its tooltip names the stronger step and its score", tip.includes("Prod login broken") && tip.includes("score 95"),
+    check("its tooltip names the stronger step and its score", tip.includes("Reminder dates missing") && tip.includes("score 95"),
       `${tip} | ${await page.evaluate(() => JSON.stringify({ first: ui.state.queue[0].item, ids: ui.state.queue.map((s) => s.id) }))}`);
     const order = await page.evaluate(() => ui.order);
     check("the answered row keeps its place under Next up", order[1] === steps[1].id, order.join(","));

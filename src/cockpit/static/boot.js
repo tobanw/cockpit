@@ -5,7 +5,8 @@
 // answer once, for its first drawing (`bootOr`), and drops the rest after it. A failure reaches app.js
 // there; until then it counts as handled, so it is not logged twice.
 window.CockpitBoot = Object.fromEntries([["state", "/api/state"], ["permissions", "/api/permissions"]].map(([name, path]) => {
-  const answer = readThroughRestart(path, { method: "GET", headers: {}, credentials: "same-origin" });
+  const headers = name === "state" ? { "x-cockpit-sync": "1" } : {};
+  const answer = readThroughRestart(path, { method: "GET", headers, credentials: "same-origin" });
   answer.catch(() => {});
   return [name, answer];
 }));

@@ -1,5 +1,5 @@
-// A message to a session waits for a hand-off to that session still on its way (CODEX-234), and Done sends the
-// session the page showed as the step's target (CODEX-236). Puts three steps for the harness's second fake session,
+// A message to a session waits for a hand-off to that session still on its way (regression check), and Done sends the
+// session the page showed as the step's target (regression check). Puts three steps for the harness's second fake session,
 // then checks:
 // - with the first step's hand-off held back before its request (its page choices still saving) and a second
 //   step's hand-off to the same session going at once, a message sent to that session meanwhile goes only after
@@ -7,7 +7,7 @@
 // - Done on the second step sends `session_id`, the session its card showed;
 // - no page errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/handoff_order.cjs
@@ -16,12 +16,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = process.env.BROWSER_EXECUTABLE || path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -43,13 +42,17 @@ async function main() {
     const info = await harnessUp(work, server);
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    const key = `note:handoff-order-${Date.now()}`;
-    await agent("PUT", "/api/items", { key, title: "Hand-off order test", priority: "urgent", sessions: [SESSION_B] });
-    const { step: first } = await agent("POST", "/api/steps", { item_key: key, need: "decide:first", ask: "first question?",
+    // One task shows one card at a time, so each step has its own item; all three belong to the same session.
+    const stamp = Date.now();
+    const keys = { first: `note:handoff-order-first-${stamp}`, second: `note:handoff-order-second-${stamp}`, other: `note:handoff-order-other-${stamp}` };
+    for (const [name, key] of Object.entries(keys)) {
+      await agent("PUT", "/api/items", { key, title: `Hand-off order ${name}`, priority: "urgent", sessions: [SESSION_B] });
+    }
+    const { step: first } = await agent("POST", "/api/steps", { item_key: keys.first, need: "decide:first", ask: "first question?",
       body: "Hand-off order check.", score: 60, session_id: SESSION_B });
-    const { step: second } = await agent("POST", "/api/steps", { item_key: key, need: "decide:second", ask: "second question?",
+    const { step: second } = await agent("POST", "/api/steps", { item_key: keys.second, need: "decide:second", ask: "second question?",
       body: "Done check.", score: 50, session_id: SESSION_B });
-    const { step: other } = await agent("POST", "/api/steps", { item_key: key, need: "decide:other", ask: "other question?",
+    const { step: other } = await agent("POST", "/api/steps", { item_key: keys.other, need: "decide:other", ask: "other question?",
       body: "Second hand-off.", score: 40, session_id: SESSION_B });
 
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -81,8 +84,8 @@ async function main() {
     }, first.id);
     await page.evaluate(([id, otherId, session]) => {
       const steps = [...ui.state.queue, ...ui.state.ready_next];
-      handOffStep(steps.find((one) => one.id === id), "Hand-off words (order check)", { session_id: session }, "the test session", null, null, null);
-      handOffStep(steps.find((one) => one.id === otherId), "Other hand-off (order check)", { session_id: session }, "the test session", null, null, null);
+      handOffStep(steps.find((one) => one.id === id), "Hand-off words (order check)", { session_id: session }, [], "the test session", null, null, null);
+      handOffStep(steps.find((one) => one.id === otherId), "Other hand-off (order check)", { session_id: session }, [], "the test session", null, null, null);
     }, [first.id, other.id, SESSION_B]);
     const otherEnd = Date.now() + 20000;
     while (Date.now() < otherEnd && !events.some((one) => one.what === "answer" && one.where === `/api/steps/${other.id}/hand-off`)) await page.waitForTimeout(200);
@@ -114,7 +117,7 @@ async function main() {
     }
     check("Done sends the session the card showed", done && done.body && done.body.session_id === SESSION_B, JSON.stringify(done));
     await page.waitForTimeout(2000);
-    const state = await agent("GET", `/api/items?key=${encodeURIComponent(key)}`).catch(() => null);
+    const state = await agent("GET", `/api/items?key=${encodeURIComponent(keys.second)}`).catch(() => null);
     const closed = state && (state.steps || []).find((one) => one.id === second.id);
     check("Cockpit took the Done", Boolean(closed) && closed.state !== "open", JSON.stringify(closed && closed.state));
     check("no page errors", errors.length === 0, errors.join(" | "));

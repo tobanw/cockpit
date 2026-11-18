@@ -1,4 +1,4 @@
-// Regression checks for the 3 November page review (P1–P9). Uses the isolated keyboard fixture: no live data
+// Page action ordering and recovery checks (P1–P9). Uses the isolated keyboard fixture: no live data
 // or agents. Requests are held at named boundaries, so races do not depend on network timing.
 // PLAYWRIGHT_MODULE=/path/to/playwright node tests/browser/page_review.cjs [P1..P9]
 "use strict";
@@ -28,7 +28,7 @@ let browser;
 
 (async () => {
   browser = await chromium.launch({ headless: true,
-    ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}) });
+    executablePath: process.env.BROWSER_EXECUTABLE || undefined });
   server = spawn(path.join(root, ".venv/bin/python"), [path.join(__dirname, "serve_keyboard.py"), work], {
     cwd: root, stdio: ["ignore", "pipe", "pipe"],
   });
@@ -152,7 +152,7 @@ let browser;
         const key = `msg:step:${id}`;
         ui.drafts.set(key, "Answer after removal");
         if (mode === "done") window.answering = taskDone(step, key, null);
-        else if (mode === "answer") window.answering = finishItem(step, "complete", "Close it", "", "", null, null);
+        else if (mode === "answer") window.answering = finishItem(step, "complete", "Close it", "", [], "", null, null);
         else if (mode === "secret") window.answering = sendSecret(step, key, `secret:${id}`, "test", "value", "test session");
         else if (mode === "run" || mode === "allow") window.answering = pressStepButton(step, mode, {}, "Go ahead", "Refused", null, null);
         else window.answering = handOffDraft(key, step, { session_id: step.target.session_id }, "test session");
@@ -175,6 +175,8 @@ let browser;
       await page.unrouteAll({ behavior: "wait" });
     }
   });
+
+  // P3: persistent warning snoozes are covered by warning_snooze.cjs.
 
   await check("P4", "Add more typing guards leaving until cancel or the send settles", async (page) => {
     await main(page);
@@ -293,10 +295,10 @@ let browser;
         wrapper.style.cssText = "width:100px;height:100px";
         inner.style.cssText = leaf.style.cssText = "width:100%;height:100%";
         document.body.append(wrapper);
-        const skipped = Pick.toward(inner, leaf, "div");
-        const normal = Pick.toward(wrapper, leaf, "div");
+        const skipped = Pick.toward(inner, leaf, "div", "#pick-bar, #pick-box");
+        const normal = Pick.toward(wrapper, leaf, "div", "#pick-bar, #pick-box");
         wrapper.remove();
-        const detached = Pick.toward(wrapper, leaf, "div");
+        const detached = Pick.toward(wrapper, leaf, "div", "#pick-bar, #pick-box");
         return [skipped === null, normal === null, detached === null];
       });
       assert.deepEqual(result, [true, true, true]);
@@ -308,17 +310,17 @@ let browser;
     let listings = 0;
     let oldBody = false;
     const read = [];
-    const entry = (id) => ({ id, day: id === 91 ? "2026-11-02" : "2026-11-03" });
+    const entry = (id) => ({ id, day: id === 10 ? "2026-01-14" : "2026-01-15" });
     await page.route("**/api/briefings", (route) => {
-      const id = ++listings === 1 ? 91 : 92;
-      return route.fulfill({ json: { briefings: id === 91 ? [entry(91)] : [entry(92), entry(91)],
-        read_id: 0, team: "Review team", hour: 7, launch: null } });
+      const id = ++listings === 1 ? 10 : 20;
+      return route.fulfill({ json: { briefings: id === 10 ? [entry(10)] : [entry(20), entry(10)],
+        read_id: 0, team: "Sam, Alex and Ana work on Tasks", hour: 10, launch: null } });
     });
-    await page.route(/\/api\/briefings\/9[12]$/, async (route) => {
+    await page.route(/\/api\/briefings\/(?:10|20)$/, async (route) => {
       const id = Number(route.request().url().split("/").pop());
-      if (id === 91) { oldBody = true; await held.promise; }
-      await route.fulfill({ json: { ...entry(id), since: "2026-11-02T07:00:00Z", until: "2026-11-03T07:00:00Z",
-        created_at: "2026-11-03T07:00:00Z", updated_at: "2026-11-03T07:00:00Z", body_html: `<p>Briefing ${id}</p>` } });
+      if (id === 10) { oldBody = true; await held.promise; }
+      await route.fulfill({ json: { ...entry(id), since: "2026-01-14T10:00:00Z", until: "2026-01-15T10:00:00Z",
+        created_at: "2026-01-15T10:00:00Z", updated_at: "2026-01-15T10:00:00Z", body_html: `<p>Briefing ${id}</p>` } });
     });
     await page.route("**/api/briefings/*/read", (route) => {
       read.push(Number(route.request().url().split("/").at(-2)));
@@ -328,14 +330,14 @@ let browser;
     await until(() => oldBody);
     await page.evaluate(() => { window.newLoad = load(); });
     await page.evaluate(() => window.newLoad);
-    assert.match(await page.locator(".briefing-body").textContent(), /92/);
-    const response = page.waitForResponse((r) => r.url().endsWith("/api/briefings/91"));
+    assert.match(await page.locator(".briefing-body").textContent(), /20/);
+    const response = page.waitForResponse((r) => r.url().endsWith("/api/briefings/10"));
     held.release();
     await response;
     await delay(150);
-    assert.match(await page.locator(".briefing-body").textContent(), /92/, "older article replaced the newer one");
-    assert.equal(await page.locator('#days a[aria-current="page"]').getAttribute("href"), "/briefing?id=92");
-    assert.deepEqual(read, [92], "superseded load marked its briefing read");
+    assert.match(await page.locator(".briefing-body").textContent(), /20/, "older article replaced the newer one");
+    assert.equal(await page.locator('#days a[aria-current="page"]').getAttribute("href"), "/briefing?id=20");
+    assert.deepEqual(read, [20], "superseded load marked its briefing read");
   });
 
   assert.deepEqual(failures, []);

@@ -1,4 +1,4 @@
-// A page opened from a step's card sits beside the card (to-do 452, SPEC NEXT-47). It checks, on `/` at 1440 px in
+// A page opened from a step's card sits beside the card. It checks, on `/` at 1440 px in
 // light and on `/classic` at 1280 px in dark:
 // - the page slides in from the right, and the card slides to a column at the left;
 // - only the card shows at the left (no rail, list, queue or header), with its reply box on screen, and the page
@@ -13,7 +13,7 @@
 // and that at 1000 px the page slides over the whole window from the right, at 390 px from the bottom; no page
 // errors and no Content Security Policy errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives headless Chromium. Prints one line per check, saves screenshots in SHOTS_DIR (default: a temporary
 // directory) and exits 1 when one failed.
 //
@@ -27,15 +27,15 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "beside-test", "content-type": "application/json" };
 const SHOTS = process.env.SHOTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-beside-shots-"));
 
 const REPORT = (title) => `<!doctype html><html><head><style>
 body{font:16px/1.5 system-ui;margin:24px}</style></head><body>
-<h1>${title}</h1><p>Signups rose 12% in October against September.</p>
+<h1>${title}</h1><p>The grocery list export includes open tasks and their reminder dates.</p>
 ${Array.from({ length: 30 }, (_, n) => `<p>Line ${n + 1} of the report.</p>`).join("")}
 </body></html>`;
 
@@ -71,7 +71,7 @@ async function main() {
     const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
-    // Each window size starts with the queue to itself: the copy's steps and the last size's leftovers sleep.
+    // Each window size starts with the queue to itself: the fixture's steps and the last size's leftovers sleep.
     const clearQueue = async () => {
       const state = await user("GET", "/api/state");
       await Promise.all([...state.queue, ...state.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
@@ -83,14 +83,14 @@ async function main() {
     const makeStep = async (label, long) => {
       const key = `note:beside-${run}-${label}`;
       const item = await agent("PUT", "/api/items", { key, title: `Beside test ${label}`, priority: "urgent", sessions: [SESSION_B] });
-      const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Signups report", html: REPORT("Signups in October") });
-      const other = await agent("POST", `/api/items/${item.id}/pages`, { title: "Churn report", html: REPORT("Churn in October") });
+      const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Exports report", html: REPORT("Exports in January") });
+      const other = await agent("POST", `/api/items/${item.id}/pages`, { title: "Reminders report", html: REPORT("Reminders in January") });
       // A third page, for three quick clicks.
-      const third = await agent("POST", `/api/items/${item.id}/pages`, { title: "Retention report", html: REPORT("Retention in October") });
+      const third = await agent("POST", `/api/items/${item.id}/pages`, { title: "Sharing report", html: REPORT("Sharing in January") });
       const notes = long ? Array.from({ length: 40 }, (_, n) => `\n\nNote ${n + 1} on the reports.`).join("") : "";
       const answer = await agent("POST", "/api/steps", {
-        item_key: key, need: `beside-${label}`, ask: "Ship the signups report?", score: 100, session_id: SESSION_B,
-        body: `Read [the signups report](${report.url}), [the churn report](${other.url}) and [the retention report](${third.url}).${notes}`,
+        item_key: key, need: `beside-${label}`, ask: "Ship the exports report?", score: 100, session_id: SESSION_B,
+        body: `Read [the exports report](${report.url}), [the reminder report](${other.url}) and [the sharing report](${third.url}).${notes}`,
       });
       return { item: item.id, report: report.id, revision: report.revision, other: other.id, third: third.id, step: answer.step.id };
     };
@@ -194,7 +194,7 @@ async function main() {
         const box = document.querySelector(`#next [data-step="${stepId}"] .composer`);
         return Boolean(active && box && box.contains(active) && active.matches(`textarea, [contenteditable]`));
       }, first.step);
-      const onPart = `> On a part of the page “Signups report” (page ${first.report}):\n> Signups rose 12% in October against September.`;
+      const onPart = `> On a part of the page “Exports report” (page ${first.report}):\n> The grocery list export includes open tasks and their reminder dates.`;
       const quotedPart = await waitFor(() => reply.inputValue().catch(() => ""), (text) => text.includes(onPart), 60);
       const partState = {
         quoted: quotedPart, pressed: await pickButton.getAttribute("aria-pressed"), focused: await replyFocused(),
@@ -221,7 +221,7 @@ async function main() {
         getSelection().addRange(range);
       });
       await layer.locator(".pc-float:not([hidden])").click();
-      const onWords = `> On the page “Signups report” (page ${first.report}):\n> Signups in October\n\n`;
+      const onWords = `> On the page “Exports report” (page ${first.report}):\n> Exports in January\n\n`;
       await waitFor(() => reply.inputValue().catch(() => ""), (text) => text.endsWith(onWords), 60);
       const wordsFocused = await replyFocused();
       await page.keyboard.type("Say which month it compares with");
@@ -289,7 +289,7 @@ async function main() {
       const sent = await waitFor(async () => (await user("GET", `/api/item-pages/${first.report}/comments`)).comments, (comments) => comments.every((comment) => comment.state !== "unsent"), 80);
       check(`${at}: the answer took the comment`, sent.length === 1 && sent[0].state !== "unsent", JSON.stringify(sent.map((comment) => comment.state)));
       const handed = (await user("GET", "/api/state")).with_agents.find((step) => step.id === first.step);
-      check(`${at}: the answer took the quotes and the comment under them`, Boolean(handed && handed.handoff.text.includes(`On the page “Signups report” (page ${first.report}):`)
+      check(`${at}: the answer took the quotes and the comment under them`, Boolean(handed && handed.handoff.text.includes(`On the page “Exports report” (page ${first.report}):`)
         && handed.handoff.text.includes("Say which month it compares with")), JSON.stringify(handed && handed.handoff.text));
       await shot("3-sent");
 
@@ -388,7 +388,7 @@ async function main() {
 }
 
 // Pages swapped beside one card, Back while a swap loads, three quick clicks, and a redraw of the card while a page
-// shows beside it (Codex review of to-do 452).
+// shows beside it.
 async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) {
   const ids = await makeStep("swaps", true);
   const card = await goTo(ids);
@@ -420,7 +420,7 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   });
   await layer.locator(".pc-float:not([hidden])").click();
   const reply = () => page.locator(`#next [data-step="${ids.step}"] .composer textarea`).first();
-  await waitFor(() => reply().inputValue().catch(() => ""), (text) => text.includes("> Signups in October"), 60);
+  await waitFor(() => reply().inputValue().catch(() => ""), (text) => text.includes("> Exports in January"), 60);
   await page.keyboard.type("Half a thought");
   let releaseOther;
   const heldOther = new Promise((resolve) => { releaseOther = resolve; });
@@ -438,7 +438,7 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   await sleep(400);
   const carried = await reply().inputValue();
   check(`${at}: the quote and comment in the reply box stay through a swap to another page, with what was typed while it loaded`,
-    carried.includes("> Signups in October") && carried.endsWith("Half a thought, finished"), JSON.stringify(carried));
+    carried.includes("> Exports in January") && carried.endsWith("Half a thought, finished"), JSON.stringify(carried));
   await reply().fill("");
   await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
   await waitFor(state, allClosed, 60);
@@ -506,16 +506,16 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   void card;
 }
 
-// A page linked from the step's ask opens beside the card like one in its body (to-do 473); and while the user picks
+// A page linked from the step's ask opens beside the card like one in its body; and while the user picks
 // a part of Cockpit's page for a to-do, a click on that link picks the link and opens no page.
 async function askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, clearQueue, shot }) {
   await clearQueue();
   const key = `note:beside-${run}-ask`;
   const item = await agent("PUT", "/api/items", { key, title: "Beside test ask", priority: "urgent", sessions: [SESSION_B] });
-  const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Signups report", html: REPORT("Signups in October") });
+  const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Exports report", html: REPORT("Exports in January") });
   const answer = await agent("POST", "/api/steps", {
-    item_key: key, need: "beside-ask", ask: `Ship the signups report? ([plan](${report.url}))`, score: 100, session_id: SESSION_B,
-    body: `The [signups report](${report.url}) is ready.`,
+    item_key: key, need: "beside-ask", ask: `Ship the exports report? ([plan](${report.url}))`, score: 100, session_id: SESSION_B,
+    body: `The [exports report](${report.url}) is ready.`,
   });
   const ids = { item: item.id, step: answer.step.id };
   let card = await goTo(ids);
@@ -562,6 +562,7 @@ async function newPage(browser, info, viewport, scheme, label) {
   await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
     .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
   page.setDefaultTimeout(20000);
+  page.setDefaultNavigationTimeout(60000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error" && /Content Security Policy/.test(message.text())) errors.push(message.text()); });

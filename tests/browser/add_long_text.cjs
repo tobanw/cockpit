@@ -1,12 +1,12 @@
-// A long text in the Add box (SPEC CONTROL-8; feedback 304). Checks, on the main page at desktop and phone width:
+// A long text in the Add box (SPEC CONTROL-8). Checks, on the main page at desktop and phone width:
 // - a pasted text of about 4,800 characters is added, with no refusal toast;
-// - the new item keeps the text's start as its summary and holds the whole text as a page of its own,
-//   which shows every line;
+// - the new item keeps the text's start as its summary and holds the whole text as a page of its own, which shows every
+//   line;
 // - the item's open row, opened as a search result opens it, shows the cut line and the page.
 // Saves a screenshot of the open row per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md
-// says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database, fake sessions; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/add_long_text.cjs
 
@@ -14,13 +14,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 

@@ -1,25 +1,18 @@
-// Hover texts stay short (SPEC UI-46, UI-27): on a copy of the live database, every hover text the main page and
-// the classic page give, with their folded parts open and the first items' cards shown, is a name or a short
-// result of at most two lines of 80 characters (a name and one detail, UI-27). Values (an item's or step's own words, a rule)
-// may run longer; the tooltip shows at most six lines of 120 characters of them. The user, 2 Nov 2026 (to-do 456):
-// "most hover texts in cockpit have waaaay to much text".
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/hover_texts.cjs
+// Hover texts stay short (SPEC UI-46, UI-27): on a synthetic database, every hover text the main page and the
+// classic page give, with their folded parts open and the first items' cards shown, is a name or a short result of at
+// most two lines of 80 characters (a name and one detail, UI-27). Values (an item's or step's own words, a rule) may
+// run longer; the tooltip shows at most six lines of 120 characters of them.
 
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -27,9 +20,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const LINES = 2;
 const LINE = 80;
-// Elements whose hover text is a value written by an agent or by the user, shown in full up to the tooltip's own limit.
+// Elements whose hover text is a value written by an agent or by the user, or a session's own name and folder, shown
+// in full up to the tooltip's own limit.
 const VALUES = [".side-row", ".row-title", ".row-sub", ".hist-tag", ".rule-sentence", ".time-part", ".checked",
-  ".chip.blocks", ".closed-by"];
+  ".chip.blocks", ".closed-by", ".composer-target select"];
 
 // Every element's hover text: its title, or the data-tip the page moved it to.
 const harvest = (values) => [...document.querySelectorAll("[title], [data-tip]")].map((el) => ({

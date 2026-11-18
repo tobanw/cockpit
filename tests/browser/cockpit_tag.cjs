@@ -1,20 +1,20 @@
-// Cockpit's own work carries a clear tag (SPEC UI-43, feedback 350): an item whose project is Cockpit, and each of
-// its steps, shows the Cockpit tag (the header's key in small, the jet on amber, and the word). Checks, at 320, 390
-// and 1280 px in the light and the dark theme:
+// Cockpit's own work carries a clear tag (SPEC UI-43): an item whose project is Cockpit, and each of its steps, shows
+// the Cockpit tag (the header's key in small, the jet on amber, and the word). Checks, at 320, 390 and 1280 px in the
+// light and the dark theme:
 // - a session's put of "Cockpit" stores the project as "cockpit";
-// - the tag shows, visible and not clipped, in Next up's head, on a collapsed queue row, on the item's row in the
-//   work list, in Pinned, under You handed these, in the steps closed in the last day, in Finished this week, in
-//   the status lights' entry, in the search menu, and in the Pages tab's list and (wide) reader; the words show too except
-//   on a phone's one-line rows (handed and closed rows, the lights), which keep the key alone;
+// - the tag shows, visible and not clipped, in Next up's head, on a collapsed queue row, on the item's row in the work
+//   list, in Pinned, under You handed these, in the steps closed in the last day, in Finished this week, in the status
+//   lights' entry, in the search menu, and in the Pages tab's list and (wide) reader; the words show too except on a
+//   phone's one-line rows (handed and closed rows, the lights), which keep the key alone;
 // - a step that left the queue while open keeps its tag and its whole close button, open and collapsed;
 // - beside it, a handed step's ask loses at most the key's room;
 // - a step and an item of other work carry none;
-// - its amber key is painted, unlike the card under it;
+// - its key is a dark tile with an amber jet that stands out from the tile;
 // - the page does not scroll sideways, and has no page errors.
 // Saves a screenshot of the top of the page per width and theme in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// and drives a headless Chromium. Prints one line per check and exits 1 when one failed. A run takes about a minute.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed. A run takes about a minute.
 //
 // Usage, from the checkout: node tests/browser/cockpit_tag.cjs
 
@@ -22,13 +22,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -56,9 +55,9 @@ async function main() {
     const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
       body === undefined ? undefined : JSON.stringify(body));
 
-    // The copied database's open steps are snoozed, so this run's steps are Next up and the queue's first.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's steps are Next up and the queue's first.
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const put = async (slug, title, project, score) => {
       const key = `note:${slug}-${run}`;
@@ -70,11 +69,11 @@ async function main() {
     };
     const tool = await put("tag-tool", "Tag the tool's work", "Cockpit", 100);
     const toolQueued = await put("tag-tool-two", "Tighter card spacing", "cockpit", 95);
-    const other = await put("tag-other", "Merge the scorer fix", "algo", 90);
+    const other = await put("tag-other", "Merge the reminder fix", "tasks", 90);
     // A step the user hands to its session, one an agent closes, and an item the user closes.
     const handed = await put("tag-hand", "Explain the Run key", "cockpit", 50);
     await user("POST", `/api/steps/${handed.step}/hand-off`, { text: "Go ahead with the shorter wording" });
-    const handedOther = await put("tag-hand-other", "Explain the ranker key", "algo", 45);
+    const handedOther = await put("tag-hand-other", "Explain the API key", "tasks", 45);
     await user("POST", `/api/steps/${handedOther.step}/hand-off`, { text: "Go ahead with the shorter wording" });
     const closed = await put("tag-closed", "Shorter finish steps", "cockpit", 40);
     await agent("POST", `/api/steps/${closed.step}/done`, { note: "Built and deployed" });
@@ -85,28 +84,37 @@ async function main() {
       key: `note:${slug}-${run}`, title, project, stage: "building", waiting_on: [{ kind: "agent", who: SESSION_B }], sessions: [SESSION_B],
     });
     const toolWork = await resting("tag-tool-work", "Quieter sweep notes", "cockpit");
-    const otherWork = await resting("tag-other-work", "Refit the ranker", "algo");
+    const otherWork = await resting("tag-other-work", "Add weekly reminders", "tasks");
     await user("PATCH", `/api/items/${toolWork.id}`, { pinned: true });
     await agent("POST", `/api/items/${toolWork.id}/pages`, { title: "Sweep notes plan", html: "<!doctype html><title>Plan</title><p>Plan</p>" });
     check("a put of \"Cockpit\" stores the project as cockpit", tool.item.project === "cockpit", tool.item.project);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    for (const [width, height, scheme] of [[320, 740, "light"], [390, 844, "light"], [390, 844, "dark"], [1280, 900, "light"], [1280, 900, "dark"]]) {
+    for (const [width, height, scheme] of [[320, 740, "light"], [320, 740, "dark"], [390, 844, "light"], [390, 844, "dark"], [1280, 900, "light"], [1280, 900, "dark"]]) {
       const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
       const at = `${width} px, ${scheme}`;
       const phone = width <= 640;
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(30e3);
+      page.setDefaultNavigationTimeout(60e3);
+      // The fixture's idle timer can open a return dialog during the width and theme matrix.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
+      // Moving the pointer clears the timer's idle veil before a click lands.
+      await page.addLocatorHandler(page.locator("#idle-veil:popover-open"), async () => {
+        await page.mouse.move(10, 10);
+        await page.mouse.move(20, 20);
+      }, { noWaitAfter: true });
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${tool.step}"]`).first();
-      // The first drawing can take a while on a busy devbox.
+      // The first drawing can take a while on a busy host.
       await card.waitFor({ timeout: 30e3 });
       await page.screenshot({ path: path.join(work, `cockpit-tag-${width}-${scheme}.png`) });
 
-      // The tag is the key alone at the end of the task's title, Next up's heading (to-do 474).
+      // The tag is the key alone at the end of the task's title, Next up's heading.
       const headTag = card.locator(".task-heading > .chip.cockpit");
       check(`${at}: Next up's heading ends in the Cockpit key`, await shows(headTag, false)
         && await headTag.evaluate((el) => el.previousElementSibling?.classList.contains("task-heading-text")
@@ -146,14 +154,19 @@ async function main() {
       check(`${at}: Finished this week's closed item shows the tag${phone ? ", the key alone" : ""}`,
         await shows(closedItem.locator(".chip.cockpit"), !phone), await describe(closedItem.locator(".chip.cockpit")));
       const paint = await headTag.evaluate((el) => {
-        const key = getComputedStyle(el.querySelector(".cockpit-mark")).backgroundColor;
+        const mark = el.querySelector(".cockpit-mark");
+        const jet = getComputedStyle(mark, "::after");
         const ground = getComputedStyle(el.closest(".next-card")).backgroundColor;
         const canvas = document.createElement("canvas").getContext("2d");
         const rgb = (colour) => { canvas.fillStyle = colour; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3); };
-        return { key: rgb(key), ground: rgb(ground), jet: getComputedStyle(el.querySelector(".cockpit-mark"), "::after").maskImage !== "none" };
+        const image = getComputedStyle(mark).backgroundImage;
+        const stops = image.startsWith("linear-gradient") ? (image.match(/rgba?\([^)]*\)|#[0-9a-f]{3,8}/gi) || []).map(rgb) : [];
+        return { jet: rgb(jet.backgroundColor), ground: rgb(ground), masked: jet.maskImage !== "none", tile: stops };
       });
-      check(`${at}: the tag's amber key with the jet stands out from the card`,
-        paint.jet && paint.key[0] - paint.key[2] >= 80 && distance(paint.key, paint.ground) >= 80, JSON.stringify(paint));
+      // The jet is drawn on the tile, so it has to stand apart from every colour of the tile's gradient.
+      check(`${at}: the tag's key is a dark tile with an amber jet that stands out from the tile`,
+        paint.tile.length >= 2 && paint.tile.every((stop) => Math.max(...stop) <= 80 && distance(paint.jet, stop) >= 160)
+          && paint.masked && paint.jet[0] - paint.jet[2] >= 80, JSON.stringify(paint));
       // The stage counts at the top: Cockpit work has a stage of its own, so its plate entry needs no tag, and
       // other work's carries none either.
       const lights = await page.evaluate(([mine, theirs]) => {
@@ -161,7 +174,7 @@ async function main() {
         const where = (title) => entries.filter((entry) => entry.querySelector(".light-title")?.textContent === title)
           .map((entry) => ({ tag: Boolean(entry.querySelector(".chip.cockpit")), cockpit: Boolean(entry.closest(".stage-cockpit")) }));
         return { mine: where(mine), theirs: where(theirs) };
-      }, ["Quieter sweep notes", "Refit the ranker"]);
+      }, ["Quieter sweep notes", "Add weekly reminders"]);
       check(`${at}: the stage counts hold Cockpit work under Cockpit, untagged, and other work elsewhere`,
         lights.mine.length === 1 && lights.mine[0].cockpit && !lights.mine[0].tag && lights.theirs.length > 0
           && !lights.theirs.some((entry) => entry.tag || entry.cockpit), JSON.stringify(lights));
@@ -169,8 +182,9 @@ async function main() {
       // A step an agent closes while the user has it open stays as "Left your queue", with its tag and its close.
       const leaving = await put(`tag-left-${width}-${scheme}`, "Trim the sweep log", "cockpit", 20);
       const leavingRow = page.locator(`#queue .step-row[data-step="${leaving.step}"]`).first();
-      await leavingRow.waitFor({ timeout: 15e3 }).catch(() => {});
-      await leavingRow.locator(".row-age").click().catch(() => {});
+      await leavingRow.waitFor();
+      await leavingRow.locator(".row-age").click();
+      await page.locator(`#queue .step-row.open[data-step="${leaving.step}"]`).waitFor();
       await agent("POST", `/api/steps/${leaving.step}/done`, { note: "Done elsewhere" });
       const leftRow = page.locator(`#queue .step-row.left[data-step="${leaving.step}"]`).first();
       await leftRow.waitFor({ timeout: 15e3 }).catch(() => {});
@@ -191,8 +205,8 @@ async function main() {
       await command.waitFor().catch(() => {});
       // Search rows read like the sidebar's rows: the key alone.
       check(`${at}: the search menu's entry shows the tag's key`, await shows(command.locator(".chip.cockpit"), false), await describe(command.locator(".chip.cockpit")));
-      await page.locator(".command-dialog input[type=search]").fill("Refit the ranker");
-      const otherCommand = page.locator(".command-dialog li[role=option]").filter({ hasText: "Refit the ranker" }).first();
+      await page.locator(".command-dialog input[type=search]").fill("Add weekly reminders");
+      const otherCommand = page.locator(".command-dialog li[role=option]").filter({ hasText: "Add weekly reminders" }).first();
       await otherCommand.waitFor().catch(() => {});
       check(`${at}: other work's entry in the search menu shows none`, await otherCommand.count() === 1 && await otherCommand.locator(".chip.cockpit").count() === 0,
         `${await otherCommand.count()} entries`);
@@ -227,6 +241,16 @@ async function main() {
 // Whether exactly one tag is there and shows: visible (not hidden, transparent or folded away), inside every
 // ancestor that clips it, its key 14 px, and, when `words`, its word "Cockpit" whole (not cut by an ellipsis).
 async function shows(tag, words) {
+  // A poll redraw or entrance animation can hide the tag for a moment.
+  const end = Date.now() + 5000;
+  do {
+    if (await showsNow(tag, words)) return true;
+    await sleep(100);
+  } while (Date.now() < end);
+  return false;
+}
+
+async function showsNow(tag, words) {
   if (await tag.count() !== 1) return false;
   return tag.evaluate((el, words) => {
     const own = el.getBoundingClientRect();

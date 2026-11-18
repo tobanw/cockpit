@@ -1,10 +1,10 @@
 // Queue order (SPEC RANK-18): the user's takes first, then the sweeper's score, with no rules of the code's own.
-// On a copy of the live database, puts a step at score 5 on a new high-priority item and a finish step on a new
+// On a synthetic database, puts a step at score 5 on a new high-priority item and a finish step on a new
 // normal one, then checks that the page's queue lists the steps the user took, then the rest by score, and that
 // the high-priority step gets no place of its own. Then puts the sweep's score of 100 on it and checks that it
 // leads the steps the user did not take.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/queue_order.cjs
@@ -12,13 +12,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -96,7 +95,7 @@ async function main() {
     await call(AGENT, "POST", "/api/steps", { item_key: highKey, need: "decide", score: 100 });  // the sweep's score
     seen = await shown();
     console.error(`  after the sweep's score: ${seen.map((s) => `${s.id}${s.taken ? "T" : ""}:${s.score}`).join(" ")}`);
-    check("the live queue had a movable place under 90 to test with", movable, JSON.stringify(seen));
+    check("the queue had a movable place under 90 to test with", movable, JSON.stringify(seen));
     check("scored 100, it takes a place", seen.some((s) => s.id === highStep.id), JSON.stringify(seen));
     check("only steps the user took or scored 100 stand before it",
       seen.slice(0, seen.findIndex((s) => s.id === highStep.id)).every((s) => s.taken || s.score >= 100), JSON.stringify(seen));

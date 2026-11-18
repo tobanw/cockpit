@@ -1,10 +1,9 @@
-// Under a step's reply box, nothing shows about a message the user sent from it, whether it arrived or not (to-do
-// 453: "this whole line below the reply box seems pointless, I won't read it remove it, including the you sent").
+// Check that a step's reply box has no message receipt, whether delivery succeeds or fails.
 // Checks, at laptop and phone width:
 // - after Send on a step, while the message is delivered, nothing shows under the box and "You sent" is nowhere;
 // - when the message did not arrive, nothing shows under the box either.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
@@ -14,18 +13,17 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "receipt-test", "content-type": "application/json" };
-const LONG_NAME = "some agents decided to stop until the 7th of november obviou";
+const LONG_NAME = "Prepare shared lists, exports and weekly reminders for Tasks";
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -48,9 +46,9 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
@@ -71,8 +69,8 @@ async function main() {
       const card = page.locator(`#next article[data-step="${id}"]`).first();
       await card.waitFor({ timeout: 90000 });
       // A message sent from the step, delivered: nothing under the box.
-      const words = `Please also check the staging numbers before Friday ${width}`;
-      const messageId = 987654321 + width;
+      const words = `Please also check the shared list export before the demo ${width}`;
+      const messageId = 10 + width;
       await page.evaluate(([id, words, name, messageId]) => {
         const step = ui.state.queue.find((other) => other.id === id);
         ui.state.messages = [{ id: messageId, author: "user", text: words, state: "sent", created_at: new Date().toISOString(),
@@ -82,7 +80,7 @@ async function main() {
       }, [id, words, LONG_NAME, messageId]);
       await sleep(300);
       check(`${width}: a delivered message leaves no line under the box`, (await card.locator(".receipt").count()) === 0, "a line shows");
-      check(`${width}: the delivered message's words are not on the card`, !(await card.textContent()).includes("staging numbers before Friday"), "words shown");
+      check(`${width}: the delivered message's words are not on the card`, !(await card.textContent()).includes("shared list export before the demo"), "words shown");
       check(`${width}: "You sent" is nowhere on the card`, !(await card.textContent()).includes("You sent"), "found");
       if (shots) await card.screenshot({ path: path.join(shots, `delivered-${width}.png`) });
 
@@ -96,7 +94,7 @@ async function main() {
       await sleep(300);
       const after = await card.evaluate((el) => ({ lines: el.querySelectorAll(".receipt").length, text: el.textContent }));
       check(`${width}: a failed message leaves no line under the box`, after.lines === 0, "a line shows");
-      check(`${width}: the failed message's words are not on the card`, !after.text.includes("staging numbers before Friday"), "words shown");
+      check(`${width}: the failed message's words are not on the card`, !after.text.includes("shared list export before the demo"), "words shown");
       if (shots) await card.screenshot({ path: path.join(shots, `failed-${width}.png`) });
       check(`${width}: no page errors`, errors.length === 0, errors.join("; "));
       await context.close();

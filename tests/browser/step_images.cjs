@@ -1,16 +1,18 @@
-// A step card's images (SPEC NEXT-17, feedback 343): the card shows the images its text places, where the
-// text places them; the user's own images stay in the strip under the body; the agents' other images on
-// the item wait under a closed "Other images on this task". Checks, on the main page at phone and desktop
-// width, for the step in Next up:
+// A step card's images (SPEC NEXT-17, NEXT-64): the card shows the images its text places, where the text places
+// them; the user's own images and the agents' images from this step's round stay in the strip under the body; the
+// agents' images from earlier rounds (before the item's previous step was put) wait under a closed "Other images on
+// this task". Pressing an image opens it full size, with next and previous through every image on the card.
+// Checks, on the main page at phone and desktop width, for the step in Next up:
 // - the image the body places shows in the body and not in the strip;
-// - the user's image shows in the strip;
-// - the two agent images the text does not place are under the closed section, which counts them, and
-//   show once it is opened; it stays open through a redraw;
+// - the user's image and the agents' unplaced image from this round show in the strip;
+// - the two earlier-round agent images are under the closed section, which counts them, and show once it is
+//   opened; it stays open through a redraw;
+// - the full-size view counts the card's images, steps with the arrow keys and the buttons, and stops at the ends;
 // - no page errors.
-// Saves a screenshot of the step per width in the work dir.
+// Saves a screenshot of the step and of the full-size view per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about half a minute.
 //
 // Usage, from the checkout: node tests/browser/step_images.cjs
@@ -19,14 +21,13 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 const zlib = require("node:zlib");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -54,21 +55,27 @@ async function main() {
     const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
       body === undefined ? undefined : JSON.stringify(body));
 
-    // The copied database's open steps are snoozed, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's step is Next up.
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const key = `note:step-images-${run}`;
     const item = await agent("PUT", "/api/items", { key, title: "Step images test", priority: "urgent" });
     const addImage = (headers, width) => call(info.origin, { ...headers, "content-type": "image/png" }, "POST", `/api/items/${item.id}/images`, png(width, 90));
-    // Two images from an earlier round, the one this step places, and one the user pasted.
+    // Two images from an earlier round, put before that round's step; then, in this round, the one this step
+    // places, one it leaves unplaced, and one the user pasted. Times are whole seconds, so the waits keep the
+    // rounds apart.
     const older = [await addImage(TOKEN, 200), await addImage(TOKEN, 210)];
+    await sleep(1100);
+    const earlier = await agent("POST", "/api/steps", { item_key: key, need: `earlier-${run}`, ask: "Which form layout?", session_id: SESSION_B });
+    await agent("POST", `/api/steps/${earlier.step.id}/done`, { note: "the layout was chosen" });
     const placed = await addImage(TOKEN, 240);
+    const unplaced = await addImage(TOKEN, 250);
     const pasted = await addImage(cookie, 160);
     const answer = await agent("POST", "/api/steps", {
       item_key: key, need: `images-${run}`, ask: "Ship the new form?", score: 100, session_id: SESSION_B,
-      body: `The form now asks for the city first.\n\n![The new form](image:${placed.id})\n\nSay yes and I merge it.`,
-      details: [{ title: "The situation from scratch", body: "The form is the sign-up form." }],
+      body: `The export form now asks which lists to include.\n\n![The new form](image:${placed.id})\n\nSay yes and I merge it.`,
+      details: [{ title: "The situation from scratch", body: "The form chooses which Tasks lists to export." }],
     });
     const stepId = answer.step.id;
 
@@ -80,9 +87,9 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/classic`);
+      await page.goto(`${info.origin}/classic`, { timeout: 60e3 });
       const card = page.locator(`[data-step="${stepId}"]`).first();
-      // The first drawing can take a while on a busy devbox.
+      // The first drawing can take a while on a busy host.
       await card.waitFor({ timeout: 30e3 });
       const src = (image) => `/item-images/${image.id}`;
       const strip = card.locator(".thumbs").first();
@@ -93,6 +100,8 @@ async function main() {
         (await card.locator(`.thumbs img[src="${src(placed)}"]`).count()) === 0, "shown twice");
       check(`${width} px: the user's image shows in the strip`,
         await strip.locator(`img[src="${src(pasted)}"]`).isVisible(), "not in the strip");
+      check(`${width} px: this round's unplaced agent image shows in the strip`,
+        await strip.locator(`img[src="${src(unplaced)}"]`).isVisible(), "not in the strip");
       const section = card.locator("details.detail", { hasText: "Other images on this task" });
       check(`${width} px: the older images wait under a closed section that counts them`,
         (await section.count()) === 1 && !(await section.evaluate((el) => el.open))
@@ -118,6 +127,33 @@ async function main() {
       const shot = path.join(work, `step-images-${width}.png`);
       await card.screenshot({ path: shot, timeout: 30e3 });
       console.error(`  screenshot: ${shot}`);
+
+      // The card's images in its order: the body's figure, the strip, then the opened earlier-round section.
+      const order = [placed, unplaced, pasted, older[0], older[1]].map(src);
+      const box = page.locator("#lightbox");
+      const shown = () => box.locator("img").getAttribute("src");
+      const count = () => box.locator(".lightbox-count").textContent();
+      await strip.locator(`img[src="${src(unplaced)}"]`).click();
+      check(`${width} px: the full-size view opens on the pressed image and counts the card's images`,
+        await box.isVisible() && await shown() === order[1] && await count() === "2 of 5", `${await shown()}, ${await count()}`);
+      await page.keyboard.press("ArrowRight");
+      check(`${width} px: the right arrow key shows the next image`, await shown() === order[2], await shown());
+      await box.locator(".lightbox-next").click();
+      await box.locator(".lightbox-next").click();
+      check(`${width} px: the next button steps to the last image, then turns off`,
+        await shown() === order[4] && await count() === "5 of 5" && await box.locator(".lightbox-next").isDisabled(), await count());
+      const full = path.join(work, `step-images-full-${width}.png`);
+      await page.screenshot({ path: full });
+      console.error(`  screenshot: ${full}`);
+      await page.keyboard.press("ArrowLeft");
+      await box.locator(".lightbox-prev").click();
+      check(`${width} px: the left arrow key and the previous button step back`, await shown() === order[2], await shown());
+      await page.keyboard.press("Escape");
+      check(`${width} px: Escape closes the full-size view`, await box.isHidden(), "still open");
+      await card.locator(`.prose.body img.figure-image[src="${src(placed)}"]`).click();
+      check(`${width} px: the body's figure opens first of the card's images`,
+        await shown() === order[0] && await count() === "1 of 5" && await box.locator(".lightbox-prev").isDisabled(), await count());
+      await page.keyboard.press("Escape");
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }

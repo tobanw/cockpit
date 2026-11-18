@@ -1,4 +1,5 @@
-"""Bootstrap a local install and manage the macOS LaunchAgent. No Google account required."""
+"""Bootstrap a local install, manage the macOS LaunchAgent, and deploy to it or to the Linux systemd user service
+`cockpit`. No Google account required."""
 
 from __future__ import annotations
 
@@ -21,9 +22,9 @@ import webbrowser
 from pathlib import Path
 from typing import IO
 
-from cockpit import auth, cli, config
+from cockpit import auth, cli, config, parts
 
-LABEL = "com.keeper.cockpit"
+LABEL = "cockpit.server"
 
 
 def codex_command() -> str:
@@ -55,14 +56,14 @@ def initialize(repo: Path, provider: str, name: str, timezone: str) -> Path:
         "origin": config.API_BASE, "providers": [provider], "default_provider": provider,
         "codex_command": codex_command(), "checkouts": str(repo.parent), "spec_repo": str(repo),
         "skills_repo": str(repo), "skills_folder": "src/cockpit/skills", "skills_branch": branch,
-        "deploy_branch": branch, "gcloud": "", "attach": "cockpit attach {session}", "timezone": timezone,
+        "deploy_branch": branch, "attach": "cockpit attach {session}", "timezone": timezone,
     }
     # Validate before writing a durable setup or any credentials.
     text = "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
     with tempfile.TemporaryDirectory() as folder:
         trial = Path(folder) / "setup.toml"
         trial.write_text(text)
-        config.read_setup(trial)
+        config.read_setup(trial, parts.setup_tables())
     config.CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(config.SETUP_PATH, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
         handle.write(text)
@@ -84,7 +85,7 @@ def service(action: str) -> str:
     if sys.platform != "darwin":
         raise ValueError("cockpit service manages macOS launchd; on Linux use cockpit-server or systemd")
     target = f"gui/{os.getuid()}"
-    plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    plist = _plist()
 
     def launchctl(*args: str, check: bool = True) -> subprocess.CompletedProcess:
         return subprocess.run(["launchctl", *args], capture_output=True, text=True, check=check)
@@ -115,7 +116,7 @@ RESTART_DELAY_SECONDS = 3
 # $1 the delay, $2 the service, $3 the launchd domain, $4 the plist: load the service if it is not, then restart it.
 RESTART_SCRIPT = ('sleep "$1"; launchctl print "$2" >/dev/null 2>&1 || launchctl bootstrap "$3" "$4";'
                   ' exec launchctl kickstart -k "$2"')
-# $1 the delay: restart the systemd user unit of TECH.md section 13 (CODEX-63).
+# $1 the delay: restart the systemd user unit of TECH.md section 13.
 SYSTEMD_RESTART_SCRIPT = 'sleep "$1"; exec systemctl --user restart cockpit'
 
 
@@ -165,10 +166,10 @@ def deploy() -> str:
     installed last.
 
     The fast-forward lets a session in a worktree of its own deploy what it merged on origin: Claude Code refuses
-    such a session any git command in the deploy checkout (CODE-10). It runs only while the checkout is on the
+    such a session any git command in the deploy checkout. It runs only while the checkout is on the
     deploy branch with no uncommitted changes to tracked files (CODE-8). A branch that split from origin's is
     refused, and so is a push origin rejects (the branch is behind or split from origin's), both before the service's
-    venv changes.
+    venv changes. A caught-up branch whose origin only moved on past it during the install still deploys.
     Only committed code is installed (git archive), so a checkout mid-edit never reaches the page. The commit is
     installed into a scratch venv and imported there first; if that fails the running Cockpit is left alone.
     The restart changes the page's build version, so open pages offer Reload (SPEC UI-13).
@@ -196,6 +197,14 @@ def _catch_up(git: list[str], repo: Path, branch: str) -> None:
     _run([*git, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], refused)
     _run([*git, "merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", f"refs/remotes/origin/{branch}"],
          refused)
+
+
+def _origin_moved_past(git: list[str], branch: str, commit: str) -> bool:
+    """Whether origin's branch, fetched again, holds `commit` with later commits on top."""
+    _run([*git, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
+         f"fetching origin/{branch} (nothing was deployed)")
+    return subprocess.run([*git, "merge-base", "--is-ancestor", commit, f"refs/remotes/origin/{branch}"],
+                          capture_output=True, check=False).returncode == 0
 
 
 def _deploy(lock: IO) -> str:
@@ -228,9 +237,15 @@ def _deploy(lock: IO) -> str:
         except ValueError as exc:
             raise ValueError(f"{branch} at {commit[:12]} does not start, so nothing was deployed. {exc}") from exc
         if has_origin:
-            # Before the live install: a push origin rejects means the branch split from origin's meanwhile.
-            _run([*git, "push", "-q", "origin", f"{commit}:refs/heads/{branch}"],
-                 f"pushing {branch} at {commit[:12]} to origin (nothing was deployed)")
+            # Before the live install: a push origin rejects means the branch split from origin's meanwhile, unless
+            # origin only moved on past the commit (other sessions' spec edits land during a slow install).
+            try:
+                _run([*git, "push", "-q", "origin", f"{commit}:refs/heads/{branch}"],
+                     f"pushing {branch} at {commit[:12]} to origin (nothing was deployed)")
+            except ValueError:
+                if current != branch or not _origin_moved_past(git, branch, commit):
+                    raise
+                notes.append(f"origin's {branch} moved past {commit[:12]} during the install; deploy again to run it.")
         _run([uv, "pip", "install", "-q", "--reinstall-package", "cockpit", "--python", str(python), str(source)],
              f"installing {branch} into {python.parent.parent}")
     if sys.platform == "darwin" and _plist().is_file():
@@ -295,8 +310,10 @@ def main(argv: list[str]) -> int:
                             time.sleep(0.5)
                             continue
                         raise ValueError("Cockpit is not running; start cockpit-server and run cockpit login again") from exc
-                if not webbrowser.open(setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + code):
-                    raise ValueError("could not open your browser; check your default browser and run cockpit login again")
+                address = setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + code
+                if not webbrowser.open(address):
+                    print(f"Open this one-time address within two minutes:\n{address}")
+                    return 0
             print("Opened Cockpit in your browser.")
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"cockpit: {exc}", file=sys.stderr)

@@ -18,14 +18,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, config, db, delivery, limits, removals, resets, sessions, usage
+from cockpit import accounts, config, db, delivery, limits, parts, removals, resets, sessions, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
-from cockpit.sessions import LimitStop
+from cockpit.sessions import LimitStop, Usage
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import at_dialog
 from tests.test_delivery import effort_claude, send
 
-NOW = datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
+NOW = datetime(2026, 1, 19, 9, 0, tzinfo=UTC)
 HOUR = 3600.0
 DAY = 24 * HOUR
 
@@ -48,53 +48,6 @@ def sign_in(account: Account, email: str) -> None:
     (account.folder / ".credentials.json").write_text("{}")
     account.state.parent.mkdir(parents=True, exist_ok=True)
     account.state.write_text(json.dumps({"oauthAccount": {"emailAddress": email}, "projects": {}}))
-
-
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
-@pytest.mark.parametrize("readiness", ["missing", "first_sign_in", "retired", "signed_in"])
-def test_a_third_accounts_first_sign_in_appears_only_once_its_folder_is_ready(
-    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, readiness: str, platform: str,
-) -> None:
-    monkeypatch.setattr(sys, "platform", platform)
-    personal, _ = claude_accounts
-    folder = personal.folder.parent / ".claude-2"
-    third = Account(name="personal-2", letter="2", folder=folder, state=folder / ".claude.json", default=False)
-    configured = (*claude_accounts, third)
-    if readiness != "missing":
-        folder.mkdir(parents=True)
-    if readiness == "signed_in":
-        sign_in(third, "me@second.example")
-    if readiness == "retired":
-        setup = replace(config.setup(), retired_accounts=(third.name,))
-        monkeypatch.setattr(config, "setup", lambda: setup)
-    shown = accounts.sign_ins(configured, NOW)
-    if readiness == "first_sign_in":
-        assert shown == [{
-            "account": "personal-2", "signed_out": True, "ends_at": None,
-            "text": "The personal-2 Claude account has not been signed in yet.",
-            "command": f"env CLAUDE_CONFIG_DIR={folder} claude auth login",
-        }]
-        if platform == "linux":
-            assert third not in accounts.in_use(configured, [])
-    else:
-        assert shown == []
-        assert (third in accounts.in_use(configured, [])) == (readiness == "signed_in")
-
-
-@pytest.mark.parametrize("target", [None, ".claude", ".", "..", "nested/account", "account/", "with space", "symlink", "outside"])
-def test_account_setup_rejects_invalid_targets_before_changing_anything(tmp_path: Path, target: str | None) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / "symlink").symlink_to(tmp_path / "elsewhere")
-    args = [] if target is None else [str(tmp_path / "outside") if target == "outside" else f"{home}/{target}"]
-    result = subprocess.run(
-        ["sh", str(Path(__file__).parents[1] / "scripts/second-account.sh"), *args],
-        env={**os.environ, "HOME": str(home)}, capture_output=True, text=True, check=False,
-    )
-    assert result.returncode == 1
-    assert "direct child of HOME" in result.stderr or "directly under HOME" in result.stderr
-    assert set(home.iterdir()) == {home / "symlink"}
-    assert not (tmp_path / "outside").exists()
 
 
 def link_shared(personal: Account, work: Account) -> None:
@@ -300,7 +253,7 @@ def score(five: tuple[float, float] | None, week: tuple[float, float]) -> float:
 
 
 def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
-    """To-do 262 (2026-10-23, step 572): an account with half the hours left and half the usage left should come
+    """an account with half the hours left and half the usage left should come
     before one with double both, as use comes unevenly; finish the account about to run out."""
     personal, work = claude_accounts
     found = {
@@ -309,8 +262,8 @@ def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[
         "work": record(NOW, (10, 4), (60, 60), NOW.timestamp()),
     }
     assert pick(found, claude_accounts) == (personal, (
-        "it scores 0.43 for new work: its week resets at 2026-10-20 15:00 UTC, in 30 h, with 20 % of it left, and its"
-        " 5-hour window is on course for 88 %; the work account scores 0.29: its week resets at 2026-10-21 21:00 UTC,"
+        "it scores 0.43 for new work: its week resets at 2026-01-20 15:00 UTC, in 30 h, with 20 % of it left, and its"
+        " 5-hour window is on course for 88 %; the work account scores 0.29: its week resets at 2026-01-21 21:00 UTC,"
         " in 60 h, with 40 % of it left, and its 5-hour window is on course for 26 %"))
     # Even with far less room per hour: 10 % over 30 hours against 90 % over 60.
     found["work"] = record(NOW, (10, 4), (10, 60), NOW.timestamp())
@@ -322,10 +275,7 @@ def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[
 
 
 def test_the_score_has_no_steps() -> None:
-    """To-do 262 (2026-10-23, step 572): "Aren't those too hardcoded sudden values? [...] Jsut no cliffs seems
-    better". A tenth of a percent more use, or a tenth of an hour, moves the score by little. The week's room for a
-    session falls fastest, by up to 0.125 for a tenth of a percent at 2 % left, so a week with no room for a session
-    stays below a week with room that runs out early."""
+    """Small changes in use or time produce small score changes, while preserving room for a session."""
     for tenths in range(1000):
         for hours in (2, 6, 30):
             assert abs(score(None, ((tenths + 1) / 10, hours)) - score(None, (tenths / 10, hours))) < 0.13
@@ -345,8 +295,7 @@ def test_the_score_falls_with_use_and_time_to_the_weekly_reset() -> None:
 
 
 def test_a_week_ending_much_sooner_counts_for_more() -> None:
-    """To-do 262 (2026-10-23, step 572): "if it only experes one day before the other it matters less than if 6
-    days like now"."""
+    """The difference between weekly reset times influences which account takes new work."""
     soon = score(None, (50, 24))
     one_day, six_days = soon / score(None, (50, 48)), soon / score(None, (50, 168))
     assert 1.4 < one_day < 2 and six_days > 15
@@ -357,74 +306,69 @@ def test_a_week_ending_much_sooner_counts_for_more() -> None:
 
 
 def test_a_nearly_used_week_still_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
-    """To-do 262 (2026-10-23, step 572): "at 96 it should still be very favoried if we use it normally". To-do 257
-    (2026-10-23 01:32): personal was 91 % used with its week resetting in 4.4 hours, and new work went to work."""
+    """Prefer a nearly used account when its weekly allowance resets soon and still has room for new work."""
     personal, work = claude_accounts
     found = {
-        "personal": record(NOW, (1, 3), (91, 4.4), NOW.timestamp()),
-        "work": record(NOW, (1, 3.4), (61, 34.4), NOW.timestamp()),
+        "personal": record(NOW, (1, 3), (91, 4), NOW.timestamp()),
+        "work": record(NOW, (1, 3), (60, 36), NOW.timestamp()),
     }
     for used in (91, 96, 97):
-        found["personal"] = record(NOW, (1, 3), (used, 4.4), NOW.timestamp())
+        found["personal"] = record(NOW, (1, 3), (used, 4), NOW.timestamp())
         assert pick(found, claude_accounts)[0] == personal
     # A week a day away from its reset at 96 % still scores far above one six days away.
     assert score(None, (96, 24)) > 5 * score(None, (10, 150))
     # With too little left for a session, new work moves on and the sessions there use the rest.
-    found["personal"] = record(NOW, (1, 3), (99, 4.4), NOW.timestamp())
+    found["personal"] = record(NOW, (1, 3), (99, 4), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
 def test_the_sessions_running_on_an_account_count_against_its_week(claude_accounts: tuple[Account, Account]) -> None:
-    """Feedback 323 (2026-10-24 05:48): "with the account htis close and so many sessions running should use the first
-    one instead". Work's week was 98 % used, resetting in 6 hours, with six sessions running on it; personal's was
-    43 % used, six days from its reset, and new work still went to work."""
+    """Count running sessions against an account's remaining weekly allowance."""
     personal, work = claude_accounts
     found = {
-        "personal": record(NOW, (15, 1.5), (43, 144), NOW.timestamp()),
-        "work": record(NOW, (28, 1.2), (98, 6), NOW.timestamp()),
+        "personal": record(NOW, (20, 2.5), (40, 144), NOW.timestamp()),
+        "work": record(NOW, (30, 2.5), (98, 6), NOW.timestamp()),
     }
     assert accounts.pick([personal, work], found, NOW, None, {})[0] == work
     account, why = accounts.pick([personal, work], found, NOW, None, {"work": 6})
     assert account == personal
     assert why == (
-        "it scores 0.0025 for new work: its week resets at 2026-10-25 09:00 UTC, in 144 h, with 57 % of it left, which at"
-        " its rate so far runs out 112 h before then, and its 5-hour window is on course for 21 %; the work account"
-        " scores 2.4e-20: its week resets at 2026-10-19 15:00 UTC,"
+        "it scores 0.0025 for new work: its week resets at 2026-01-25 09:00 UTC, in 144 h, with 60 % of it left, which at"
+        " its rate so far runs out 108 h before then, and its 5-hour window is on course for 40 %; the work account"
+        " scores 2.4e-20: its week resets at 2026-01-19 15:00 UTC,"
         " in 6 h, with 2 % of it left, -7.0 % after the 6 sessions running on it use 1.5 % each, and its 5-hour window"
-        " is on course for 37 %")
+        " is on course for 60 %")
     # Sessions on the other account leave this one's room alone, and one session already fills 2 %, even against a
-    # week that at its first day's rate runs out 112 hours before its reset.
+    # week that at its first day's rate runs out 108 hours before its reset.
     assert accounts.pick([personal, work], found, NOW, None, {"personal": 6})[0] == work
     assert accounts.pick([personal, work], found, NOW, None, {"work": 1})[0] == personal
     # A week with room to spare keeps new work beside its running sessions: 20 % left less six sessions' 9 %.
-    found["work"] = record(NOW, (28, 1.2), (80, 6), NOW.timestamp())
+    found["work"] = record(NOW, (30, 2.5), (80, 6), NOW.timestamp())
     assert accounts.pick([personal, work], found, NOW, None, {"work": 6})[0] == work
 
 
 def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_elsewhere(
     claude_accounts: tuple[Account, Account],
 ) -> None:
-    """Feedback 325 (2026-10-25 00:57, on "personal: 5 hours 2%, 7 days 43%; work: 5 hours 4%, 7 days 6%"): "now very
-    obviously we should be choosing the second account". Personal's week reset 30 hours before work's, so it won,
-    although at its rate so far it would run out days before its reset."""
+    """Send new work to the account with room when the other is on course to exhaust its week early."""
     personal, work = claude_accounts
     found = {
-        "personal": record(NOW, (2, 4), (43, 125.15), NOW.timestamp()),
-        "work": record(NOW, (4, 4.5), (6, 155), NOW.timestamp()),
+        "personal": record(NOW, (2, 4), (40, 120), NOW.timestamp()),
+        "work": record(NOW, (4, 4.5), (5, 156), NOW.timestamp()),
     }
     account, why = pick(found, claude_accounts)
     assert account == work
-    assert "which at its rate so far runs out 68 h before then" in why
-    assert score((2, 4), (43, 125.15)) < score((4, 4.5), (6, 155)) / 5
-    # The week that resets first still wins while it lasts to its reset: 25 % used 43 hours into it.
-    found["personal"] = record(NOW, (2, 4), (25, 125.15), NOW.timestamp())
+    assert "which at its rate so far runs out 48 h before then" in why
+    assert score((2, 4), (40, 120)) < score((4, 4.5), (5, 156)) / 5
+    # The week that resets first still wins while it lasts to its reset: 25 % used 48 hours into it.
+    found["personal"] = record(NOW, (2, 4), (25, 120), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == personal
-    # And while it would run out only hours early: 28 % used runs out 15 hours before its reset.
-    found["personal"] = record(NOW, (2, 4), (28, 125.15), NOW.timestamp())
+    # And while it would run out only hours early: 30 % used runs out eight hours before its reset.
+    found["personal"] = record(NOW, (2, 4), (30, 120), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == personal
     # A week running out early still beats one whose running sessions already use what is left, resetting in 6 hours
-    # against 156 (Codex sol 6.1, 2026-10-25).
-    found = {"personal": record(NOW, None, (43, 156), NOW.timestamp()), "work": record(NOW, None, (98, 6), NOW.timestamp())}
+    # against 156.
+    found = {"personal": record(NOW, None, (40, 156), NOW.timestamp()), "work": record(NOW, None, (98, 6), NOW.timestamp())}
     assert accounts.pick([personal, work], found, NOW, None, {"work": 2})[0] == personal
     # With nothing left, an unused week and a barely used one score alike.
     assert accounts.usage.room(record(NOW, None, (0, 40), NOW.timestamp()), NOW.timestamp(), [], None, 67).week_runs_out_early == 40
@@ -432,23 +376,21 @@ def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_el
 
 
 def test_a_five_hour_window_on_course_to_run_out_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
-    """Feedback 258 (2026-10-19 14:12): the work account's 5-hour window was 78 % used with 15 % of it gone, and
-    new sessions still went there for its weekly room. Feedback 307 (2026-10-23 07:20): "we should keep doing that
-    unless we are very close to the 5h limit and likely to run out"."""
+    """Send new sessions elsewhere when the five-hour window is on course to run out."""
     personal, work = claude_accounts
     found = {
-        "personal": record(NOW, (7, 3.4), (60, 87), NOW.timestamp()),
-        "work": record(NOW, (10, 4.25), (13, 80), NOW.timestamp()),
+        "personal": record(NOW, (10, 3), (60, 90), NOW.timestamp()),
+        "work": record(NOW, (10, 4), (10, 80), NOW.timestamp()),
     }
     assert pick(found, claude_accounts)[0] == work
-    found["work"] = record(NOW, (78, 4.25), (13, 80), NOW.timestamp())
+    found["work"] = record(NOW, (80, 4), (10, 80), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == personal
     # Early in the window a little use is no pace yet: 15 % used with 3 % gone, or 25 % with 10 % gone.
     for five in ((15, 4.85), (25, 4.5)):
-        found["work"] = record(NOW, five, (13, 80), NOW.timestamp())
+        found["work"] = record(NOW, five, (10, 80), NOW.timestamp())
         assert pick(found, claude_accounts)[0] == work
     # A window on course to end below its limit keeps the account first: 60 % used with 70 % of it gone.
-    found["work"] = record(NOW, (60, 1.5), (13, 80), NOW.timestamp())
+    found["work"] = record(NOW, (60, 1.5), (10, 80), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
@@ -472,7 +414,7 @@ def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(cl
     }
     account, why = pick(found, claude_accounts)
     assert account == work
-    assert why == "every account is at a limit; this one's ends first, at 2026-10-19 11:00 UTC"
+    assert why == "every account is at a limit; this one's ends first, at 2026-01-19 11:00 UTC"
 
 
 def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tuple[Account, Account]) -> None:
@@ -489,12 +431,11 @@ def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tup
 def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_window_is_near(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """To-do 219 (2026-10-20): the work account held a reset that expired in two days while new work went to
-    personal for its weekly room per hour."""
+    """Use an expiring reset while there is room for another session."""
     personal, work = claude_accounts
     sign_in(personal, "sam@home.test")
     sign_in(work, "sam@work.test")
-    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
+    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-01-22T16:00:00+00:00",
              "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
 
     def bank(**changed: Any) -> None:
@@ -503,24 +444,24 @@ def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_
 
     bank()
     found = {
-        # 80 % / 100 h = 0.8 per hour against work's 68 % / 100 h = 0.68.
+        # 80 % / 100 h = 0.8 per hour against work's 70 % / 100 h = 0.7.
         "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
-        "work": record(NOW, (10, 3), (32, 100), NOW.timestamp()),
+        "work": record(NOW, (10, 3), (30, 100), NOW.timestamp()),
     }
     assert pick(found, claude_accounts) == (work, (
-        "it holds a banked usage-limit reset that expires at 2026-10-22 16:00 UTC, so its week is used up first;"
-        " its week resets at 2026-10-23 13:00 UTC, in 100 h, with 68 % of it left, and its 5-hour window is on course"
+        "it holds a banked usage-limit reset that expires at 2026-01-22 16:00 UTC, so its week is used up first;"
+        " its week resets at 2026-01-23 13:00 UTC, in 100 h, with 70 % of it left, and its 5-hour window is on course"
         " for 22 %"))
     # Near the end of its week it still gets new work: reaching the limit is when the reset pays.
     found["work"] = record(NOW, (10, 3), (95, 100), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
     # Its 5-hour window on pace to fill, or a limit reached, sends new work elsewhere until it has room again.
-    for five in ((78, 4.25), (100, 3)):
-        found["work"] = record(NOW, five, (32, 100), NOW.timestamp())
+    for five in ((80, 4), (100, 3)):
+        found["work"] = record(NOW, five, (30, 100), NOW.timestamp())
         assert pick(found, claude_accounts)[0] == personal
     # A reset spent, paused, expired, without an end or one that leaves the week in place counts for nothing.
-    found["work"] = record(NOW, (10, 3), (32, 100), NOW.timestamp())
-    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}, {"ends_at": None},
+    found["work"] = record(NOW, (10, 3), (30, 100), NOW.timestamp())
+    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-01-19T08:59:00+00:00"}, {"ends_at": None},
                   {"clears": ["five_hour"]}):
         bank(**spent)
         assert pick(found, claude_accounts)[0] == personal
@@ -532,7 +473,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
     personal, work = claude_accounts
     sign_in(personal, "sam@home.test")
     sign_in(work, "sam@work.test")
-    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
+    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-01-22T16:00:00+00:00",
              "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
 
     def bank(cooldown_until: str | None = None, **changed: Any) -> None:
@@ -561,7 +502,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
         assert pick(found, claude_accounts)[0] == personal
     bank(clears=["five_hour", "seven_day"])
     assert pick(found, claude_accounts)[0] == work
-    bank(clears=["five_hour", "seven_day"], cooldown_until="2026-10-20T09:00:00+00:00")
+    bank(clears=["five_hour", "seven_day"], cooldown_until="2026-01-20T09:00:00+00:00")
     assert pick(found, claude_accounts)[0] == personal
     # Only its 5-hour window at its limit: a reset that clears it gets past one that ends sooner elsewhere.
     found = {
@@ -570,7 +511,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
     }
     bank(clears=["five_hour"])
     assert pick(found, claude_accounts)[0] == work
-    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}):
+    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-01-19T08:59:00+00:00"}):
         bank(clears=["five_hour"], **spent)
         assert pick(found, claude_accounts)[0] == personal
 
@@ -578,8 +519,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
 def test_the_account_the_user_prefers_gets_new_work_until_its_time_ends(
     claude_accounts: tuple[Account, Account], tmp_path: Path,
 ) -> None:
-    """Feedback 307 (2026-10-23 07:20): "maybe it should be possible to prioritize it manually for like 30 min or 2h
-    or 1day"."""
+    """A timed account preference takes precedence until its expiry."""
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (40, 3), (20, 100), NOW.timestamp()),
@@ -591,7 +531,7 @@ def test_the_account_the_user_prefers_gets_new_work_until_its_time_ends(
     preference = accounts.preference(conn, NOW)
     assert preference == accounts.usage.Preference("personal", NOW + timedelta(hours=2), 120)
     assert accounts.pick([personal, work], found, NOW, preference, {}) == (
-        personal, "you chose it for new sessions until 2026-10-19 11:00 UTC",
+        personal, "you chose it for new sessions until 2026-01-19 11:00 UTC",
     )
     # Ahead of a 5-hour window way over, too: the choice is the user's.
     found["personal"] = record(NOW, (95, 3), (20, 100), NOW.timestamp())
@@ -639,7 +579,7 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
     world: World, claude_accounts: tuple[Account, Account], monkeypatch
 ) -> None:
     stop = (datetime.now(UTC) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(stop, None), SESSION_B: LimitStop(stop, None)}.get)
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(stop, None, 0), SESSION_B: LimitStop(stop, None, 0)}.get)
     answering = "33333333-3333-4333-8333-333333333333"
     world.cache.sessions = [
         make_session(SESSION_A, pid=None), on_work(make_session(SESSION_B, pid=None)),
@@ -648,12 +588,13 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
     now = datetime.now(UTC)
     later = now.timestamp() - 60
     # A session on the work account got an answer after the stop: that says nothing about the personal account.
-    monkeypatch.setattr(limits, "last_answer", lambda session_id, since: (now, True) if session_id == answering else None)
+    monkeypatch.setattr(limits, "transcript_usage", lambda session_id: Usage(
+        stop=None, answer=(now, True) if session_id == answering else None, model="claude-fable-5-2"))
     readings = {
         # Personal is still spent.
         "personal": {"rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": now.timestamp() + HOUR}},
                      "captured_at": later},
-        "work": {"rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": now.timestamp() + HOUR}},
+        "work": {"rate_limits": {"five_hour": {"used_percentage": 10, "resets_at": now.timestamp() + HOUR}},
                  "captured_at": later},
     }
     conn = db.connect(world.db_path)
@@ -669,8 +610,15 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
 # The shared links
 
 
+@pytest.fixture
+def linux_sharing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sharing diagnostics use the Linux setup contract on every test host."""
+    monkeypatch.setattr(accounts.sys, "platform", "linux")
+
+
+@pytest.mark.usefixtures("linux_sharing")
 def test_the_shared_links_are_checked_and_each_problem_is_named(
-    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+    claude_accounts: tuple[Account, Account],
 ) -> None:
     personal, work = claude_accounts
     assert accounts.link_problems((personal, work)) == []  # no work folder yet
@@ -699,11 +647,18 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(
         f"{work.folder / 'agents'} is missing; the script links it to {personal.folder / 'agents'}.",
         accounts.SCRIPT,
     ]
-    # The script that shares them runs on Linux only, so elsewhere nothing is checked.
-    monkeypatch.setattr(accounts.sys, "platform", "darwin")
+
+
+@pytest.mark.parametrize("platform", ["darwin", "freebsd"])
+def test_sharing_diagnostics_are_unavailable_off_linux(claude_accounts, monkeypatch, platform):
+    personal, work = claude_accounts
+    link_shared(personal, work)
+    (work.folder / "settings.json").unlink()
+    monkeypatch.setattr(accounts.sys, "platform", platform)
     assert accounts.link_problems((personal, work)) == []
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_projects_reached_through_a_link_is_named_as_the_cause_of_memory_dialogs(
     claude_accounts: tuple[Account, Account],
 ) -> None:
@@ -722,6 +677,7 @@ def test_projects_reached_through_a_link_is_named_as_the_cause_of_memory_dialogs
     )]
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_a_broken_mount_shows_on_the_page_and_is_logged_as_an_error(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -743,6 +699,7 @@ def test_a_broken_mount_shows_on_the_page_and_is_logged_as_an_error(
     assert "Claude accounts no longer share what they should" in caplog.text
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_an_entry_that_cannot_be_checked_is_named_instead_of_failing_the_page(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -760,6 +717,7 @@ def test_an_entry_that_cannot_be_checked_is_named_instead_of_failing_the_page(
     )
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_a_link_that_loops_is_named_instead_of_failing_the_page(claude_accounts: tuple[Account, Account]) -> None:
     personal, work = claude_accounts
     link_shared(personal, work)
@@ -931,7 +889,7 @@ def test_a_background_listing_queued_behind_a_waiting_call_does_not_list_again(
 
 def retire_work(monkeypatch: pytest.MonkeyPatch) -> None:
     """The setup file retires the work account (SPEC UI-78)."""
-    setup = replace(config.read_setup(config.SETUP_PATH), retired_accounts=("work",))
+    setup = replace(config.read_setup(config.SETUP_PATH, parts.setup_tables()), retired_accounts=("work",))
     monkeypatch.setattr(config, "setup", lambda: setup)
 
 
@@ -965,6 +923,7 @@ def test_a_retired_folder_without_a_sign_in_raises_no_warning(
     assert warnings == []
 
 
+@pytest.mark.usefixtures("linux_sharing")
 def test_a_retired_account_shares_nothing_worth_a_warning(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -1,21 +1,16 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/command_parts.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// PERM-22 (feedback 314, "maybe it should be formatted more nicely and in color for better redability", and 316):
-// - shell.js splits a command into its parts, one per line, and names each word's kind;
-// - at desktop and phone width, in light and dark, a blocked Bash call's card shows the command one part per line
-//   with its words coloured, and the text copied from it is the command's own;
-// - with a tool rule picked, the call's other commands show one per line, each cut to its first line;
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/command_parts.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  PERM-22: - shell.js splits a command into
+// its parts, one per line, and names each word's kind; - at desktop and phone width, in light and dark, a blocked
+// Bash call's card shows the command one part per line   with its words coloured, and the text copied from it is the
+// command's own; - with a tool rule picked, the call's other commands show one per line, each cut to its first line;
 // - the card's heading is Claude's plain one, with the session's own line in its tooltip, and the session is named
-//   by its item's title (PERM-3, feedback 317);
-// - nothing is wider than the window, and the page logs no error.
-// Saves a screenshot of the card per width and look to the work folder it prints.
+// by its item's title (PERM-3
 "use strict";
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const { lines } = require("../../src/cockpit/static/shell.js");
@@ -24,8 +19,8 @@ const root = path.resolve(__dirname, "../..");
 // The parts of a line as "kind:text", the text-kind words left bare.
 const shown = (command) => lines(command).map((line) => line.indent + line.tokens.map((token) => (token.kind === "text" ? token.text : `${token.kind}:${token.text}`)).join("|"));
 
-assert.deepEqual(shown("cd ~/dev; df -h / | tail -1 && echo \"$T\" > out 2>&1"), [
-  "command:cd| ~/dev",
+assert.deepEqual(shown("cd ~/dev/app; df -h / | tail -1 && echo \"$T\" > out 2>&1"), [
+  "command:cd| ~/dev/app",
   "command:df| |option:-h| / |operator:|",
   "command:tail| |option:-1| |operator:&&",
   "command:echo| |string:\"$T\"| |operator:>| out |operator:2>&1",
@@ -50,7 +45,7 @@ assert.deepEqual(shown("cat > x <<'EOF'\na; b | c\nEOF\nwc -l x"), [
 assert.deepEqual(shown("ls \\\n  -la /tmp # all"), ["command:ls| |operator:\\", "  option:-la| /tmp |comment:# all"]);
 assert.deepEqual(shown("find . -name '*.tmp' -exec rm {} \\;"), ["command:find| . |option:-name| |string:'*.tmp'| |option:-exec| rm {} \\;"]);
 assert.deepEqual(shown("A=1 B=$(date +%s) make -j4"), ["variable:A=1| |variable:B=|variable:$(date +%s)| |command:make| |option:-j4"]);
-// The layout keeps what the command does: these read back as commands that run the same (Codex's review of PERM-22).
+// The layout keeps what the command does: these read back as commands that run the same.
 const back = (command) => lines(command).map((line) => line.indent + line.tokens.map((token) => token.text).join("")).join("\n");
 for (const [command, laid] of [
   ['echo "$(echo "a;b")"', 'echo "$(echo "a;b")"'],
@@ -66,10 +61,10 @@ for (const [command, laid] of [
   ["cat <<\\EOF\na;b\nEOF", "cat <<\\EOF\na;b\nEOF"],
   ["( cd x && ls ); echo done", "(\n  cd x &&\n  ls\n)\necho done"],
   ['echo "unclosed; x', 'echo "unclosed; x'],
-  // CODEX-61: an arithmetic for header lost its `;`, and `;&` was split from its `&`.
+  // an arithmetic for header lost its `;`, and `;&` was split from its `&`.
   ['for ((i=0;i<2;i++)); do echo "$i"; done', 'for ((i=0;i<2;i++))\ndo echo "$i"\ndone'],
   ["case a in a) echo 1;& b) echo 2;;& *) echo 3;; esac", "case a in a) echo 1;&\nb) echo 2;;&\n*) echo 3;;\nesac"],
-  // From its fix reviews: also with a `\` line end between `for` and the header, or no space.
+  // Also with a `\` line end between `for` and the header, or no space.
   ['for((i=0;i<2;i++)); do echo "$i"; done', 'for((i=0;i<2;i++))\ndo echo "$i"\ndone'],
   ['for\\\n((i=0;i<2;i++)); do echo "$i"; done', 'for\\\n((i=0;i<2;i++))\ndo echo "$i"\ndone'],
   ['for\\\n  ((i=0;i<2;i++)); do echo "$i"; done', 'for\\\n ((i=0;i<2;i++))\ndo echo "$i"\ndone'],
@@ -79,13 +74,13 @@ for (const [command, laid] of [
 ]) assert.equal(back(command), laid, command);
 console.log("PASS shell.js splits commands into parts and names their words");
 
-const COMMIT = "git commit -q -m \"Card colours\n\nThe body of the message.\"";
+const COMMIT = "git commit -q -m \"Tasks export columns\n\nThe body of the message.\"";
 // A long other command must not widen the page on a phone.
 const PUSH = `git push origin HEAD:refs/heads/${"long-branch-name-".repeat(12)}`;
-const COMMAND = `cd ~/dev/keeper && git add -A src && ${COMMIT} && ${PUSH} 2>&1 | tail -2; echo "$HOME" # done`;
+const COMMAND = `cd ~/dev/app && git add -A src && ${COMMIT} && ${PUSH} 2>&1 | tail -2; echo "$HOME" # done`;
 // The session's own line names a spec row, a feedback number and a time; Claude's heading does not (PERM-3).
-const DESCRIPTION = "Commit the PERM-22 change (feedback 314, 2026-10-23 09:44 UTC)";
-const HEADING = "Commit and push the card colours";
+const DESCRIPTION = "Commit the PERM-22 export change ";
+const HEADING = "Commit and push the export columns";
 const work = workFolder("cockpit-command-parts-");
 const python = path.join(root, ".venv/bin/python");
 const server = spawn(python, [path.join(__dirname, "serve_keyboard.py"), work], {
@@ -134,7 +129,7 @@ function explained(id) {
   const state = await (await fetch(`${origin}/api/state`, { headers: { Cookie: cookie } })).json();
   const [request] = state.permission_requests;
   assert.ok(request.other_commands.length > 1, JSON.stringify(request.other_commands));
-  // The card names the session by its item's short title (feedback 317).
+  // The card names the session by its item's short title.
   const item = state.items.find((one) => one.sessions[0] === SESSION_A) || state.items.find((one) => one.sessions.includes(SESSION_A));
   assert.ok(item, "the fixture has no item for the session");
 
@@ -155,12 +150,12 @@ function explained(id) {
       if (await line.evaluate((el) => el.classList.contains("blocked-line"))) await line.click();
       await card.waitFor();
       assert.equal(await card.locator(".blocked-head .what").textContent(), HEADING);
-      assert.equal(await card.locator(".blocked-head .what").getAttribute("data-tip"), DESCRIPTION);
+      assert.equal(await card.locator(".blocked-head .what").getAttribute("data-tip"), DESCRIPTION.trim());
       assert.equal(await card.locator(".blocked-head .session-ref-name").textContent(), item.title);
       const call = card.locator("pre.call");
       // One part per line: the parts are the command's own text, joined by line breaks.
       const text = await call.textContent();
-      assert.equal(text.split("\n")[0], "cd ~/dev/keeper &&");
+      assert.equal(text.split("\n")[0], "cd ~/dev/app &&");
       assert.equal(text.split("\n")[1], "git add -A src &&");
       assert.equal(text.replace(/\n/g, " ").replace(/\s+/g, " "), COMMAND.replace(/;/, "").replace(/\n/g, " ").replace(/\s+/g, " "));
       assert.equal(await call.locator(".sh-command").first().textContent(), "cd");
@@ -175,14 +170,14 @@ function explained(id) {
       await others.first().waitFor();
       const items = await others.allTextContents();
       assert.equal(items.length, request.other_commands.length);
-      assert.ok(items.includes("git commit -q -m \"Card colours …"), JSON.stringify(items));
-      assert.equal(await others.filter({ hasText: "Card colours" }).getAttribute("data-tip"), COMMIT);
+      assert.ok(items.includes("git commit -q -m \"Tasks export columns …"), JSON.stringify(items));
+      assert.equal(await others.filter({ hasText: "Tasks export columns" }).getAttribute("data-tip"), COMMIT);
       const oneLine = await others.evaluateAll((els) => els.every((el) => el.getBoundingClientRect().height < 24));
       assert.equal(oneLine, true, "an other command takes more than one line");
 
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       assert.equal(fits, true, `${width}: the page is wider than the window`);
-      await card.screenshot({ path: path.join(work, `card-${width}-${scheme}.png`) });
+      await screenshotRedrawn(card, { path: path.join(work, `card-${width}-${scheme}.png`) });
       assert.deepEqual(errors, []);
       console.log(`PASS ${width} ${scheme}: the command shows one part per line in colour, the other commands one per line`);
       await context.close();

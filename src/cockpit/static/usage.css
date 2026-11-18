@@ -15,7 +15,7 @@
   --codex: color-mix(in oklab, var(--staging) 82%, var(--text));
 }
 
-/* Compact (SESSION-10, 20 Oct): thin bars and little padding, so Claude and Codex fit side by side. */
+
 .spend-layout {
   max-width: 1320px;
   margin: 0 auto;
@@ -202,7 +202,7 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 .codex-kinds { margin-bottom: 8px; }
 
 /* The readouts are cards of the page, the figures in Inter, the bars plain lines as in the header. Under
-   :root, so they win over the base rules above. */
+:root, so they win over the base rules above. */
 :root :is(.meter, .spend-readout) { background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
 :root .spend-figure { font: 600 30px/1 var(--sans); letter-spacing: -.02em; }
 :root .meter-name { color: var(--text-2); }
@@ -259,7 +259,8 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   .sort-key { min-height: 32px; }
 }
 
-/* While another period loads, the figures shown fade back; the period and measure buttons stay as they are (UI-48). */
-.spend-layout > :not(.spend-head) { transition: opacity 160ms ease-out; }
-.spend-layout.switching > :not(.spend-head) { opacity: .45; transition-delay: 120ms; }
-@media (prefers-reduced-motion: reduce) { .spend-layout > :not(.spend-head) { transition: none; } }
+/* While another period loads, the figures shown fade back; the period and measure buttons stay as they are (UI-48),
+   and so do a part's sections (class usage-part), which no period changes. */
+.spend-layout > :not(.spend-head, .usage-part) { transition: opacity 160ms ease-out; }
+.spend-layout.switching > :not(.spend-head, .usage-part) { opacity: .45; transition-delay: 120ms; }
+@media (prefers-reduced-motion: reduce) { .spend-layout > :not(.spend-head, .usage-part) { transition: none; } }

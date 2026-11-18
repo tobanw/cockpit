@@ -1,5 +1,5 @@
 // A message the user sends shows in the task's history at once, also while its session is busy and the message
-// waits to reach it (to-do 529, 3 Nov: "it should show my last message as soon as I send it and it goes into busy").
+// waits to reach it.
 // On the first step card of Next up, checks:
 // - a message that waits for its session shows as the user's latest message in the card's fold, within seconds,
 //   with no reload;
@@ -7,7 +7,7 @@
 // - once it reaches the session it still shows, now without that line.
 // Saves a screenshot of the opened history in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/unsent_message.cjs
@@ -16,12 +16,11 @@
 
 const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const PYTHON = path.join(__dirname, "..", "..", ".venv", "bin", "python");
 const TEXT = "Merge all current changes into main, please";
 
@@ -29,7 +28,7 @@ const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Runs SQL on the server's copy of the database (never the live one).
+// Runs SQL on the server's synthetic database.
 function sql(work, statement, params) {
   const script = "import json, sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute(sys.argv[2], json.loads(sys.argv[3])); c.commit()";
   execFileSync(PYTHON, ["-c", script, path.join(work, "cockpit.db"), statement, JSON.stringify(params)]);
@@ -49,7 +48,7 @@ async function main() {
     const cookie = `${info.name}=${info.value}`;
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
     const step = state.queue[0];
-    if (!step) throw new Error("no step in the copy's queue");
+    if (!step) throw new Error("no step in the fixture's queue");
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
@@ -77,7 +76,7 @@ async function main() {
     const currentText = await current.textContent();
     check("the full history's current exchange is the waiting message", currentText.includes(TEXT), currentText);
     check("its answer says it has not reached the session", currentText.includes("Not with the session yet"), currentText);
-    await card.screenshot({ path: path.join(work, "unsent-message.png") });
+    await screenshotRedrawn(card, { path: path.join(work, "unsent-message.png") });
 
     const sent = new Date().toISOString().replace(/\.\d+Z$/, "Z");
     sql(work, "UPDATE messages SET state = 'sent', sent_at = ?, waits_since = NULL WHERE text = ? AND state = 'queued'", [sent, TEXT]);

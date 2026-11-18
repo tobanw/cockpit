@@ -1,5 +1,5 @@
-// The step card's head and fold (NEXT-49 to NEXT-53, to-do 471). Checks, on the item's one step, which the user handed off
-// and its session rewrote and gave back:
+// The step card's head and fold. Checks, on the item's one step, which the user handed off and its session
+// rewrote and gave back:
 // - the heading is the task's name, with the ask under it as a short line: the part before the semicolon in a
 //   lighter colour than the next decision after it;
 // - above the content, the story's one-sentence summary and the user's last message, cut after its first words
@@ -9,9 +9,9 @@
 // - Task done stands among the answer buttons;
 // - at phone width nothing scrolls sideways, and the page logs no errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
+// Starts serve_preview.py (this checkout's Cockpit on a fixture database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed. Screenshots go to the
+// folder given as the first argument, when one is given.
 //
 // Usage, from the checkout: node tests/browser/step_head.cjs [screenshot folder]
 
@@ -19,13 +19,12 @@
 
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -33,12 +32,12 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "step-head-test", "content-type": "application/json" };
 const TITLE = "Step head test";
-const ASK = "page rebuilt; check it and close";
-const HINT = "Tell what to change on the page";
-const SUMMARY = "The user asked for a calmer step card, and the session rebuilt its head.";
+const ASK = "weekly reminders added; check the sample list";
+const HINT = "Say which reminder time to use";
+const SUMMARY = "The user asked for weekly reminders in Tasks, and the session added a reminder selector.";
 // Longer than the 24 words the card shows of it.
-const MESSAGE = "Please make the head of each step much shorter and keep my last message in view, so that I still remember what I asked for when I come back to it later in the day after meetings.";
-// Runs one SQL statement on the copied database; `:now` is now, to the second.
+const MESSAGE = "Please let me set a weekly reminder on the grocery list and show the next reminder date beside its title, so I can check it before sharing the list with Ana.";
+// Runs one SQL statement on the fixture database; `:now` is now, to the second.
 const RUN_SQL = `
 import sqlite3, sys
 from datetime import datetime, timezone
@@ -69,10 +68,10 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     const key = `note:step-head-${Date.now()}`;
     const item = await agent("PUT", "/api/items", { key, title: TITLE, priority: "urgent", sessions: [SESSION_B] });
@@ -82,8 +81,8 @@ async function main() {
     // Two exchanges, so the story has something before the last to tell: each time the user hands the step off,
     // and the session rewrites it in its own words and gives it back.
     for (const [text, rewrite] of [
-      ["What would the new head look like?", { ask: "showed three looks; pick one", body: "Three looks for the head." }],
-      [MESSAGE, { ask: ASK, reply_hint: HINT, body: "The step card now opens with the task's name." }],
+      ["How would I choose a weekly reminder?", { ask: "showed three reminder times; pick one", body: "Choose a morning, afternoon or evening reminder." }],
+      [MESSAGE, { ask: ASK, reply_hint: HINT, body: "The grocery list now shows its next reminder date." }],
     ]) {
       const handed = await user("POST", `/api/steps/${id}/hand-off`, { text });
       // The history counts the message once it went to the session; the harness's fake sessions never confirm one.
@@ -93,9 +92,9 @@ async function main() {
       await agent("POST", `/api/steps/${id}/return`, {});
     }
     // A story the summary model would write, newer than any other on the item.
-    const story = `Summary: ${SUMMARY}\n2026-11-02 13:24: The user asked for a calmer step card.`;
+    const story = `Summary: ${SUMMARY}\n2026-01-15 10:00: The user asked for weekly reminders in Tasks.`;
     const stored = sql(work, "INSERT INTO summaries (ref, at, text, summary, asked_at, made_at) VALUES (:a, '2099-01-01T00:00:00Z', '', :b, :now, :now)", `story:${item.id}:test`, story);
-    check("the story went into the copied database", stored.status === 0, stored.stderr);
+    check("the story went into the fixture database", stored.status === 0, stored.stderr);
     await user("POST", `/api/steps/${id}/timer/start`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -114,7 +113,7 @@ async function main() {
     check("the heading is the task's name", heading === TITLE, heading);
     const done = (await card.locator(".short-line .short-done").innerText()).trim();
     const next = (await card.locator(".short-line .short-next").innerText()).trim();
-    check("the short line splits at its semicolon", done.startsWith("page rebuilt") && next.includes("check it and close"), `${done} | ${next}`);
+    check("the short line splits at its semicolon", done.startsWith("weekly reminders added") && next.includes("check the sample list"), `${done} | ${next}`);
     const colours = await card.locator(".short-line").evaluate((line) => [".short-done", ".short-next"].map((part) => getComputedStyle(line.querySelector(part)).color));
     check("what happened is lighter than the next decision", colours[0] !== colours[1], colours.join(" vs "));
 
@@ -122,11 +121,11 @@ async function main() {
     check("the story's summary sentence shows above the content", summary === SUMMARY, summary);
     const said = card.locator(".fold-said");
     const short = await said.innerText();
-    check("the user's last message shows cut, with how long ago", short.includes("Please make the head") && !short.includes("after meetings") && /ago|now/.test(short), short);
+    check("the user's last message shows cut, with how long ago", short.includes("Please let me set") && !short.includes("with Ana") && /ago|now/.test(short), short);
     const more = said.locator(".fold-said-more");
     check("a button says how many words are left", /\d+ more words/.test(await more.innerText()), await more.innerText());
     await more.click();
-    check("the button opens the whole message", (await card.locator(".fold-said").innerText()).includes("after meetings"), await card.locator(".fold-said").innerText());
+    check("the button opens the whole message", (await card.locator(".fold-said").innerText()).includes("with Ana"), await card.locator(".fold-said").innerText());
 
     const history = card.locator(".fold-all > .history, .fold-all section.history").first();
     check("the rest of the history starts closed", !(await history.isVisible().catch(() => false)), "it shows");

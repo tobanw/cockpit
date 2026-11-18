@@ -8,10 +8,18 @@
 // one count at most once a minute, with at most 30 reports an hour in all. The server adds repeats to
 // one row, so the sweep reads one line however often an error comes.
 //
-// A restart of Cockpit (each deploy, about a second) is no error: a request that is safe to repeat goes
-// through `fetchThroughRestart`, which waits and tries again while Caddy answers 502 or the connection
-// fails, and the page sees a failure only when Cockpit is still away after about 30 s of tries made while
-// the page is visible and the browser online. A read goes through `readThroughRestart`, which reads the
+// A request that is safe to repeat goes through `fetchThroughRestart`, which waits and tries again while
+// a reverse proxy answers 502 or the connection fails during a restart. The page sees a failure only when
+// Cockpit is still away after about 30 s of tries made while the page is visible and the browser online.
+// Tries with no answer while no other request of the page got one either are not logged: the browser stays online
+// on a wifi with no way out, so only an answer shows that the page's connection worked.
+// An error from Cockpit being away (a 502, 503 or 504, or no connection) reports how long ago the page first met it
+// away: when Cockpit stopped or started in the minutes after that, the server takes the error for a restart and does
+// not log it, however long the restart took.
+// Counts of control uses (uses.js) do not use it: nobody waits on them and they go again every 15 s anyway, so they
+// log such an answer, or a request with no answer at all, only once it has lasted two minutes of the page visible
+// and online, and, for no answer, while Cockpit answered the page's other requests.
+// A read goes through `readThroughRestart`, which reads the
 // answer's body within the same tries: a connection that breaks off mid-body (a reload, a laptop waking)
 // is tried again like one that never came up. A timer's start goes through `readWithin`, which tries the
 // same way but gives up a set time after the press: a start Cockpit gets much later would count time the
@@ -26,7 +34,7 @@
 // works on with an empty answer in place of Cockpit's.
 //
 // A page left open across a deploy runs the code it loaded against the newer Cockpit's answers, and may
-// read a field Cockpit no longer sends (page error 9). A page that knows it is older sets
+// read a field Cockpit no longer sends. A page that knows it is older sets
 // `window.pageOutdated`; its errors then say so in their place, so the sweep reads them apart from the
 // running code's errors and a reload may be all they need.
 
@@ -48,13 +56,61 @@
   // A try with no answer by then meets a stalled connection (a train's wifi, a phone between masts): it is
   // dropped and tried again, rather than holding the page still for minutes.
   const TRY_MS = 30e3;
-  // The page shows an action as sent at once; only one still without an answer after SLOW_MS counts as waiting
-  // and shows in "N waiting to send" (to-do 449: a short wait needs no note).
+  // The page shows an action as sent at once; only one still without an answer after SLOW_MS counts as waiting and
+  // shows in "N waiting to send"
   const SLOW_MS = 15e3;
   // Actions on their way, by id: leaving the page asks first while any is. Those with no answer after
   // SLOW_MS wait for a connection, and the page shows their count.
   const sending = new Set();
   const unsent = new Set();
+
+  // How long this page has been hidden or offline since it loaded, and how much of that offline, in ms: the time a
+  // laptop slept, a phone lay in a pocket or the user was in another tab. `awayClock()` reads both, with `at`, the
+  // `performance.now()` then; the difference between two readings is the time away between them.
+  let awayMs = 0;
+  let offlineMs = 0;
+  let awayFrom = document.hidden || !navigator.onLine ? performance.now() : null;
+  let offlineFrom = navigator.onLine ? null : performance.now();
+  function noteAway() {
+    const now = performance.now();
+    if (awayFrom !== null) awayMs += now - awayFrom;
+    if (offlineFrom !== null) offlineMs += now - offlineFrom;
+    awayFrom = document.hidden || !navigator.onLine ? now : null;
+    offlineFrom = navigator.onLine ? null : now;
+  }
+  addEventListener("online", noteAway);
+  addEventListener("offline", noteAway);
+  document.addEventListener("visibilitychange", noteAway);
+  function reading() {
+    noteAway();
+    return { at: performance.now(), away: awayMs, offline: offlineMs };
+  }
+  // The reading when Cockpit, or the proxy in front of it, last answered a request of this page, or null: the proof
+  // that the page's connection worked then. The browser's online flag is no such proof, as it stays on while a wifi
+  // has no way out. `noteAnswered` takes it, from `throughRestart` here and from the pages' own requests.
+  let lastAnswer = null;
+  function noteAnswered() {
+    lastAnswer = reading();
+  }
+  function awayClock() {
+    return { ...reading(), answered: lastAnswer };
+  }
+  // The `performance.now()` when Cockpit first answered 502, 503 or 504, or a try met no connection, since it last
+  // answered otherwise, or null: the start of the time Cockpit was away, which the page's error reports carry.
+  let awaySince = null;
+  // The start of the last time Cockpit was away, and when it answered again: a request whose last try met it away
+  // can be logged just after another request got an answer, up to a try's length later. Past AWAY_ENDED_MS an
+  // error from Cockpit away is a new time away, whatever the start of the last one.
+  let lastAwaySince = null;
+  let awayEndedAt = -Infinity;
+  const AWAY_ENDED_MS = 2 * TRY_MS;
+  // A page's keepalive requests share 64 KiB, and Chromium keeps counting a request's body there until the page
+  // reads Cockpit's answer: with enough answers unread, the browser refuses every later keepalive request of the
+  // page (SPEC CODE-2). An answer no caller reads is read here, and returned.
+  function drainAnswer(response) {
+    if (!response.bodyUsed) response.arrayBuffer().catch(() => {});
+    return response;
+  }
 
   // Each action on its way is kept in the browser's storage under OUTBOX and its id until Cockpit answers it:
   // {path, method, headers, body, tryMs, words, at, n, page}. `words`: {store, key, text}, the words the user
@@ -92,6 +148,12 @@
   async function throughRestart(path, options, read, giveUpAt, action, tryMs) {
     let tries = 0;
     let since = performance.now();
+    // The last answer to any request of the page when these tries began, and when the latest of them went. A
+    // give-up with no answer in between met a connection that did not work, the user's network, not Cockpit:
+    // it carries `unreached`, which `logError` does not log. A give-up at `giveUpAt` also counts the last try's
+    // own answer, such as a 502 that came after `giveUpAt`.
+    let heardAtStart = lastAnswer;
+    let heardAtTry = lastAnswer;
     // Whether any try went, and how long the tries waited for the page to be visible and online again.
     let tried = false;
     let away = 0;
@@ -102,10 +164,11 @@
       for (;;) {
         if (performance.now() > giveUpAt) {
           const seconds = Math.round(away / 1000);
-          if (!tried) throw new TypeError("not sent: it could not go within a minute of the press, as this page was offline or in the background or an earlier press was still on its way");
-          throw new TypeError(seconds
+          // `gaveUp` marks the give-up for `readWithin`.
+          if (!tried) throw Object.assign(new TypeError("not sent: it could not go within a minute of the press, as this page was offline or in the background or an earlier press was still on its way"), { gaveUp: true });
+          throw Object.assign(new TypeError(seconds
             ? `not sent in time: this page was offline or in the background for ${seconds} s after the press`
-            : "not sent: Cockpit was out of reach for all the time this request is tried");
+            : "not sent: Cockpit was out of reach for all the time this request is tried"), { gaveUp: true, unreached: lastAnswer === heardAtStart, cockpitAway: !seconds });
         }
         // The last try's failure counts only when the page is still visible and online as it fails; otherwise
         // the tries start over once it is back. An action has no last try.
@@ -114,13 +177,25 @@
         try {
           const body = typeof options.body === "function" ? options.body() : options.body;
           tried = true;
+          heardAtTry = lastAnswer;
           const response = await fetch(path, { ...options, body, signal: attempt.signal });
+          noteAnswered();
+          if (!AWAY.includes(response.status)) {
+            if (awaySince !== null) {
+              lastAwaySince = awaySince;
+              awayEndedAt = performance.now();
+            }
+            awaySince = null;
+          } else if (awaySince === null) awaySince = performance.now();
           if (!AWAY.includes(response.status) || last()) return await read(response);
+          drainAnswer(response);
         } catch (failure) {
           if (!lostConnection(failure, attempt.signal)) throw failure;
+          if (awaySince === null) awaySince = performance.now();
           if (last() && !attempt.backOnline()) {
             const seconds = Math.round((performance.now() - since) / 1000);
-            throw new TypeError(`${failure.message}: no connection to Cockpit in ${seconds} s of tries`, { cause: failure });
+            throw Object.assign(new TypeError(`${failure.message}: no connection to Cockpit in ${seconds} s of tries`, { cause: failure }),
+              { unreached: heardAtTry === heardAtStart, cockpitAway: true });
           }
         } finally {
           attempt.end();
@@ -132,6 +207,7 @@
           away += performance.now() - left;
           tries = 0;
           since = performance.now();
+          heardAtStart = lastAnswer;
           continue;
         }
         // The browser came back online during the try: the next try goes at once.
@@ -255,17 +331,27 @@
   }
 
   // A repeatable action that counts only soon after the user made it: tried like a read until `giveUpAt`.
-  function readWithin(path, options, giveUpAt) {
-    return throughRestart(path, options, withJson, giveUpAt, null, TRY_MS);
+  // `pressed`: `awayClock()` at the press. When the page was hidden or offline for at least half the time from the
+  // press to `giveUpAt` (a laptop asleep, a phone in a pocket), the give-up is the user's device's doing, not
+  // Cockpit's: it carries `pageAway`, which `logError` does not log, `awaySeconds`, the time away since the press,
+  // and `offline`, whether any of that time was offline.
+  async function readWithin(path, options, giveUpAt, pressed) {
+    try {
+      return await throughRestart(path, options, withJson, giveUpAt, null, TRY_MS);
+    } catch (error) {
+      if (!error.gaveUp || !pressed) throw error;
+      const now = awayClock();
+      const away = now.away - pressed.away;
+      if (away * 2 < giveUpAt - pressed.at) throw error;
+      throw Object.assign(error, { pageAway: true, awaySeconds: Math.round(away / 1000), offline: now.offline > pressed.offline });
+    }
   }
 
   // A timer's pause, which Cockpit applies at the moment the user made it however late it arrives (TRACK-2): an
-  // action with an id of its own, which Cockpit does once, tried until Cockpit answers, also from a hidden page,
-  // and counted as waiting meanwhile, so leaving the page asks first. It waits in this page only. Each try's JSON body carries `ago_ms`,
-  // the time since the press at `pressedAt` (a Date.now()) by the browser's clock, which runs on while a laptop
-  // sleeps; a change of that clock meanwhile moves the stop by as much, within the span. Page error 8 (26 Oct): a
-  // pause given up a minute after its press, while the browser had no connection, left the timer running.
-  // `startPress` goes along as `start_press` (store.pause_timer_at), left out when null.
+  // action with an id of its own, which Cockpit does once, tried until Cockpit answers, also from a hidden page, and
+  // counted as waiting meanwhile, so leaving the page asks first. It waits in this page only. Each try's JSON body
+  // carries `ago_ms`, the time since the press at `pressedAt` (a Date.now()) by the browser's clock, which runs on
+  // while a laptop sleeps; a change of that clock meanwhile moves the stop by as much, within the span.
   function sendPressed(path, pressedAt, startPress) {
     const action = crypto.randomUUID();
     const body = () => JSON.stringify({ ago_ms: Math.max(0, Date.now() - pressedAt), start_press: startPress ?? undefined });
@@ -310,9 +396,12 @@
     return leftSent.then(() => throughRestart(path, { ...options, headers }, read, Infinity, action, tryMs));
   }
 
-  // An upload's body (a Blob) does not fit in storage: it waits in its page only.
+  // An upload's body (a Blob) does not fit in storage, and a request to a path the install keeps unrecorded carries
+  // text Cockpit never stores: either waits in its page only, and leaving the page asks first.
   function keep(action, entry) {
-    if (!keeping || (entry.body !== undefined && typeof entry.body !== "string")) return;
+    if (!keeping || (entry.body !== undefined && typeof entry.body !== "string")
+      || JSON.parse(document.body.dataset.unrecordedPrefixes || "[]")
+        .some((prefix) => entry.path.startsWith(prefix))) return;
     try {
       localStorage.setItem(OUTBOX + action, JSON.stringify({ ...entry, at: Date.now(), n: ++kept, page: PAGE_ID }));
       stored.add(action);
@@ -429,7 +518,12 @@
       let text = entry.body;
       try {
         const body = JSON.parse(entry.body);
-        text = entry.path === "/api/goals" ? body.texts.join("\n") : [...body.rules, body.sources].join("\n");
+        // A Priorities save sends {goals}; one queued by a page from before priorities could pause sent {texts}.
+        const goals = body.goals ?? body.texts?.map((text) => ({ text, paused: false }));
+        if (entry.path === "/api/goals" && !Array.isArray(goals)) throw new TypeError("no priorities in the edit");
+        text = entry.path === "/api/goals"
+          ? goals.map((goal) => (goal.paused ? `(paused) ${goal.text}` : goal.text)).join("\n")
+          : [...body.rules, body.sources].join("\n");
       } catch (failure) {
         logError("reading an edit refused after a reload", failure);
       }
@@ -580,6 +674,14 @@
     return inner;
   }
 
+  // Whether the error, or one it wraps, carries `mark`.
+  function carries(error, mark) {
+    for (let inner = error, depth = 0; inner && depth < 20; inner = inner.cause, depth += 1) {
+      if (inner[mark]) return true;
+    }
+    return false;
+  }
+
   // Sends the error's sightings since its last report as one count. With the hour's reports spent, it
   // tries again once the oldest of them is an hour old.
   function flush(entry) {
@@ -593,14 +695,19 @@
     sends.push(now);
     entry.sentAt = now;
     const count = entry.unsent;
+    const away = entry.awaySince;
     entry.unsent = 0;
+    entry.awaySince = null;
+    // `away_ms` goes with each try, so a report that waited out a restart itself still says when Cockpit went away.
     fetchThroughRestart("/api/page-errors", {
       method: "POST",
       credentials: "same-origin",
       keepalive: true,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...entry.report, count, loaded_at: LOADED_AT }),
+      body: () => JSON.stringify({ ...entry.report, count, loaded_at: LOADED_AT,
+        away_ms: away === null ? null : Math.round(performance.now() - away) }),
     }).then((response) => {
+      drainAnswer(response);
       if (!response.ok) console.warn(`Cockpit did not log an error on this page: it answered ${response.status}`);
     }, (failure) => console.warn("Cockpit did not log an error on this page:", failure));
   }
@@ -613,20 +720,36 @@
       // Cockpit's own answers: a refusal is the server's word, shown to the user; a 401 signs in again.
       // The server's failures (5xx) are errors all the same.
       if (inner && inner.status && inner.status < 500) return;
+      // A press given up because the page was asleep, offline or in the background (`readWithin`): the user's
+      // device, not a fault in Cockpit, and the page shows it.
+      if (inner && inner.pageAway) return;
+      // Tries that met no answer while no other request of the page got one either (`throughRestart`): the user's
+      // network was down, though the browser may have said online, and the page shows it.
+      if (carries(error, "unreached")) return;
       const message = String((error && error.message) || error || "unknown error").slice(0, 2000);
       const stack = String((inner && inner.stack) || (error && error.stack) || "").slice(0, 8000);
       let key = `${place}\n${message}`.replace(/\d+/g, "N");
       let report = { page: location.pathname, place, message, stack };
+      // Cockpit away: its proxy's 502, its own 503 when full, a 504, or no connection.
+      const away = (inner && AWAY.includes(inner.status)) || carries(error, "cockpitAway");
       if (!seen.has(key) && seen.size >= DISTINCT) {
         key = "too many";
         report = { page: location.pathname, place: "errors.js", message: TOO_MANY, stack: "" };
       }
       let entry = seen.get(key);
       if (!entry) {
-        entry = { report, unsent: 0, sentAt: -Infinity, timer: null };
+        entry = { report, unsent: 0, sentAt: -Infinity, timer: null, awaySince: null };
         seen.set(key, entry);
       }
       entry.report.stack = report.stack;
+      // The sightings sent as one count report when Cockpit went away for the latest of them, and only while every
+      // one of them met Cockpit away: a restart never covers a sighting met with Cockpit there, such as a 500 that
+      // counts as one error with a 503.
+      if (!away) entry.awaySince = null;
+      else if (entry.unsent === 0 || entry.awaySince !== null) {
+        const ended = performance.now() - awayEndedAt <= AWAY_ENDED_MS;
+        entry.awaySince = awaySince ?? (ended ? lastAwaySince : null) ?? performance.now();
+      }
       entry.unsent += 1;
       if (entry.timer !== null) return;
       const wait = entry.sentAt + REPEAT_MS - Date.now();
@@ -644,9 +767,13 @@
   addEventListener("unhandledrejection", (event) => logError("unhandled rejection", event.reason));
 
   window.logError = logError;
+  window.answerIsAway = (status) => AWAY.includes(status);
   window.fetchThroughRestart = fetchThroughRestart;
   window.readThroughRestart = readThroughRestart;
   window.readWithin = readWithin;
+  window.awayClock = awayClock;
+  window.noteAnswered = noteAnswered;
+  window.drainAnswer = drainAnswer;
   window.sendPressed = sendPressed;
   window.sendAction = sendAction;
   window.holdLeave = holdLeave;

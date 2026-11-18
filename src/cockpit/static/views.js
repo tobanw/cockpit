@@ -1,23 +1,10 @@
 "use strict";
 
-// The Sessions tab (VIEW-3) and the stage counts (VIEW-2, VIEW-6) at the page's top.
-//
-// Cockpit holds the user's work in one place (VIEW-18): Blocked and waiting, Next up, the queue with what is
-// out of the user's hands, then one list of all the work and its sessions, which is the board, with Priorities
-// beside it and Patterns, Your time and Permissions in a band under it. The Sessions tab, #sessions and
-// the older #board scroll down to the list, and the tab reads as the current one while the list fills the view.
-// Feedback 332 (27 Oct): "Board should be removed as it's own tab instead clicking it should just scroll down to
-// the sections"; on its first build: "we already had a list of items below the main card, that should probably
-// just be the "board" but maybe not called board, sessions?".
-//
-// The stage counts (VIEW-6): one row at the top with how many open items stand at each stage of the work, from
-// research (no PR yet) to prod, with Cockpit's own work in a stage of its own. Numbers read at a glance, where a dot
-// per item needed its hover (item 350). The pointer on a stage (a tap on a phone) lists its items on a plate, each
-// with a lamp in its holder's colour and tagged with who holds it (VIEW-5); a click on one opens it in All work. A
-// stage whose items moved since the user last looked has its count in the accent, and the plate says where each
-// came from (VIEW-7). A plate's lamp pulses while its item uses Claude now (VIEW-11).
-//
-// It reads app.js's state (`ui`, `BALLS`, `sessionState`) after each redraw.
+// The Sessions tab (VIEW-3) and the stage counts (VIEW-2, VIEW-6) at the page's top.  Cockpit holds the user's work
+// in one place (VIEW-18): Blocked and waiting, Next up, the queue with what is out of the user's hands, then one list
+// of all the work and its sessions, which is the board, with Priorities beside it and Patterns, Your time and
+// Permissions in a band under it. The Sessions tab, #sessions and the older #board scroll down to the list, and the
+// tab reads as the current one while the list fills the view.
 
 (() => {
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -151,10 +138,10 @@
   }
 
   // What changed since the user last looked (VIEW-7). This browser keeps, for each open item, the stage it was in
-  // when the user last looked at that stage's plate (`cockpit-overview-seen-3` in localStorage). A stage with an
-  // item new or moved since has its count in the accent, and the item's plate entry says where it was. A plate that
-  // stayed open SEEN_AFTER_MS marks its entries seen when it closes. A browser with nothing kept, or without
-  // storage, starts from what the page shows. Renamed when the strip by holder went (item 350).
+  // when the user last looked at that stage's plate (`cockpit-overview-seen-3` in localStorage). A stage with an item
+  // new or moved since has its count in the accent, and the item's plate entry says where it was. A plate that stayed
+  // open SEEN_AFTER_MS marks its entries seen when it closes. A browser with nothing kept, or without storage, starts
+  // from what the page shows. Renamed when the strip by holder went.
   const SEEN_KEY = "cockpit-overview-seen-3";
   const SEEN_AFTER_MS = 800;
   let seen = null;

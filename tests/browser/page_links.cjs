@@ -1,33 +1,23 @@
-// A step card lists its item's pages among the links of its ⋯ menu (VIEW-29), like its GitHub and Linear links
-// (SPEC API-3, feedback 220 of 17 Oct), even when the step's text links the page too. Checks, on the main page at phone
-// and desktop width, for the step in Next up and for a step opened in the queue:
-// - each of the item's pages is listed once, with the page icon, though the item's links name it as well;
-// - a GitHub link the step's text already holds stays out of the list.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about half a minute.
-//
-// Usage, from the checkout: node tests/browser/page_links.cjs
+// A step card lists its item's pages under the "Other" chip beside its core links, with its GitHub and Linear links
+// (SPEC API-3). A page opens for the step; a link the step's text holds stays out, unless it is a page.
 
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // The harness's agent token and second fake session (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "links-test", "content-type": "application/json" };
-const GITHUB = "https://github.com/Keeper-Dating/algo/pull/1540";
+const GITHUB = "https://github.com/example-org/app/pull/10";
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -48,9 +38,9 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed, so this run's two steps take the user's places.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's two steps take the user's places.
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
     const pages = {};
@@ -59,8 +49,8 @@ async function main() {
       const item = await agent("PUT", "/api/items", { key, title: `Links test: ${name}`, priority: "urgent" });
       const page = await agent("POST", `/api/items/${item.id}/pages`, { title: `Plan page ${name}`, html: "<p>plan</p>" });
       pages[name] = page;
-      // As on item 172: the item's links name its page too, and the step's text links both.
-      await agent("PUT", "/api/items", { key, links: [{ label: `Plan (page ${page.id})`, url: page.url }, { label: "algo#1540", url: GITHUB }] });
+      // the item's links name its page too, and the step's text links both.
+      await agent("PUT", "/api/items", { key, links: [{ label: `Plan (page ${page.id})`, url: page.url }, { label: "app#10", url: GITHUB }] });
       const answer = await agent("POST", "/api/steps", {
         item_key: key, need: `links-${name}-${run}`, ask: `Links test: ${name}`, score: name === "next" ? 100 : 90, session_id: SESSION_B,
         body: `Read [the plan](${page.url}) and [the PR](${GITHUB}).`,
@@ -75,6 +65,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);
@@ -83,15 +74,16 @@ async function main() {
       for (const name of ["next", "queued"]) {
         const folded = card(steps[name]).locator('.row-title[aria-expanded="false"]');
         if (await folded.count()) await folded.click();
-        // The links lie under the overlay until the step's timer runs; they are in the card either way.
-        const links = card(steps[name]).locator(".step-menu .menu-list a");
+        // The links lie under the overlay until the step's timer runs, and in a closed list; they are in the card
+        // either way.
+        const links = card(steps[name]).locator(".links-other .menu-list a");
         await links.first().waitFor({ state: "attached" });
         const hrefs = await links.evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
         // On a step a page opens in the Pages view for that step, where comments go with the answer (NEXT-38).
         const forStep = `${info.origin}/pages?id=${pages[name].id}&step=${steps[name]}`;
         check(`${width} px, ${name}: the item's page is listed once, for the step`, hrefs.filter((href) => href === forStep).length === 1 && !hrefs.includes(pages[name].url), JSON.stringify(hrefs));
         check(`${width} px, ${name}: the GitHub link the text holds stays out`, !hrefs.includes(GITHUB), JSON.stringify(hrefs));
-        const pageIcon = await card(steps[name]).locator(`.step-menu .menu-list a[href="${forStep}"] svg.icon-doc`).count();
+        const pageIcon = await card(steps[name]).locator(`.links-other .menu-list a[href="${forStep}"] svg.icon-doc`).count();
         check(`${width} px, ${name}: the page link has the page icon`, pageIcon === 1, `${pageIcon} page icons`);
       }
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));

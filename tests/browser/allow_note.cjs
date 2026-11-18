@@ -1,10 +1,8 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_note.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// PERM-7 (feedback 282, "maybe approval can sometimes add a comment to the agent instead"): a blocked call's card
-// takes a short note, at desktop and phone width, and Add rule sends it with the retry as the user's own message; a
-// card with no note sends Cockpit's retry alone. The rule editor opens on Sentence (PERM-11, 2026-10-30), and Send
-// as you is the card's first answer (PERM-13).
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_note.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  PERM-7: a blocked call's card takes a short
+// note, at desktop and phone width, and Add rule sends it with the retry as the user's own message; a card with no
+// note sends Cockpit's retry alone. The rule editor opens on Sentence, and Send as you is the card's first answer
+// (PERM-13).
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -110,11 +108,11 @@ function explained(id) {
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fits, true, `${width}: the card fits the page`);
     await page.screenshot({ path: path.join(work, `note-${width}.png`) });
-    await box.fill("Push only this branch, then open the PR");
+    await box.fill("Use task title and due date as the CSV headings");
     await addRule(card, `Sessions may print the word note-${width} with echo`);
     const message = await sent(noted);
     assert.equal(message.author, "user");
-    assert.match(message.text, /echo note-\d+\n\nSam's note with this answer: Push only this branch, then open the PR$/);
+    assert.match(message.text, /echo note-\d+\n\nSam's note with this answer: Use task title and due date as the CSV headings$/);
     const other = await open(plain);
     assert.equal(await other.getByRole("textbox", { name: "Note for the session" }).count(), 0, "another card's note stays closed");
     await addRule(other, `Sessions may print the word plain-${width} with echo`);

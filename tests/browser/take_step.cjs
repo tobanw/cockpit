@@ -1,14 +1,13 @@
-// The user takes a ready-next step to the top of their queue (NEXT-36, feedback 241: "it should be easier to
-// take a step and bring it to the top"). Checks, at laptop and phone width:
+// The user takes a ready-next step to the top of their queue (NEXT-36). Checks, at laptop and phone width:
 // - every ready-next row shows "Take it", and the page has no sideways scroll;
 // - its tooltip says which step gives up its place;
-// - pressing it puts the step first in the queue on Cockpit and as Next up on the page, and the weakest queue
-//   step the user did not work on waits in Ready next, while a weaker one the user started and paused stays, on
-//   the page before the server answers too;
+// - pressing it puts the step first in the queue on Cockpit and as Next up on the page, and the weakest queue step the
+//   user did not work on waits in Ready next, while a weaker one the user started and paused stays, on the page before
+//   the server answers too;
 // - T on a highlighted ready-next row does the same, also while another step's timer runs.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
 // Usage, from the checkout: node tests/browser/take_step.cjs [screenshot folder]
@@ -17,13 +16,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -56,10 +54,10 @@ async function main() {
       return [state.queue.map((step) => step.id), state.ready_next.map((step) => step.id)];
     };
 
-    // The copied database's open steps are snoozed and its timer paused, so this run's steps fill the queue.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed and its timer paused, so this run's steps fill the queue.
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
@@ -84,7 +82,7 @@ async function main() {
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/classic`);
       const group = page.locator("details.ready-next");
-      // The first load of the copied database, and every action on a busy devbox, can take well over 5 s.
+      // The first load of the fixture database, and every action on a busy host, can take well over 5 s.
       await group.locator("summary").click();
       const rows = group.locator(".step-row");
       await rows.first().waitFor();
@@ -177,7 +175,7 @@ async function main() {
       await context.close();
     }
 
-    // CODEX-51: a take over four places sends the weakest step the user did not work on to Ready next, on the page
+    // a take over four places sends the weakest step the user did not work on to Ready next, on the page
     // as on Cockpit. The queue goes by the sweeper's score only (RANK-18), so a finish step scored 1 is that step.
     {
       const key = `note:take-finish-${Date.now()}`;

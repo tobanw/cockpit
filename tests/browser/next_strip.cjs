@@ -1,21 +1,19 @@
-// Next up's marks on a phone (SPEC UI-32, UI-16): the step's marks have the card's first row to themselves,
-// at its right, above the item's line, so a crowded set (Updated and a timer running over an hour; the check and
-// the info mark sit under More) never covers that line. The card has no "Next up" label (item 350). Checks, for
-// the step in Next up:
-// - at 390 and 360 px, with only its usual marks, they sit at the card's right above the item's line, with no
-//   label before it;
-// - at 390 and 360 px, with every mark showing and the timer running, paused or held, the marks overlap
-//   neither the label nor the item's line (priority, chips, title), stay in the card, their 44 px tap areas
-//   (read from the page's ::after boxes) reach no higher than its top and stay apart and clear of the
-//   priority's and the chips', and the item's line starts below them;
-// - at every 8 px from 320 to 640, the ask stays put across the six states (usual or every mark; timer
-//   running, paused, or held while the user writes feedback), and in each the marks keep the rules above;
+// Next up's marks on a phone (SPEC UI-32, UI-16): the step's marks have the card's first row to themselves, at its
+// right, above the item's line, so a crowded set (Updated and a timer running over an hour; the check and the info
+// mark sit under More) never covers that line. The card has no "Next up" label. Checks, for the step in Next up:
+// - at 390 and 360 px, with only its usual marks, they sit at the card's right above the item's line, with no label
+//   before it;
+// - at 390 and 360 px, with every mark showing and the timer running, paused or held, the marks overlap neither the
+//   label nor the item's line (priority, chips, title), and their 44 px tap areas (each mark's box joined with its
+//   ::after box) stay apart and clear of the item's line's; with the timer running, the marks also stay in the card,
+//   their tap areas reach no higher than its top, and the item's line starts below them;
+// - from 320 to 640 px, in steps of 8 px, the ask keeps its place as the timer runs, pauses or is held and as
+//   Updated, the size bar and the check come or go, and in all six states the marks cover nothing and stay in the card;
 // - no page errors.
-// Saves a screenshot of the card's top at 390 and 360 px in the work dir.
+// Saves a screenshot of the card at 390 and 360 px in the work folder.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about half a minute.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives
+// a headless Chromium on /classic. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/next_strip.cjs
 
@@ -23,13 +21,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -57,9 +54,9 @@ async function main() {
     const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
       body === undefined ? undefined : JSON.stringify(body));
 
-    // The copied database's open steps are snoozed, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    // The fixture database's open steps are snoozed, so this run's step is Next up.
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const key = `note:next-strip-${run}`;
     await agent("PUT", "/api/items", { key, title: "Strip test", priority: "urgent" });
@@ -73,11 +70,12 @@ async function main() {
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/classic`);
     const card = page.locator(`#next .next-card[data-step="${stepId}"]`).first();
-    // The first drawing can take a while on a busy devbox.
+    // The first drawing can take a while on a busy host.
     await card.waitFor({ timeout: 30e3 });
 
     // The step's marks and timer, set in the page's own state and drawn once. `timer` is "running", "paused"
@@ -85,9 +83,9 @@ async function main() {
     const show = (crowded, timer) => page.evaluate(([id, crowdedOn, state]) => {
       const step = ui.state.queue.find((one) => one.id === id);
       const item = ui.state.items.find((one) => one.id === step.item_id);
-      const started = new Date(Date.now() - 83 * 60e3).toISOString();
+      const started = new Date(Date.now() - 90 * 60e3).toISOString();
       step.timer = { started_at: state === "running" ? started : null };
-      item.time_spent = state === "running" ? { seconds: 0, started_at: started } : { seconds: 83 * 60, started_at: null };
+      item.time_spent = state === "running" ? { seconds: 0, started_at: started } : { seconds: 90 * 60, started_at: null };
       ui.feedbackHold = state === "held" ? { stepId: id } : null;
       if (crowdedOn) ui.seenText.set(id, "older words");
       else ui.seenText.delete(id);
@@ -104,7 +102,9 @@ async function main() {
       const box = head.getBoundingClientRect();
       const style = getComputedStyle(head, "::before");
       const shown = (node) => !node.hidden && node.getBoundingClientRect().width > 0;
-      const first = [...head.children].filter((child) => !child.matches(".context-marks") && shown(child))[0].getBoundingClientRect();
+      // With the task name as the card's heading, the line can hold the marks alone: the label then has no room.
+      const lead = [...head.children].find((child) => !child.matches(".context-marks") && shown(child));
+      const first = lead ? lead.getBoundingClientRect() : { left: box.left, top: box.top, bottom: box.top };
       const label = { left: box.left, right: first.left, top: first.top, bottom: first.bottom };
       const strip = head.querySelector(".context-marks").getBoundingClientRect();
       const marks = [...head.querySelectorAll(".context-marks > *")].filter(shown);
@@ -126,9 +126,12 @@ async function main() {
       // The ⋯ menu (VIEW-29) takes the tap on its key.
       const taps = [...head.querySelectorAll(".context-marks > :not(.step-menu), .context-marks > .step-menu > summary")]
         .filter(shown).map(tapArea);
-      const lineTaps = [...head.querySelectorAll(":scope > .prio, :scope > .context-tags > *")].filter(shown).map(tapArea);
-      const lineParts = [...head.querySelectorAll(":scope > :not(.context-marks), :scope > .context-tags > *")].filter(shown)
-        .map((part) => part.getBoundingClientRect());
+      // The item's line is the head's own parts and, on a card headed by the task's name, that heading with its marks.
+      const heading = [...el.querySelectorAll(".task-heading")].filter(shown);
+      const lineTaps = [...head.querySelectorAll(":scope > .prio, :scope > .context-tags > *"),
+        ...heading.flatMap((node) => [...node.querySelectorAll(".chip.cockpit, .draft-mark, .quick-mark")])].filter(shown).map(tapArea);
+      const lineParts = [...head.querySelectorAll(":scope > :not(.context-marks), :scope > .context-tags > *"), ...heading]
+        .filter(shown).map((part) => part.getBoundingClientRect());
       const cardBox = el.getBoundingClientRect();
       const hits = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
       const tapHits = taps.flatMap((a, i) => taps.slice(i + 1).filter((b) => hits(a, b))).length
@@ -143,6 +146,7 @@ async function main() {
         noLabel: ["none", "normal", '""'].includes(style.content),
         atRight: rects.length > 0 && Math.abs(Math.max(...rects.map((rect) => rect.right)) - strip.right) <= 1,
         lineBelow: lineParts.every((part) => part.top >= strip.bottom - 1),
+        headed: heading.length,
       };
     });
     // The ask's top once the page has settled after a resize or a redraw, read from the card on the page now.
@@ -156,7 +160,7 @@ async function main() {
       await show(false, "running");
       const plain = await measure();
       check(`${width} px: with its usual marks, they sit at the card's right above the item's line, with no label`,
-        plain.count >= 1 && plain.noLabel && plain.atRight && plain.lineBelow && plain.onLabel === 0, JSON.stringify(plain));
+        plain.count >= 1 && plain.headed === 1 && plain.noLabel && plain.atRight && plain.lineBelow && plain.onLabel === 0, JSON.stringify(plain));
 
       await show(true, "running");
       const crowded = await measure();

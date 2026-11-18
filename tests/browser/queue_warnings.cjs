@@ -1,37 +1,32 @@
-// The warnings on the main page as rows in Inbox (SPEC UI-52), at 1280 px in the light look, 1100 px in the dark
-// with reduced motion, and 390 px in the dark: every kind at once (a signed-out Claude account, one whose sign-in ends
-// soon, gcloud signed out, a session on the wrong model, a warning the server sends, an account problem). Checks that
-// - no warning is a card above the step; only the question about the user's team stays there;
-// - each warning is a row in Inbox, red ones first, in the page's own red: a pale red ground, red words and a mark
-//   in the text colour (dark on the light page, light on the dark one), pulsing (still with reduced motion), all on
-//   one clock that a redraw keeps;
-// - with nothing picked and the first step not opened, Next up shows the first warning as a card with its fix, and
-//   the rows head Inbox; the ready-next steps fold into its "N more" row;
-// - once the user is on a step, the rows stay above that step's row and the change-order arrows on Next up are dark red
-//   and pulse; hovering them shows a small card with the next warning's few words, its button and how many more;
-//   the card stays open on its button and across a redraw; pressing them opens that warning, also one with long
-//   words fits the window; pressing a row opens its warning;
-// - closing an opened warning while a step holds its place opens the next warning, not the step;
-// - J/K move onto the warning rows and Enter opens the highlighted one;
-// - nothing is wider than the window, and the page throws no errors.
-//
-// Serves this checkout with serve_preview.py and fills each /api/state answer with the warnings, so the check needs
-// no signed-out account. Prints one line per check, saves screenshots as queue-warnings-<width>-*.png in the work
-// folder, and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/queue_warnings.cjs
+// The warnings on the main page as rows in Inbox (SPEC UI-52), at 1280 px in the light look, 1100 px in the dark with
+// reduced motion, and 390 px in the dark: every kind at once (a signed-out Claude account, one whose sign-in ends
+// soon, the account signed out, a session on the wrong model, a warning the server sends, an account problem). Checks
+// that - no warning is a card above the step; only the question about the user's team stays there; - each warning is
+// a row in Inbox, red ones first, in the page's own red: a pale red ground, red words and a mark   in the text colour
+// (dark on the light page, light on the dark one), pulsing (still with reduced motion), all on   one clock that a
+// redraw keeps; - with nothing picked and the first step not opened, Next up shows the first warning as a card with
+// its fix, and   the rows head Inbox; the ready-next steps fold into its "N more" row; - once the user is on a step,
+// the rows stay above that step's row and the change-order arrows on Next up are dark red, still for the warnings
+// already there and pulsing once a new one comes, which their card names first; hovering them
+// shows a small card with the next warning's few words, its button and how many more;   the card stays open on its
+// button and across a redraw; pressing them opens that warning, also one with long   words fits the window; pressing
+// a row opens its warning; - closing an opened warning while a step holds its place opens the next warning, not the
+// step; - J/K move onto the warning rows and Enter opens the highlighted one; - nothing is wider than the window, and
+// the page throws no errors.  Serves this checkout with serve_preview.py and fills each /api/state answer with the
+// warnings, so the check needs no signed-out account. Prints one line per check, saves screenshots as queue-
+// warnings-<width>-*.png in the work folder, and exits 1 when one failed.  Usage, from the checkout: node
+// tests/browser/queue_warnings.cjs
 
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const { chromium } = require(PLAYWRIGHT);
@@ -41,18 +36,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const AGO = new Date(Date.now() - 20 * 60e3).toISOString();
 // In the order the server sends them; the page puts red first.
 const WARNINGS = {
-  warnings: ["The sweep that started at 03:10 UTC last wrote at 03:12 UTC and stopped without finishing."],
+  warnings: ["The sweep that started at 03:00 UTC last wrote at 03:05 UTC and stopped without finishing, and the restart Cockpit sent at 03:30 UTC has started no new sweep."],
   account_problems: [{ text: "The work account has stopped sharing skills with the personal account.", detail: "/home/u/.claude-work/skills\n/home/u/.claude/skills" }],
   team: null,
   codex_sign_ins: [],
   claude_sign_ins: [
-    { account: "personal", signed_out: false, text: "The personal Claude account's sign-in ends Sat 31 Oct 18:00 UTC." },
+    { account: "personal", signed_out: false, text: "The personal Claude account's sign-in ends Thu 15 Jan 10:00 UTC." },
     { account: "work", signed_out: true, text: "The work Claude account is signed out: its sessions answer \"Login expired\" and new sessions go to the other account." },
   ],
-  gcloud: { ok: false, since: AGO, error: "Reauthentication required" },
   wrong_models: [{
-    session_id: "33333333-3333-4333-8333-333333333333", name: "Scorer fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
-    first: AGO, last: AGO, calls: 12, back: false,
+    session_id: "33333333-3333-4333-8333-333333333333", name: "Reminder fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
+    first: AGO, last: AGO, calls: 10, back: false,
   }],
   // This fixture leaves blocked calls empty; tests/browser/blocked_warnings.cjs covers those warnings (PERM-25).
   permission_requests: [], settled_requests: [], waiting_sessions: [], codex_requests: [],
@@ -60,10 +54,9 @@ const WARNINGS = {
 // Each row's words, top to bottom.
 const ROWS = [
   "Claude work is signed out",
-  "gcloud is signed out",
-  "“Scorer fix” ran on claude-sonnet-5-5",
+  "“Reminder fix” ran on claude-sonnet-5-5",
   "Claude personal's sign-in ends soon",
-  "The sweep that started at 03:10 UTC",
+  "The sweep that started at 03:00 UTC",
   "The work account has stopped sharing skills",
 ];
 
@@ -84,8 +77,9 @@ function lightness(color) {
 async function main() {
   const work = workFolder("cockpit-queue-warnings-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
-  const browser = await chromium.launch({ executablePath: CHROMIUM });
+  let browser;
   try {
+    browser = await chromium.launch({ executablePath: CHROMIUM });
     const info = await harnessUp(work, server);
     for (const [width, scheme, motion] of [[1280, "light", "no-preference"], [1100, "dark", "reduce"], [390, "dark", "no-preference"]]) {
       const phone = width < 600;
@@ -93,11 +87,11 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       await context.route("**/api/state", async (route) => {
         // A poll still on its way when the context closes has nothing to answer.
-        const response = await route.fetch().catch(() => null);
-        if (!response) return;
-        const state = await response.json();
-        // The copy of the live database can hold a question about time away, whose dialog would cover the page.
-        await route.fulfill({ response, json: { ...state, ...WARNINGS, away: null } }).catch(() => {});
+        const full = await fullState(route).catch(() => null);
+        if (!full) return;
+        const state = await full.response.json();
+        // The fixture can hold a question about time away, whose dialog would cover the page.
+        await route.fulfill({ ...full, json: { ...state, ...WARNINGS, away: null } }).catch(() => {});
       });
       const page = await context.newPage();
       const errors = [];
@@ -184,18 +178,19 @@ async function main() {
         await page.waitForSelector("#next .warn-key", { timeout: 15e3 });
         // Let the card's scroll into place and the phone's screen change settle before the pointer moves.
         await sleep(600);
-        const on = await page.evaluate((id) => {
+        const on = await page.evaluate(([id, warnings]) => {
           const list = [...document.querySelectorAll("#sidebar .sidebar-group.queue .sidebar-list > li")];
           const at = list.findIndex((row) => Number(row.dataset.step) === id);
           const key = document.querySelector("#next .warn-key");
           const style = getComputedStyle(key);
-          return { above: at === 6 && list.slice(0, 6).every((row) => row.classList.contains("warn-row")), card: document.querySelector("#next > .next-card")?.dataset.step,
+          return { above: at === warnings && list.slice(0, warnings).every((row) => row.classList.contains("warn-row")), card: document.querySelector("#next > .next-card")?.dataset.step,
             background: style.backgroundColor, color: style.color, pulse: key.getAnimations().map((one) => one.animationName).join(","),
             peekShown: getComputedStyle(document.querySelector("#next .warn-peek")).display !== "none" };
-        }, stepId);
+        }, [stepId, ROWS.length]);
         check(on.above && Number(on.card) === stepId, `${at}: on a step, the warning rows stay above its row ${JSON.stringify(on)}`);
-        check(lightness(on.background) < 0.6 && lightness(on.color) > 0.9 && on.pulse === (motion === "reduce" ? "" : "warn-pulse"),
-          `${at}: the arrows are dark red with a light icon and pulse ${JSON.stringify([on.background, on.color, on.pulse])}`);
+        // Every warning was there before the step came up, so the arrows hold still.
+        check(lightness(on.background) < 0.6 && lightness(on.color) > 0.9 && on.pulse === "",
+          `${at}: the arrows are dark red with a light icon and hold still for warnings already there ${JSON.stringify([on.background, on.color, on.pulse])}`);
         check(!on.peekShown, `${at}: the small card stays hidden until the arrows are hovered`);
         await page.hover("#next .warn-key");
         await sleep(150);
@@ -206,7 +201,7 @@ async function main() {
             button: box.querySelector(".warn-peek-actions button")?.textContent || "", more: box.querySelector(".warn-peek-more")?.textContent || "",
             text: box.textContent.length, left: rect.left, right: rect.right };
         });
-        check(peek.shown && peek.words === ROWS[0] && peek.button === "Sign in to work" && peek.more === "+5 more",
+        check(peek.shown && peek.words === ROWS[0] && peek.button === "Sign in to work" && peek.more === `+${ROWS.length - 1} more`,
           `${at}: hovering the arrows shows the next warning's few words and its button ${JSON.stringify(peek)}`);
         check(peek.text < 60, `${at}: the small card holds no explanation (${peek.text} characters)`);
         check(peek.left >= 0 && peek.right <= width, `${at}: the small card fits the window (${Math.round(peek.left)}–${Math.round(peek.right)} px)`);
@@ -262,6 +257,36 @@ async function main() {
           return { shown: getComputedStyle(document.querySelector("#next .warn-peek")).display !== "none", moved: document.activeElement === outside };
         });
         check(elsewhere.moved && !elsewhere.shown, `${at}: a redraw that leaves focus outside the arrows shuts the small card ${JSON.stringify(elsewhere)}`);
+        // A warning that comes while the user is on the step makes the arrows pulse and comes first in their small card;
+        // once it goes, they hold still again.
+        const NEWER = "The sweep that started at 04:20 UTC stopped without finishing.";
+        // A poll already on its way when the warnings change brings the state from before, so each check waits for the
+        // card to name the warning it expects.
+        const shownFirst = (words) => page.waitForFunction((words) => {
+          if (document.querySelector("#next .warn-peek-title")?.textContent === words) return true;
+          ui.pendingRender = true;
+          refresh();
+          return false;
+        }, words, { timeout: 30e3, polling: 500 }).catch(() => {});
+        WARNINGS.warnings.push(NEWER);
+        await shownFirst(NEWER);
+        const arrived = await page.evaluate(async () => {
+          const key = document.querySelector("#next .warn-key");
+          return { pulse: key.getAnimations().map((one) => one.animationName).join(","), words: document.querySelector("#next .warn-peek-title").textContent,
+            more: document.querySelector("#next .warn-peek-more")?.textContent || "", card: document.querySelector("#next > .next-card")?.dataset.step };
+        });
+        check(arrived.pulse === (motion === "reduce" ? "" : "warn-pulse") && arrived.words === NEWER && arrived.more === `+${ROWS.length} more`
+          && Number(arrived.card) === stepId, `${at}: a warning that came after the step came up pulses the arrows and comes first ${JSON.stringify(arrived)}`);
+        await page.hover("#next .warn-key");
+        await sleep(150);
+        await page.screenshot({ path: path.join(work, `queue-warnings-${width}-newer.png`) });
+        await page.mouse.move(5, 890);
+        WARNINGS.warnings.pop();
+        await shownFirst(ROWS[0]);
+        const gone = await page.evaluate(async () => {
+          return { pulse: document.querySelector("#next .warn-key").getAnimations().length, words: document.querySelector("#next .warn-peek-title").textContent };
+        });
+        check(gone.pulse === 0 && gone.words === ROWS[0], `${at}: with the newer warning gone the arrows hold still again ${JSON.stringify(gone)}`);
         await page.locator("#next .warn-key").click();
         await page.waitForSelector("#next > .warn-step", { timeout: 15e3 });
         check((await page.locator("#next > .warn-step .ask").textContent()).startsWith("The work Claude account is signed out"),
@@ -269,14 +294,14 @@ async function main() {
       }
 
       // A warning's row opens it.
-      if (phone) await page.evaluate(() => openWarning("gcloud"));
-      else await page.locator("#sidebar li.warn-row", { hasText: "gcloud is signed out" }).locator(".side-row").click();
-      await page.waitForFunction(() => document.querySelector("#next > .warn-step")?.dataset.warning === "gcloud", null, { timeout: 15e3 });
-      check(await page.locator("#next > .warn-step .answers button", { hasText: "Sign in to gcloud" }).count() === 1, `${at}: a row opens its warning, with its fix`);
-      check((await page.locator("#sidebar li.warn-row.sel").textContent()).startsWith("gcloud"), `${at}: the opened warning's row is picked`);
+      if (phone) await page.evaluate(() => openWarning("claude:work"));
+      else await page.locator("#sidebar li.warn-row", { hasText: "Claude work is signed out" }).locator(".side-row").click();
+      await page.waitForFunction(() => document.querySelector("#next > .warn-step")?.dataset.warning === "claude:work", null, { timeout: 15e3 });
+      check(await page.locator("#next > .warn-step .answers button", { hasText: "Sign in to work" }).count() === 1, `${at}: a row opens its warning, with its fix`);
+      check((await page.locator("#sidebar li.warn-row.sel").textContent()).startsWith("Claude work"), `${at}: the opened warning's row is picked`);
       // The wrong-model warning keeps its close; the account problem its details.
       if (phone) await page.evaluate(() => openWarning("wrong-model:33333333-3333-4333-8333-333333333333:claude-sonnet-5-5"));
-      else await page.locator("#sidebar li.warn-row", { hasText: "Scorer fix" }).locator(".side-row").click();
+      else await page.locator("#sidebar li.warn-row", { hasText: "Reminder fix" }).locator(".side-row").click();
       await page.waitForSelector("#next > .warn-step .answers button", { timeout: 15e3 });
       check(await page.locator("#next > .warn-step .answers button", { hasText: "Close this warning" }).count() === 1, `${at}: the wrong-model warning keeps its close`);
       // The step picked earlier still holds its place; closing this warning goes on to the next warning.
@@ -309,8 +334,12 @@ async function main() {
       await context.close();
     }
   } finally {
-    await browser.close();
-    server.kill();
+    try {
+      if (browser) await browser.close();
+    } finally {
+      server.kill();
+      await new Promise((resolve) => (server.exitCode !== null || server.signalCode !== null ? resolve() : server.once("exit", resolve)));
+    }
   }
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;
@@ -319,7 +348,7 @@ async function main() {
 // The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 180e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -329,7 +358,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 180 s");
 }
 
 main().catch((error) => {

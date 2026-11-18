@@ -1,14 +1,12 @@
-// Words and answers that arrive while a request waits (daily Sol review 2026-10-21, CODEX-41 to CODEX-46):
-// - a refused send puts its words back only into a box that still writes to the same session;
-// - a notice that comes while the Add more box is open waits for the box;
-// - the priorities saved twice while the first save waits save both, in order, also when the first one fails;
-// - a spec editor takes no input while its save waits;
-// - two chip choices on a spec row, the second made while the first one's save waits, are both saved (CODEX-191);
-//   one made during the reload after a save is saved too, and a waiting one can go back to the row's value;
-// - a briefing whose text failed to load is asked again on the next poll;
-// - on Usage, a period's late answer gives way to the period picked after it.
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_races.cjs.
-// Uses the isolated fixture of keyboard.cjs; never touches live work or real agents.
+// Words and answers that arrive while a request waits: - a refused send puts its words back only into a box that
+// still writes to the same session; - a notice that comes while the Add more box is open waits for the box; - the
+// priorities saved twice while the first save waits save both, in order, also when the first one fails; - a spec
+// editor takes no input while its save waits; - two chip choices on a spec row, the second made while the first one's
+// save waits, are both saved (regression check);   one made during the reload after a save is saved too, and a waiting one
+// can go back to the row's value; - a briefing whose text failed to load is asked again on the next poll; - on Usage,
+// a period's late answer gives way to the period picked after it. Run with
+// PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_races.cjs. Uses the isolated fixture of
+// keyboard.cjs; never touches live work or real agents.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -179,13 +177,15 @@ let browser;
     let failFirst = false;
     await page.route("**/api/goals", async (route) => {
       if (route.request().method() !== "PUT") return route.continue();
-      sent.push(JSON.parse(route.request().postData()).texts);
+      sent.push(JSON.parse(route.request().postData()).goals.map((goal) => goal.text));
       if (sent.length > 1) return route.continue();
       await delay(800);
       if (failFirst) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "busy" }) });
       await route.continue();
     });
-    await page.evaluate(() => { saveGoals("Ship the race fixes"); saveGoals("Ship the race fixes\nReviews"); });
+    const entries = (...texts) => texts.map((text) => ({ text, paused: false }));
+    await page.evaluate((lists) => { saveGoals(lists[0]); saveGoals(lists[1]); },
+      [entries("Ship the race fixes"), entries("Ship the race fixes", "Reviews")]);
     for (let at = 0; sent.length < 2 && at < 40; at++) await delay(100);
     assert.deepEqual(sent, [["Ship the race fixes"], ["Ship the race fixes", "Reviews"]]);
     await page.waitForFunction(() => !ui.busy.has("goals:set") && ui.goalsNext === null);
@@ -194,14 +194,14 @@ let browser;
     // A first save that fails while a newer one waits: the newer one is saved, and the editor opens on the saved list.
     sent.length = 0;
     failFirst = true;
-    await page.evaluate(() => { saveGoals("Failed words"); saveGoals("Kept words"); });
+    await page.evaluate((lists) => { saveGoals(lists[0]); saveGoals(lists[1]); }, [entries("Failed words"), entries("Kept words")]);
     for (let at = 0; sent.length < 2 && at < 40; at++) await delay(100);
     assert.deepEqual(sent, [["Failed words"], ["Kept words"]]);
     await page.waitForFunction(() => !ui.busy.has("goals:set") && ui.goalsNext === null);
     assert.deepEqual(await listed(), ["Kept words"]);
     assert.equal(await page.evaluate(() => ui.goalsUnsaved), null);
     await page.unroute("**/api/goals");
-    await page.evaluate(() => fetch("/api/goals", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texts: [] }) }));
+    await page.evaluate(() => fetch("/api/goals", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ goals: [] }) }));
   });
 
   // A spec editor while its save waits.
@@ -227,7 +227,7 @@ let browser;
     await page.unroute("**/api/spec/part");
   });
 
-  // Two chip choices on one row, the second while the first one's save waits: both are saved (CODEX-191).
+  // Two chip choices on one row, the second while the first one's save waits: both are saved (regression check).
   await check("Two chip choices on a row while the first save waits save both", async () => {
     await page.goto(origin + "/spec");
     const bodies = [];
@@ -264,7 +264,7 @@ let browser;
   });
 
   // A chip choice made while the reload after a save waits goes onto the row as the reload shows it, and a waiting
-  // choice can go back to the row's value (CODE-3 round 3).
+  // choice can go back to the row's value (CODE-3).
   await check("A chip choice during the reload after a save is saved, and a waiting one can go back", async () => {
     await page.goto(origin + "/spec");
     const key = await page.locator("#doc .req").first().getAttribute("data-block");
@@ -306,9 +306,9 @@ let browser;
 
   // A briefing whose text failed to load once.
   await check("A briefing whose text failed to load is asked again", async () => {
-    const listing = { briefings: [{ id: 7, day: "2026-10-21" }], read_id: 7, team: "Matching", hour: 7, launch: null };
-    const briefing = { id: 7, day: "2026-10-21", since: "2026-10-20T07:00:00Z", until: "2026-10-21T07:00:00Z",
-      created_at: "2026-10-21T07:05:00Z", updated_at: "2026-10-21T07:05:00Z", body_html: "<p>Race fixes landed.</p>" };
+    const listing = { briefings: [{ id: 7, day: "2026-01-15" }], read_id: 7, team: "Sam, Alex and Ana build Tasks", hour: 10, launch: null };
+    const briefing = { id: 7, day: "2026-01-15", since: "2026-01-14T10:00:00Z", until: "2026-01-15T10:00:00Z",
+      created_at: "2026-01-15T10:05:00Z", updated_at: "2026-01-15T10:05:00Z", body_html: "<p>Race fixes landed.</p>" };
     let bodyAsks = 0;
     await page.route("**/api/briefings", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(listing) }));
     await page.route("**/api/briefings/7", (route) => {

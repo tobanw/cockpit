@@ -60,8 +60,6 @@
 .ghost-bar.w-80 { width: 80%; }
 .ghost-bar.w-90 { width: 90%; }
 .ghost-gap { height: 6px; }
-.ghost-row { display: flex; gap: 8px; }
-.ghost-pill { flex: 0 1 112px; min-width: 0; height: 32px; border-radius: var(--radius); }
 .ghost-chart { height: 180px; border-radius: var(--radius); }
 
 /* The open step's shape, as Next up draws it: the item's name, the question in two large lines, the line under it,

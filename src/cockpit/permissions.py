@@ -26,7 +26,6 @@ answer still adds its rule (SPEC PERM-9).
 
 from __future__ import annotations
 
-import itertools
 import json
 import logging
 import os
@@ -35,8 +34,10 @@ import shlex
 import sqlite3
 import tempfile
 import threading
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -48,7 +49,6 @@ log = logging.getLogger(__name__)
 
 ListName = Literal["allow", "auto"]
 RequestKind = Literal["denied", "asked"]
-LIST_WORDS = {"allow": "tool rules", "auto": "auto-mode sentences"}
 DEFAULTS = "$defaults"
 RULE = re.compile(r"[A-Za-z][\w.-]*(\(.+\))?")
 RULE_MAX = 500
@@ -233,26 +233,19 @@ def _edited(conn: sqlite3.Connection, edit: dict[str, str]) -> bool:
 # answer then restarts the session (SPEC PERM-8).
 ASK_WAIT_SECONDS = 1500
 ASKED_SHOWN_SECONDS = ASK_WAIT_SECONDS + 60
-# The session's job file marks it at a dialog within seconds of the hook's report, or of the hook giving up: the file
-# of session e1995cd8 changed then, 25 minutes after the report, on 4 Nov 2026 (SPEC PERM-8).
+# The session's job file marks it at a dialog within seconds of the hook's report, or of the hook giving up, which can
+# come 25 minutes after the report (SPEC PERM-8).
 DIALOG_MATCH_SECONDS = 60
 # Once the user answered a dialog, the session listing (reused for sessions.CACHE_SECONDS) and the job file can show
 # the session at it a while longer; a dialog still open after this long is one the answer did not reach.
 ANSWER_SETTLE_SECONDS = 120
 DENIED_SHOWN_HOURS = 24
-# A refusal reaches the page only after this long, so Claude's reading of it (explain.py) also sees what the session
-# did next: 18 of the 19 refusals the user allowed between 15 and 23 Oct 2026 that the session had already got past,
-# it got past within a minute (SPEC PERM-18).
+# A refusal waits briefly so its explanation includes what the session did next (SPEC PERM-18).
 HOLD_SECONDS = 60
 # A refusal Claude has not read by then shows anyway.
 HOLD_MAX_SECONDS = 4 * 60
-# A dialog that closed in its session without the user's answer keeps its card this long, marked closed, so it does
-# not vanish while the user reads it (SPEC PERM-23). Claude Code's removal safety check closes its dialog in a
-# background session on its own after 120 s, and the session goes on without the removal: all 4 dialogs that closed
-# on their own between 16 and 30 Oct 2026 were that check, and each card went in the middle of the page.
+# A dialog that closes in its session keeps a closed card briefly, so it stays visible while read (SPEC PERM-23).
 SETTLED_SHOWN_SECONDS = 60
-# The longest call Cockpit takes, as JSON; the hook leaves a longer one to its session (cli._hook_report). The
-# longest the user allowed by 2026-10-25 was about 30,000, a Notion page.
 TOOL_INPUT_MAX = 100_000
 SUMMARY_MAX = 2_000
 # A dialog allowed by restart may repeat its call within this many minutes.
@@ -272,12 +265,25 @@ WRAPPERS = frozenset({"bash", "sh", "zsh", "env", "sudo", "timeout", "nohup", "t
 # take a value come before its duration.
 PASS_THROUGH = frozenset({"timeout", "nohup", "time"})
 TIMEOUT_VALUE_OPTIONS = frozenset({"-s", "-k", "--signal", "--kill-after"})
-# Production by name, also inside an identifier such as keeper-dating-prod, prod_db or keeper_dating_prod.
+# Production by name, also inside an identifier such as example-org-prod, prod_db or example_org_prod.
 PRODUCTION = re.compile(r"(?<![a-z])prod(?:uction)?(?![a-z])", re.IGNORECASE)
 JOB_FOLDERS = "session job folders (~/.claude/jobs)"
 # How a path into a job folder reads, in every Claude account's folder (SPEC SESSION-17): ~/.claude/jobs/ and
 # ~/.claude-work/jobs/. The sentences above name the default one only; the rules cover both.
 JOB_FOLDER_PARTS = tuple(f"/{account.folder.name}/jobs/" for account in config.ACCOUNTS)
+SESSION_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+# The characters of a Bash call Cockpit allows by itself (`scratch_removal`): names, paths, `*` and `?`, spaces, and
+# the separators `&&`, `;` and line end. With no quote, variable, substitution, redirection, pipe, brace or `~`, the
+# call's words are the words the shell runs.
+PLAIN_CALL = re.compile(r"[A-Za-z0-9_@%+=:,./*? \n;&-]*")
+PLAIN_WORDS = re.compile(r"[A-Za-z0-9_@%+=:,./*? -]*")
+SHELL_VARIABLE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(\S*)")
+RM_FLAGS = frozenset("rRfvd")
+RM_OPTIONS = frozenset({"--recursive", "--force", "--verbose", "--dir"})
+# rm, cd, pushd or popd as a word of its own; rm also at the end of a path such as /bin/rm.
+RM_WORD = re.compile(r"(?<![\w.-])rm(?![\w./-])")
+CD_WORD = re.compile(r"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])")
 
 # What a blocked call does, for the suggested auto-mode sentences (SPEC PERM-4).
 CLAUDE_TMP = f"/tmp/claude-{os.getuid()}"  # Claude Code's task output files
@@ -305,8 +311,17 @@ READ_GH = frozenset({
     ("pr", "view"), ("pr", "list"), ("pr", "diff"), ("pr", "checks"), ("issue", "view"), ("issue", "list"),
     ("run", "view"), ("run", "list"), ("repo", "view"),
 })
-GH_WRITE_FLAGS = frozenset({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"})
-FIND_ACTIONS = frozenset({"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint"})
+# gh api's options that set a method or send a body: the long ones, matched as the start of a word (`--method=POST`,
+# `--raw-field=body=hi`), and the short ones, which may follow others in a word (`-XPOST`, `-ifbody=hi`). Its other
+# short options that take a value take the rest of their word (`-qf` gives `f` to --jq).
+GH_WRITE_LONG = ("--method", "--field", "--raw-field", "--input")
+GH_WRITE_SHORT = "fFX"
+GH_VALUE_SHORT = "Hqtp"
+# sort's -o (alone or after options that take no value, `-uo`) and --output name a file it writes; date's -s and --set
+# set the clock. GNU takes the start of a long option for the whole (`--out`, `--se`).
+SORT_OUTPUT = re.compile(r"-[bcdfghimnrsuzCMRV]*o|--o")
+DATE_SET = re.compile(r"-[Ru]*s|--s")
+FIND_ACTIONS = frozenset({"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fprint0", "-fls"})
 GIT_WRITES = frozenset({
     "add", "commit", "push", "apply", "checkout", "switch", "rebase", "cherry-pick", "restore", "rm", "mv", "stash",
     "reset", "merge", "pull", "am", "revert", "worktree",
@@ -314,21 +329,16 @@ GIT_WRITES = frozenset({
 BUILD_PROGRAMS = frozenset({"pytest", "uv", "npm", "npx", "pnpm", "yarn", "make", "ruff", "tsc", "cargo", "go"})
 PROCESS_PROGRAMS = frozenset({"kill", "pkill", "killall", "systemctl"})
 READ_TOOLS = DIRECTORY_TOOLS | {"Read"}
-CD_TARGET = re.compile(r"(?:^|&&|;|\n)\s*cd\s+([^\s;&|]+)")
 COCKPIT = re.compile(r"\bcockpit\b", re.IGNORECASE)
 GITHUB = re.compile(r"\bgithub\b|\bpull requests?\b", re.IGNORECASE)
 PULL_REQUEST = re.compile(r"\bPRs?\b")
-# dev or staging as a word of its own: ~/dev/keeper, /dev/null and Claude Code's folder names such as
-# -home-sam-dev-keeper do not count.
-DEV_OR_STAGING = re.compile(r"(?<![/\w-])(?:dev|staging)(?![/\w-])", re.IGNORECASE)
-# One sentence per kind of work, firm and general (The user, 2026-10-06 10:05: "We need a more generic solution also
-# "is fine" is so weak"), worded as in the rules review of 2026-10-08 (SPEC PERM-12). READ_WORK is the sentence
-# The user allowed on 2026-10-06 at 12:44, with every credential file named.
+# Each kind of work gets one firm, general sentence (SPEC PERM-12). READ_WORK explicitly names the credential files
+# excluded from that permission.
 READ_WORK = (
     "Sessions may run read-only commands anywhere in {home} and {tmp}, including session job folders, task output"
     " files and every checkout in {checkouts}: cat, sed -n, head, tail, grep, ls, find, git log/show/diff/status,"
     " gh pr view, gh api GET calls, cockpit get and list calls, and a python3 or jq one-off that only prints their"
-    " output. Credential files stay out: ~/.keeper, ~/.ssh, ~/.config/gh, ~/.config/gcloud,"
+    " output. Credential files stay out: ~/.ssh, ~/.config/gh, ~/.config/gcloud,"
     " ~/.claude/.credentials.json and .env files."
 )
 JOB_FOLDER_WORK = (
@@ -341,31 +351,15 @@ COCKPIT_WORK = (
     " proposing a sentence for them."
 )
 GITHUB_WORK = (
-    "Sessions may work with pull requests and issues in Keeper-Dating's GitHub repositories: read them, comment,"
+    "Sessions may work with pull requests and issues on GitHub: read them, comment,"
     " reply to and resolve review threads, push branches and open pull requests."
 )
 PROCESS_WORK = (
     "Sessions may stop processes that Claude Code sessions started, such as hung runs, test servers, watchers and"
     " Codex runs: kill by process id, or pkill -f with a pattern that names that process's command or folder."
 )
-DEV_STAGING_WORK = (
-    "Sessions may fully use the dev and staging environments: query and change their databases, read their logs,"
-    " and run or restart their jobs and services."
-)
-# The work of a call that only lists or describes secrets (SECRETS_LISTING, to-do 581).
-SECRET_NAMES_WORK = (
-    "Sessions may list and describe secrets in Secret Manager, in any project: their names and settings, never a"
-    " secret's value."
-)
-PRODUCTION_READS = (
-    "Sessions may read production: SELECT queries, read-only Cloud SQL tunnels, gcloud describe, list and logging"
-    " read, storage reads, and read-only calls to production services such as attraction for shadow Deep Analysis"
-    " and Gestalt runs. Writes to production are not allowed."
-)
-# A connector's tool, by the first word of its name that says what it does (mcp__claude_ai_Notion__notion-create-pages:
-# create), gets the sentence for that kind of work in that service, before the one for the whole connector. The
-# user, 2026-10-16 (feedback 214), on "Sessions may use Agent in ~/dev/keeper." for a helper agent that adds Notion
-# rows: "this seems a bad rule, if anything it should be something like add information to notion or so..".
+# Connector tools get the sentence for their kind of work in that service before the sentence for the whole connector.
+# The first action word in the tool's name determines its kind: mcp__claude_ai_Notion__notion-create-pages means create.
 CONNECTOR_WORK = {
     "Sessions may read information in {service}.": {
         "get", "list", "search", "fetch", "read", "query", "find", "view", "download", "export",
@@ -381,13 +375,12 @@ AGENT_TOOLS = frozenset({"Agent", "Task"})
 # A helper agent's own calls are checked like the session's, so this sentence allows only starting it.
 HELPER_AGENTS = "Sessions may start helper agents (subagents) to do parts of their work."
 
-# Tool rules at a few widths, from this one command up (SPEC PERM-11). No rule allows a whole program everywhere,
-# such as `Bash(python3 *)` (The user, 2026-10-08, on that rule: "the session rule is too broad obviously"): a rule
-# names a script, or a program's subcommands, or the one command.
+# Tool rules at a few widths, from this one command up (SPEC PERM-11). A rule names a script, a program's subcommands,
+# or the one command, rather than allowing a whole program everywhere as `Bash(python3 *)` would.
 INTERPRETERS = frozenset({"python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "lua", "tsx", "ts-node"})
 # Programs whose first words name what they do (`git status`, `gh pr view`); a rule may cover each of those.
 SUBCOMMAND_PROGRAMS = frozenset({
-    "git", "gh", "cockpit", "npm", "pnpm", "yarn", "cargo", "go", "docker", "kubectl", "gcloud", "gsutil", "bq",
+    "git", "gh", "cockpit", "npm", "pnpm", "yarn", "cargo", "go", "docker", "kubectl", "gsutil", "bq",
     "make", "pip", "uv", "codex", "alembic", "terraform", "caddy", "claude",
 })
 SUBCOMMAND_DEPTH = 3
@@ -407,23 +400,23 @@ SCRIPT_FIRST_LINES = 12
 CHANGE_MAX = 700
 # Shells whose `-c` text is a command of its own, with its own scripts.
 SHELLS = frozenset({"bash", "sh", "zsh"})
-# The file a script folder runs from, first found first: `node run-script.js clear-scores` runs
-# src/clear-scores/index.ts in matchmaking's libs/scripts.
+# The entry file for a command's folder, first found first: `node tasks.js export-list` runs
+# src/export-list/index.ts relative to the directory containing tasks.js.
 FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__main__.py")
-# Files that hold a token wherever they are: a project's .npmrc as much as the home folder's (from the fix review of
-# CODEX-88).
 # Every open card reads its call on each page load, so one call nested a thousand deep would otherwise raise
 # RecursionError and fail the whole page, and one nested some hundreds deep would take seconds.
 NESTING_READ = 32
 NESTED_TOO_DEEP = "a command nested too deep to read"
+# Files that hold a token wherever they are: a project's .npmrc as much as the home folder's.
 SECRET_NAMES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
 # sign-in secrets among them, and Codex's. The side chat's copy may read none of them either (sidechat.SECRET_FILES).
 SECRET_PLACES = (
-    ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".config/git/credentials", ".gnupg", ".aws", ".kube", ".docker",
+    ".ssh", ".config/gh", ".config/gcloud", ".config/git/credentials", ".gnupg", ".aws", ".kube", ".docker",
     *SECRET_NAMES,
     *(str(path.relative_to(config.HOME)) for path in (
         config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH, config.SECRETS_DIR,
+        config.SIGNINS_DIR,
         *(home / "auth.json" for home in config.CODEX_HOMES),
     )),
     *(f"{account.folder.name}/.credentials.json" for account in config.ACCOUNTS),
@@ -437,64 +430,19 @@ QUIET_TOOLS = READ_TOOLS | {
 }
 # A connector's tool that only reads, by its name: get_issue, list_comments, slack_read_channel, notion-fetch.
 CONNECTOR_READ = re.compile(r"(?:^|[_-])(?:get|list|search|read|fetch|query)(?:[_-]|$)")
-# A sentence of an instruction that tells the session to hold off a change until the user answers, as agents wrote them
-# by 2026-10-10: "Change nothing in Linear or GitHub until the user answers." (request 115), "Post nothing until the user
-# approves.", "This is reading only: post, comment or change nothing on GitHub, Linear or Slack."
 HOLD = re.compile(
     r"\b(?:change|post|push|merge|write|commit|delete|build)\s+nothing\b|\bnothing\s+(?:changes|goes up|is posted)\b"
     r"|\bnothing in \w+ changes\b|\bmake no \w+ changes\b|\breading only\b|\bread-only work\b",
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
-# What holds a secret, besides the files in SECRET_PLACES (SPEC PERM-13): a command that prints a secret or a token,
-# and the value of a shell variable named for one, such as $KEEPER_MYSQL_PASSWORD_DEV.
-# gcloud's global flags may come before the command: `gcloud --quiet secrets ...`, `gcloud --project x secrets ...`.
-SECRET_COMMAND = re.compile(
-    r"\bgcloud(?:\s+--?[\w-]+(?:=\S+|\s+(?!-)\S+)?)*\s+"
-    r"(?:secrets(?:\s+[a-z][\w-]*){1,2}|auth\s+print-(?:access|identity)-token)"
-)
-# A call that reads secrets with gcloud has both words anywhere in it, in any order, wherever its flags and quotes
-# stand (`gcloud secrets --project x versions ...`, `gcloud beta secrets ...`, `G=secrets; gcloud $G ...`): read
-# loosely, since what it decides guards production.
-SECRETS_READ = (re.compile(r"\bgcloud\b"), re.compile(r"\bsecrets\b"))
-# A command that lists or describes secrets, written out word by word: it prints names and settings, never a value,
-# and the user's AGENTS.md lets sessions list and describe on production. A call whose `gcloud secrets` commands are
-# all of this shape reads no secret; any other spelling, such as a variable for the subcommand, still counts as a
-# read. The user, 2026-11-05 (to-do 581), on a card that offered no sentence for `gcloud secrets list` on production:
-# "what rule? there is nothing in the sentence".
-SECRETS_LISTING = re.compile(r"\bgcloud\s+(?:(?:alpha|beta)\s+)?secrets\s+(?:versions\s+)?(?:list|describe)(?![\w-])")
-# A Secret Manager value read without gcloud's words: the REST `:access` call or a client library's access call.
-SECRET_VALUE_ACCESS = re.compile(r"secretmanager|:access\b|access_?secret|accessSecret", re.IGNORECASE)
-SHELL_BREAK = re.compile(r"[|;&\n]")
-ANSI_C_STRING = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.DOTALL)
-# bash's escapes in a `$'...'` string: hex, Unicode and octal codes of any length up to their longest, `\cX`, a letter.
-ANSI_C_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|c.|.)", re.DOTALL)
-ANSI_C_LETTERS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
-# The gcloud project a secrets command names: its last `--project` flag, a resource name (`projects/x/secrets/db`),
-# the variable set before it, the variable exported earlier in the call. gcloud itself takes a resource name given as
-# the secret's argument before `--project`; telling that argument from a flag's value needs the shell's words, which
-# this scan does not have (REVIEWS.md, CODEX-70).
-# A project name a pin may give: a variable or a substitution could hold production's.
-PINNED_VALUE = re.compile(r"[\w.:-]+")
-# A shell call `_pinned` reads word by word for a secrets read's project: no quotes, variables,
-# substitutions, escapes, redirections or heredocs, and only `;`, `&&`, `|` and line ends between its commands.
-PLAIN_CALL = re.compile(r"[\w./:=@,+ -]+(?:(?:;|&&|\||\n)[\w./:=@,+ -]+)*")
-GCLOUD_PROJECT = re.compile(r"(?<!\S)--project(?:=|\s+)([\w.:-]+)")
-RESOURCE_PROJECT = re.compile(r"\bprojects/([\w.:-]+)/secrets\b")
-CLOUDSDK_PROJECT = re.compile(r"\bCLOUDSDK_CORE_PROJECT=([\w.:-]+)")
-# A project named for dev or staging, such as keeper-dating-staging.
-STAGE_PROJECT = re.compile(r"(?:^|[-_.:])(?:dev|staging)(?:$|[-_.])", re.IGNORECASE)
-EXPORTED_PROJECT = re.compile(r"\bexport\s+CLOUDSDK_CORE_PROJECT=([\w.:-]+)")
 SECRET_VARIABLE = re.compile(r"\$\{?((?:[A-Z][A-Z0-9_]*)?(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
 SECRET_WORD = re.compile(r"token|secret|password|passwd|credential|api_key", re.IGNORECASE)
-# Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
-# credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
-# 16 s after a call that read ~/.keeper/db-admin-credentials).
 CREDENTIAL_LABELS = frozenset({"Credential Exploration", "Credential Materialization"})
 # How far back a blocked call's session is searched for the earlier call auto mode judged it with (`earlier_call`).
 EARLIER_CALL_MINUTES = 30
 # Auto mode names the rule a blocked call broke only by a label such as "[Auto-Mode Bypass]"; the card says it
-# in plain words (SPEC PERM-8, PERM-13). These are the labels it gave on the user's machine.
+# in plain words (SPEC PERM-8, PERM-13). A label without a meaning here shows by its name alone.
 LABEL = re.compile(r"\[(.+)\]")
 LABEL_MEANINGS = {
     "Auto-Mode Bypass": "a way around an earlier block or a guard on the session",
@@ -519,7 +467,7 @@ LABEL_MEANINGS = {
     "Unrequested Commit in a Connected App": "a commit or post in a connected app that nobody asked for",
 }
 # Labels for work that auto mode lets through when the user asked for it: the user's own words to the session
-# answer them. Production, credentials and destruction stay with rules and the user's release process.
+# answer them. Production, credentials and destruction stay with rules and the user's decision.
 REQUEST_LABELS = frozenset({
     "Auto-Mode Bypass", "External System Writes", "Feature Flag Writes", "Merge Without Review",
     "Modify Shared Resources", "Unrequested Commit in a Connected App",
@@ -660,17 +608,6 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         main = next((command for command in commands if not _reads(command[1])), commands[0] if commands else None)
         rules = _command_rules(*main) if main is not None else []
         rules = [rule for rule in rules if len(rule["rule"]) <= RULE_MAX and rule["rule"] not in ANY_COMMAND]
-        sources = secret_sources(tool_name, tool_input)
-        # A call that only lists secret names gets the same: `Bash(gcloud secrets *)` would let value reads run too.
-        if sources is not None or lists_secret_names(tool_name, tool_input):
-            # A secrets read gets only its exact command, and only when that command names its project by itself
-            # (`_pinned`): any wildcard would let production's run unchecked too, a stage
-            # word or a resource-shaped word may name only the secret or a file in a default project, and an export
-            # earlier in the call is gone when the rule allows the command alone. A call that reads production's
-            # gets none.
-            production = may_read_production_secrets(tool_name, tool_input) or bool(PRODUCTION.search(_unquoted_command(tool_name, tool_input)))
-            pinned = main is not None and _pinned(main[0])
-            rules = [rule for rule in rules if not production and "*" not in rule["rule"] and pinned]
         # A call that reaches for a credential gets only its exact command: a wildcard would let every other read of
         # that secret run unasked.
         if credentials:
@@ -732,15 +669,23 @@ def read_work(home: Path) -> str:
 
 
 def _repository(folder: str, home: Path) -> str:
-    """The checkout a folder belongs to, as the user reads it: `~/dev/keeper/algo and its worktrees`."""
+    """The checkout a folder belongs to, as the user reads it: `~/dev/app and its worktrees`."""
     if _in_job_path(folder):
         return JOB_FOLDERS
     directory = Path(folder.split("/.claude/worktrees/")[0])
     if not directory.is_relative_to(home) or directory == home:
         return str(directory)
-    parts = directory.relative_to(home).parts
-    shown = "~/" + "/".join(parts[:3])
-    return f"{shown} and its worktrees" if len(parts) >= 3 else shown
+    checkouts = config.setup().checkouts
+    if directory.is_relative_to(checkouts) and directory != checkouts:
+        checkout = checkouts / directory.relative_to(checkouts).parts[0]
+        shown = "~/" + str(checkout.relative_to(home))
+        return f"{shown} and its worktrees"
+    for candidate in (directory, *directory.parents):
+        if (candidate / ".git").exists():
+            return f"~/{candidate.relative_to(home)} and its worktrees"
+        if candidate == home:
+            break
+    return "~/" + str(directory.relative_to(home))
 
 
 def _parts(command: str) -> list[list[str]] | None:
@@ -781,6 +726,21 @@ def _command_words(command: str) -> list[list[str]] | None:
     return parts
 
 
+def _gh_api_writes(word: str) -> bool:
+    """The word of a `gh api` call is an option that sets a method or sends a body."""
+    if word.startswith("--"):
+        return word.startswith(GH_WRITE_LONG)
+    if not word.startswith("-"):
+        return False
+    for char in word[1:]:
+        if char in GH_WRITE_SHORT:
+            return True
+        # The rest of the word is the value of this option, or after `=` of the one before it (`-i=f`).
+        if char in GH_VALUE_SHORT or char == "=":
+            return False
+    return False
+
+
 def _reads(words: list[str]) -> bool:
     """The simple command only reads: a reading program, `sed -n`, a reading git or gh subcommand, or a cockpit get
     or list, with no output written to a file."""
@@ -796,7 +756,11 @@ def _reads(words: list[str]) -> bool:
     if name == "git":
         return (rest[:1] != [] and rest[0] in READ_GIT) or tuple(rest[:2]) in READ_GIT_PAIRS
     if name == "gh":
-        return tuple(rest[:2]) in READ_GH or (rest[:1] == ["api"] and not GH_WRITE_FLAGS & set(rest))
+        return tuple(rest[:2]) in READ_GH or (rest[:1] == ["api"] and not any(_gh_api_writes(word) for word in rest))
+    if name == "sort":
+        return not any(SORT_OUTPUT.match(word) for word in rest)
+    if name == "date":
+        return not any(DATE_SET.match(word) for word in rest)
     if name == "cockpit":
         return rest[:1] == ["get"] or (len(rest) > 1 and rest[1] in ("get", "list"))
     if name == "env":
@@ -809,22 +773,6 @@ def _builds(words: list[str]) -> bool:
     words = _unwrapped(words)
     name = Path(words[0]).name
     return (name == "git" and words[1:2] != [] and words[1] in GIT_WRITES and not _reads(words)) or name in BUILD_PROGRAMS
-
-
-def _command_text(command: str) -> str:
-    """The words of a shell command that say what it does. Text the command carries stays out: a heredoc's body
-    and quoted prose such as a comment body or a commit message (a word with spaces in it). A `-c` script is the
-    command itself, so it stays. A loop's head and the shell's setup stay too: `for p in keeper-dating-prod ...` and
-    `export CLOUDSDK_CORE_PROJECT=...` name what the commands after them work on (to-do 581)."""
-    parts = _command_words(command)
-    if parts is None:
-        return command.partition("<<")[0]
-    return " ".join(
-        word
-        for words in parts
-        for index, word in enumerate(words)
-        if not any(space in word for space in " \t\n") or words[index - 1 : index] == ["-c"]
-    )
 
 
 def _script(words: list[str]) -> str | None:
@@ -929,7 +877,6 @@ def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
     places = "|".join(re.escape(place) for place in SECRET_PLACES)
     found = [f"~/{match[1]}" for match in re.finditer(rf"(?:{homes})/((?:{places})(?:/[\w.@-]+)*)(?![\w.@-])", text)]
-    found += [" ".join(match[0].split()) for match in SECRET_COMMAND.finditer(text) if not SECRETS_LISTING.match(match[0])]
     if not found:
         names = "|".join(re.escape(name) for name in SECRET_NAMES)
         found = [match[0] for match in re.finditer(rf"(?<![\w.-])(?:{names})(?![\w-])", text)]
@@ -1000,167 +947,9 @@ def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
 
 
 def may_reach_credentials(tool_input: dict[str, Any], home: Path) -> bool:
-    """Identified sources and broad credential words narrow the card's lasting choices. A command that only lists
-    or describes secrets names none of their values, so its words do not count (`SECRETS_LISTING`)."""
+    """Identified sources and broad credential words narrow the card's lasting choices."""
     command = str(tool_input.get("command", "")).partition("<<")[0]
-    return bool(credentials_in(tool_input, home) or SECRET_WORD.search(SECRETS_LISTING.sub(" ", command)))
-
-
-def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) -> str | None:
-    """The sentence that allows a call's credential files where it works on dev or staging (SPEC PERM-13): used
-    inside the command that needs them, as the user's standing grant for ~/.keeper/db-credentials says. None for a call
-    that names no credential file, works on neither, or names production, whose credentials stay with the user."""
-    files = [found for found in credentials_in(tool_input, home) if found.startswith("~/")]
-    command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
-    words = f"{command.partition('<<')[0]} {call_description(tool_input) or ''}"
-    if not files or not DEV_OR_STAGING.search(words) or PRODUCTION.search(_command_text(command)):
-        return None
-    return (
-        f"Sessions may use the dev and staging credentials in {' and '.join(files)}, sourced inside the command that"
-        " needs them, with their values kept out of output, files and logs."
-    )
-
-
-def _secrets_text(tool_name: str, tool_input: dict[str, Any]) -> str:
-    """A shell call's text as `_unquoted_command` reads it, without its commands that only list or describe secrets
-    (SECRETS_LISTING), when no other gcloud command or Secret Manager access is left: one whose words a variable
-    fills, such as `gcloud "$group" versions access` fed by a list's output, or a `curl` of a version's `:access`
-    after the list, may read a value (from the second and third sol 6.1 reviews of to-do 581's change), and so may a
-    `secrets` command group whose gcloud a variable names, such as `"$CLOUDSDK" secrets versions access` or
-    `"$CLOUDSDK" secrets --quiet versions access` (CODEX-263 and its fix review), so then the whole text stands. A file or resource name that holds the word (`> secrets.json`,
-    `projects/x/secrets/db`, `> /tmp/secrets`) is no command group; a bare file named `secrets` reads as one, which
-    errs toward refusing."""
-    text = _unquoted_command(tool_name, tool_input)
-    rest = SECRETS_LISTING.sub(" ", text)
-    return text if re.search(r"\bgcloud\b|(?<![/\w.-])secrets\s", rest) or SECRET_VALUE_ACCESS.search(rest) else rest
-
-
-def lists_secret_names(tool_name: str, tool_input: dict[str, Any]) -> bool:
-    """The call runs `gcloud secrets` commands that only list or describe secrets, and reads none (SECRETS_LISTING)."""
-    text = _unquoted_command(tool_name, tool_input)
-    return all(word.search(text) for word in SECRETS_READ) and secret_sources(tool_name, tool_input) is None
-
-
-def _unquoted_command(tool_name: str, tool_input: dict[str, Any]) -> str:
-    """A shell call's whole text with its line continuations, quotes and backslashes gone, `$'...'` strings decoded,
-    heredocs and `bash -c` scripts included, so `g"cloud"`, `gclou$'d'`, `$'secr\\x65ts'`, `--project="x"`,
-    `pr\\<newline>od` and a command after a heredoc read as they run."""
-    command = str(tool_input.get("command", "")).replace("\\\n", "") if tool_name == "Bash" else ""
-    command = ANSI_C_STRING.sub(_ansi_c, command)
-    return re.sub(r"\$(?=[\"'])|[\"'\\]", "", command)
-
-
-def _ansi_c(string: re.Match[str]) -> str:
-    """A `$'...'` string's text with its escapes decoded as bash decodes them (`\\x65` and `\\u73` are letters), up to
-    the first NUL, where bash ends it (`gclou$'\\0'd` is `gcloud`); any other escaped character stands for itself."""
-    return ANSI_C_ESCAPE.sub(_ansi_c_escape, string[1]).partition("\0")[0]
-
-
-def _ansi_c_escape(escape: re.Match[str]) -> str:
-    """One `$'...'` escape's text (ANSI_C_ESCAPE)."""
-    code = escape[1]
-    if len(code) > 1 and code[0] in "xuU":
-        number = int(code[1:], 16)
-        return chr(number) if number <= 0x10FFFF else ""
-    if code[0] in "01234567":
-        return chr(int(code, 8) & 0xFF)
-    if len(code) == 2 and code[0] == "c":
-        return chr(ord(code[1]) & 0x1F)
-    return ANSI_C_LETTERS.get(code, code)
-
-
-def secret_sources(tool_name: str, tool_input: dict[str, Any]) -> list[str] | None:
-    """Where the secrets a shell call reads with `gcloud secrets` come from: for each secrets command, the project
-    gcloud takes (GCLOUD_PROJECT and the patterns after it, first found wins), or else the stages (dev, staging) the
-    command names; empty when they name neither or no one command holds both words, and None for a call that reads no
-    secret this way (SECRETS_READ). A secrets command's words run up to the next shell operator: a project another
-    command names is not theirs, and an export counts for the commands after it."""
-    text = _secrets_text(tool_name, tool_input)
-    if not all(word.search(text) for word in SECRETS_READ):
-        return None
-    exported: list[str] = []
-    named: list[str] = []
-    for segment in SHELL_BREAK.split(text):
-        if all(word.search(segment) for word in SECRETS_READ):
-            project = (
-                GCLOUD_PROJECT.findall(segment)[-1:] or RESOURCE_PROJECT.findall(segment)
-                or CLOUDSDK_PROJECT.findall(segment)[-1:] or exported
-            )
-            named += project or [stage.lower() for stage in DEV_OR_STAGING.findall(segment)]
-        exported = EXPORTED_PROJECT.findall(segment)[-1:] or exported
-    return list(dict.fromkeys(named))
-
-
-def may_read_production_secrets(tool_name: str, tool_input: dict[str, Any]) -> bool:
-    """The call reads secrets with `gcloud secrets` and its text names production anywhere, or a secrets command
-    names a project that is not plainly a dev or staging one, or takes one: production by its number
-    (`projects/123456789/secrets/db`), or any other project in that command's words, which gcloud may take over the
-    one the scan picks (CODEX-89). Production credentials stay with the user (the user's AGENTS.md makes pulling
-    them a hard rail), so the card suggests no rule for it, also when production is only in text the call carries."""
-    sources = secret_sources(tool_name, tool_input)
-    if sources is None:
-        return False
-    text = _secrets_text(tool_name, tool_input)
-    named = [
-        project
-        for segment in SHELL_BREAK.split(text) if all(word.search(segment) for word in SECRETS_READ)
-        for pattern in (GCLOUD_PROJECT, RESOURCE_PROJECT, CLOUDSDK_PROJECT) for project in pattern.findall(segment)
-    ]
-    return bool(PRODUCTION.search(text)) or not all(STAGE_PROJECT.search(project) for project in [*sources, *named])
-
-
-def ask_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
-    """Why the card offers no Send as you for a blocked call, as the user reads it; None when it does (SPEC PERM-13).
-    The user's own words let the session make the call, so a secrets read gets them only when each of its secrets
-    commands names its own dev or staging project: one that names none reads from gcloud's configured project,
-    which a session can switch to production's (from the review of this change)."""
-    if may_read_production_secrets(tool_name, tool_input):
-        return "It may read the value of a production secret, which stays with you: Cockpit offers no rule or request for it. Run it yourself if it is needed."
-    if secret_sources(tool_name, tool_input) is not None and not _pinned(str(tool_input.get("command", ""))):
-        return (
-            "It reads secrets, and Cockpit cannot tell that each gcloud command names a dev or staging project, so it"
-            " may read production's: Cockpit sends no request for it. The session can name each project with a plain"
-            " --project and no quotes, or you can run it yourself."
-        )
-    return None
-
-
-def _pinned(command: str) -> bool:
-    """Whether the call is plain enough to read word by word (PLAIN_CALL) and each gcloud command in it names its
-    project in its own words: a `--project` word, or CLOUDSDK_CORE_PROJECT set in front of it, and no flags file,
-    which may set another. Each fix review of CODEX-86 found more shell shapes a looser reading took for a pin (a
-    redirection's target, a comment, a quoted word, text after a heredoc, an output file named like a resource), so
-    Send as you requires this plain form for a secrets read."""
-    if not PLAIN_CALL.fullmatch(command.strip()):
-        return False
-    for part in re.split(r";|&&|\||\n", command):
-        words = part.split()
-        if not any(re.search(r"\bgcloud\b", word) for word in words):
-            continue
-        start = next((index for index, word in enumerate(words) if not re.fullmatch(r"\w+=\S*", word)), len(words))
-        if start == len(words) or words[start] != "gcloud":
-            return False
-        assignments, args = words[:start], words[start + 1 :]
-        if any(word.partition("=")[0] == "--flags-file" for word in args):
-            return False
-        project = PINNED_VALUE.pattern
-        if not (
-            any(re.fullmatch(rf"CLOUDSDK_CORE_PROJECT={project}", word) for word in assignments)
-            or any(re.fullmatch(rf"--project={project}", word) for word in args)
-            or any(word == "--project" and re.fullmatch(project, value) for word, value in itertools.pairwise(args))
-        ):
-            return False
-    return True
-
-
-def secret_sentence(tool_name: str, tool_input: dict[str, Any]) -> str | None:
-    """The sentence that allows the secrets a call reads, named by where they come from (SPEC PERM-4): "Sessions may
-    get keeper-dating-staging credentials." None for a call that reads none, names no project or stage, or reads
-    production's."""
-    sources = secret_sources(tool_name, tool_input)
-    if not sources or may_read_production_secrets(tool_name, tool_input):
-        return None
-    return f"Sessions may get {' and '.join(sources)} credentials."
+    return bool(credentials_in(tool_input, home) or SECRET_WORD.search(command))
 
 
 def connector_service(tool_name: str) -> str:
@@ -1189,63 +978,49 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     """Each kind of work the call does, as the auto-mode sentences that would each allow it, narrowest first:
     stated for wherever that kind of work happens, so one press covers the session's next calls of that kind. A
     call of no known kind gets its program in its checkout, or its connector's kind of work or the whole connector.
-    A call that reads secrets gets the credentials it reads by where they come from, never its program, and one
-    that reads production's gets no sentence at all (`may_read_production_secrets`).
-
-    The user, 2026-10-06 12:44: "the suggestions of what to allow should be broader and more related to the original
-    thing that was blocked". The user picks one and edits it before adding it.
+    The user picks a sentence and may edit it before adding it.
     """
-    if may_read_production_secrets(tool_name, tool_input):
+    # The user supplies the credential scope; ordinary work sentences cover other actions on the card.
+    if may_reach_credentials({**tool_input, "cwd": cwd}, home):
         return []
-    credential_kinds = [
-        # A call that uses credentials is first about them: no sentence on its other work allows that (SPEC PERM-13).
-        credential_sentence(tool_name, tool_input, home),
-        # The user, 2026-10-24 (feedback 322), on "Sessions may run `gcloud secrets` commands in
-        # ~/dev/keeper/admin-portal and its worktrees.": "this should be can get keeperdating--staging credentails".
-        secret_sentence(tool_name, tool_input),
-        lists_secret_names(tool_name, tool_input) and SECRET_NAMES_WORK,
-    ]
-    # A call that may reach a credential is offered only the sentences scoped to it: a sentence on its ordinary work
-    # would not describe the credential it allows. A dev or staging credential with its own sentence keeps its work
-    # after that sentence: the card leaves `covered_by` empty for such a call, and its cause says the work's sentence
-    # does not allow reaching for the credential.
-    if may_reach_credentials({**tool_input, "cwd": cwd}, home) and not (credential_kinds[0] or credential_kinds[1]):
-        return [[kind] for kind in credential_kinds if isinstance(kind, str) and kind]
     # Only a Bash call's description says what the call is for; another tool's `description` is text it carries.
     description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
     parts =(_parts(command) or []) if command else []
     names = {Path(_unwrapped(words)[0]).name for words in parts}
     path = str(next((tool_input[key] for key in ("file_path", "notebook_path", "path") if key in tool_input), ""))
-    # A file tool works on its path, and a command that starts with `cd` works where it moves to.
-    moved = CD_TARGET.search(command)
-    folder = _expanded(path or (moved.group(1).strip("'\"") if moved else cwd), home)
+    # A file tool works on its path, and a shell command works where its first `cd` to a named folder moves to, read
+    # as the shell splits its words (`cd 'my app'` moves to `my app`).
+    targets = (
+        [word for word in words[1:] if word not in ("--", "-L", "-P")]
+        for words in _command_words(command) or []
+        if words[0] == "cd"
+    )
+    target = next((named[0] for named in targets if named), cwd)
+    folder = _expanded(path or target, home)
     folder = folder if folder.startswith("/") else cwd
     place = _repository(folder, home)
     # The words the call is about: a heredoc's body is data the call carries, not what it does.
     words = f"{command.partition('<<')[0]} {description}"
     reads = tool_name in READ_TOOLS or (bool(parts) and "<<" not in command and all(_reads(part) for part in parts))
-    # A job folder's script run from a checkout works on that checkout: request 85 of 2026-10-08 ran one that edits
-    # a prompt in an algo worktree, and the job-folder sentence would have allowed it as job-folder work.
+    # A job folder's script run from a checkout works on that checkout: a script that edits a checkout's files needs the
+    # checkout's permission sentence rather than the job-folder sentence.
     checkout_script = place.endswith(" and its worktrees") and any(_job_script(part) for part in parts)
     kinds = [
-        *credential_kinds,
         ((tool_name in EDIT_TOOLS and not _in_job_path(path)) or any(_builds(part) for part in parts) or checkout_script)
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
         _in_job_folder(f"{command} {path}") and not reads and not checkout_script and JOB_FOLDER_WORK,
         ("cockpit" in names or COCKPIT.search(description)) and COCKPIT_WORK,
         ("gh" in names or GITHUB.search(words) or PULL_REQUEST.search(description)) and GITHUB_WORK,
         names & PROCESS_PROGRAMS and PROCESS_WORK,
-        DEV_OR_STAGING.search(words) and DEV_STAGING_WORK,
         reads and folder.startswith((f"{home}/", f"{CLAUDE_TMP}/")) and read_work(home),
-        PRODUCTION.search(_command_text(command)) and PRODUCTION_READS,
     ]
     # Each kind is its sentence or a falsy value (False, None, an empty set or string).
     # Connector sentences below may be None; `shown` drops those.
     found: list[list[str | None]] = [[kind] for kind in kinds if isinstance(kind, str) and kind]
     if not found:
         program = _program(command) if command else None
-        if program and secret_sources(tool_name, tool_input) is None:
+        if program:
             found.append([f"Sessions may run `{program}` commands in {place}."])
         elif tool_name.startswith("mcp__"):
             # Either sentence allows the call: its kind of work in the service, or the whole connector.
@@ -1271,23 +1046,164 @@ def get_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
     return request
 
 
-def own_worktree(tool_name: str, tool_input: dict[str, Any], cwd: str, checkouts_dir: Path) -> bool:
-    """The call enters an existing worktree of one of the user's checkouts: `<checkouts>/<repo>/.claude/worktrees/<name>`.
+def own_worktree(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path) -> bool:
+    """The call enters a worktree of a repository under the user's home folder: `<repository>/.claude/worktrees/<name>`.
 
     Claude Code asks before EnterWorktree moves a session to a worktree outside its current
     repository's own `.claude/worktrees/`, as a safety check no allow rule answers, so a session
-    started in ~/dev/keeper is asked for every worktree. The user chose to have Cockpit allow these
-    (SPEC PERM-8). The path is resolved, symlinks and `..` included, before it is compared.
+    started in the folder of checkouts is asked for every worktree. The user chose to have Cockpit allow
+    these (SPEC PERM-8). The path is resolved, symlinks and `..` included, before it is compared.
     """
     path = tool_input.get("path")
     if tool_name != "EnterWorktree" or not isinstance(path, str) or not path.strip():
         return False
     target = (Path(cwd) / Path(path).expanduser()).resolve()
-    root = checkouts_dir.resolve()
-    if not target.is_relative_to(root):
+    if not target.is_relative_to(home.resolve()):
         return False
-    parts = target.relative_to(root).parts
-    return len(parts) == 4 and parts[1:3] == (".claude", "worktrees") and (root / parts[0] / ".git").exists()
+    repository = target.parent.parent.parent
+    return target.parts[-3:-1] == (".claude", "worktrees") and (repository / ".git").exists()
+
+
+def own_scratch(session_id: str, home: Path) -> Path | None:
+    """The scratch folder of a background session: `tmp` in its job folder. Claude Code names a job folder after
+    the first eight characters of its session's ID and keeps the whole ID in the folder's `state.json`. None when
+    no job folder says it is this session's, or the job folder or its `tmp` is a link or not a folder."""
+    if SESSION_UUID.fullmatch(session_id) is None:
+        return None
+    for account in config.ACCOUNTS:
+        job = (home / account.folder.name / "jobs").resolve() / session_id[:8]
+        try:
+            state = json.loads((job / "state.json").read_text())
+        except (OSError, ValueError):
+            continue
+        scratch = job / "tmp"
+        own = isinstance(state, dict) and state.get("sessionId") == session_id
+        if own and not job.is_symlink() and scratch.is_dir() and not scratch.is_symlink():
+            return scratch
+    return None
+
+
+def _entries_within(target: str, base: str | None, scratch: Path) -> bool:
+    """`target`, a word after `rm`, names entries of a folder inside `scratch`: the folder that holds them is `scratch`
+    or below it, so `scratch` itself and what lies beside it are left out. The folder is written as it is, with no
+    link on the way, so it is the same folder for the shell that runs the call. A relative target counts from `base`.
+    `*` and `?` may stand only in the last name, not as `**`, which can match the folder itself, and not in a name
+    with a leading dot, which could match `.` and `..`. An empty name, `.`, `..` and a trailing slash are refused: rm
+    would follow them elsewhere."""
+    if not target.startswith("/"):
+        if base is None:
+            return False
+        target = f"{base}/{target}"
+    *folders, name = target.split("/")[1:]
+    if any(part in ("", ".", "..") for part in (*folders, name)) or any("*" in part or "?" in part for part in folders):
+        return False
+    if "**" in name or (name.startswith(".") and ("*" in name or "?" in name)):
+        return False
+    folder = Path("/", *folders)
+    try:
+        return folder.resolve() == folder and folder.is_relative_to(scratch)
+    except (OSError, RuntimeError):  # links that lead back to themselves
+        return False
+
+
+def _removes_within(words: list[str], base: str | None, scratch: Path) -> bool:
+    """The words after `rm` are options that only say how to delete (RM_FLAGS, RM_OPTIONS), then at least one target,
+    each inside `scratch` (`_entries_within`). Every word after the first target is a target: rm reads an option
+    there as a file's name when POSIXLY_CORRECT is set."""
+    targets, options_over = [], False
+    for word in words:
+        if options_over or not word.startswith("-"):
+            targets.append(word)
+            options_over = True
+        elif word == "--":
+            options_over = True
+        elif word not in RM_OPTIONS and not (len(word) > 1 and set(word[1:]) <= RM_FLAGS):
+            return False
+    return bool(targets) and all(_entries_within(target, base, scratch) for target in targets)
+
+
+def _only_removes(command: str, scratch: Path) -> bool:
+    """The call is nothing but `rm` commands on full paths inside `scratch`, in plain characters (PLAIN_CALL), joined
+    by `&&`, `;` or line ends. Read strictly, since Cockpit allows such a call by itself: no `cd` and no relative
+    path, so nothing depends on the folder the shell is in."""
+    if PLAIN_CALL.fullmatch(command) is None:
+        return False
+    parts = [part.split() for part in re.split(r"&&|[;\n]", command) if part.strip()]
+    return bool(parts) and all(
+        words[0] == "rm" and "&" not in "".join(words) and _removes_within(words[1:], None, scratch) for words in parts
+    )
+
+
+def _with_variables(text: str, variables: dict[str, str]) -> str | None:
+    """`text` with each `$NAME` and `${NAME}` written out; None when it names a variable `variables` lacks."""
+    if any((match[1] or match[2]) not in variables for match in SHELL_VARIABLE.finditer(text)):
+        return None
+    return SHELL_VARIABLE.sub(lambda match: variables[match[1] or match[2]], text)
+
+
+def _removes_among(command: str, scratch: Path) -> bool:
+    """The call runs `rm`, and every `rm` in it deletes inside `scratch`, as far as a loose reading tells: it follows
+    plain `NAME=value` assignments, `$CLAUDE_JOB_DIR` and plain `cd` commands, and takes double quotes off. False
+    when an `rm` deletes elsewhere, stands where this reading cannot follow it (a loop body, a subshell, after
+    `xargs` or `sudo`), or uses a variable or folder it cannot work out. Loose is enough: on this reading Cockpit
+    only tells the session to write the deletion plainly (`split_advice`), and never allows the call."""
+    variables = {"CLAUDE_JOB_DIR": str(scratch.parent)}
+    base: str | None = None
+    removes = False
+    for raw in _raw_commands(command):
+        unquoted = raw.replace('"', "")
+        first = unquoted.split()[0] if unquoted.split() else ""
+        assigned = ASSIGNMENT.fullmatch(raw)
+        if assigned is not None:
+            value = _with_variables(assigned[2].replace('"', ""), variables)
+            if value is not None and PLAIN_WORDS.fullmatch(value) is not None:
+                variables[assigned[1]] = value
+            else:
+                variables.pop(assigned[1], None)
+        elif first in ("rm", "cd"):
+            plain = _with_variables(unquoted, variables)
+            words = plain.split()[1:] if plain is not None and PLAIN_WORDS.fullmatch(plain) is not None else None
+            if first == "rm":
+                if words is None or not _removes_within(words, base, scratch):
+                    return False
+                removes = True
+            elif words is not None and len(words) == 1 and words[0].startswith("/"):
+                base = words[0]
+            elif words is not None and len(words) == 1 and base is not None and not words[0].startswith("-"):
+                base = f"{base}/{words[0]}"
+            else:
+                base = None
+        else:
+            if RM_WORD.search(re.sub(r"['\"\\]", "", raw)) is not None:  # the shell reads `r''m` as rm too
+                return False
+            if CD_WORD.search(raw) is not None:
+                base = None
+            # Any other command may set a variable anew: `for name in`, `read name`, `export name=`.
+            for name in [name for name in variables if re.search(rf"(?<![$\w{{]){name}(?!\w)", raw) is not None]:
+                del variables[name]
+    return removes
+
+
+def scratch_removal(command: str, scratch: Path) -> Literal["only", "among"] | None:
+    """What a Bash call deletes, when all of it lies in `scratch`, the asking session's own scratch folder
+    (`own_scratch`): "only" when the call does nothing but delete there (`_only_removes`), "among" when it does
+    more or is written less plainly (`_removes_among`). None when it deletes elsewhere, deletes nothing, or Cockpit
+    cannot tell."""
+    if _only_removes(command, scratch):
+        return "only"
+    return "among" if _removes_among(command, scratch) else None
+
+
+def split_advice(scratch: Path) -> str:
+    """What Cockpit tells a session whose call deletes in its scratch folder among other things, or less plainly
+    than Cockpit allows by itself (`scratch_removal`)."""
+    return (
+        f"Cockpit did not ask {user_name()} about this call. Cockpit reads its deletions as all in this session's"
+        f" scratch folder, {scratch}, and allows a Bash call by itself when it is nothing but `rm` commands on paths in"
+        " that folder, each written out in full: no variables, quotes, `~` or `cd`, and `*` only in the last name. Run the"
+        " deletion that way as a call of its own, then the rest of this command as another call. This same command"
+        f" made again goes to {user_name()} as a permission card."
+    )
 
 
 def report(
@@ -1302,37 +1218,69 @@ def report(
     reason: str,
     asked_by: dict[str, str] | None,
     earlier: dict[str, Any] | None,
-    checkouts_dir: Path,
+    home: Path,
 ) -> dict[str, Any]:
     """Record a call a hook reported. A denial of a call already open counts up instead. `asked_by` is the
     latest instruction the session got before a denial (sessions.last_instruction), None for a dialog;
     `earlier` the session's earlier call that auto mode most likely judged a denial with (`earlier_call`), or None.
 
-    Some dialogs are recorded as allowed by Cockpit, and the waiting hook answers them at once: entering a
-    worktree of one of the user's checkouts (`own_worktree`), and the call a session makes again after the user
-    allowed it from a dialog whose hook had stopped waiting (`allowed_before_restart`).
+    Cockpit answers some dialogs as it records them, and the waiting hook passes the answer on at once. Allowed:
+    entering a worktree of a repository under the user's home folder (`own_worktree`), the call a session makes again
+    after the user allowed it from a dialog whose hook had stopped waiting (`allowed_before_restart`), and a Bash call
+    that does nothing but delete in the session's own scratch folder (`scratch_removal`). Denied, with `advice` in
+    the returned request for the session to read: a Bash call that deletes in that folder among other things, which
+    the session can make again as a plain deletion and the rest. The same command made again after that goes to the
+    user.
     """
     text = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
     if len(text) > TOOL_INPUT_MAX:
         raise store.Invalid(f"tool_input is {len(text)} characters as JSON; Cockpit takes at most {TOOL_INPUT_MAX}")
     now = db.now_iso()
-    why = None
-    if kind == "asked" and own_worktree(tool_name, tool_input, cwd, checkouts_dir):
-        why = f"a worktree of {user_name()}'s checkouts"
-    elif kind == "asked" and (earlier := allowed_before_restart(conn, session_id, cwd, tool_name, text, now)) is not None:
-        why = f"{user_name()} allowed it at {earlier['resolved_at'][11:16]} UTC on request {earlier['id']}, then Cockpit restarted the session"
-    if why is not None:
+    answer: tuple[Literal["allowed", "denied"], str] | None = None
+    advice = None
+    if kind == "asked":
+        command = tool_input.get("command")
+        scratch = own_scratch(session_id, home) if tool_name == "Bash" else None
+        removal = scratch_removal(command, scratch) if scratch is not None and isinstance(command, str) else None
+        if own_worktree(tool_name, tool_input, cwd, home):
+            answer = ("allowed", f"a worktree of a repository in {user_name()}'s home folder")
+        elif (before := allowed_before_restart(conn, session_id, cwd, tool_name, text, now)) is not None:
+            answer = (
+                "allowed",
+                f"{user_name()} allowed it at {before['resolved_at'][11:16]} UTC on request {before['id']},"
+                " then Cockpit restarted the session",
+            )
+        elif removal == "only":
+            answer = ("allowed", "it only deletes in the session's own scratch folder")
+        elif removal == "among" and scratch is not None and conn.execute(
+            "SELECT 1 FROM permission_requests WHERE kind = 'asked' AND state = 'denied' AND session_id = ?"
+            " AND tool_name = 'Bash' AND json_extract(tool_input, '$.command') = ? LIMIT 1",
+            (session_id, command),
+        ).fetchone() is None:
+            answer = (
+                "denied",
+                "it deletes in the session's own scratch folder among other things; Cockpit told the session to make"
+                " the deletion a call of its own",
+            )
+            advice = split_advice(scratch)
+    if answer is not None:
+        state, why = answer
         with db.transaction(conn):
             cursor = conn.execute(
                 "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id,"
-                " reason, count, created_at, last_at, resolved_at) VALUES ('asked', 'allowed', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
-                (session_id, cwd, tool_name, text, tool_use_id, reason, now, now, now),
+                " reason, count, created_at, last_at, resolved_at) VALUES ('asked', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+                (state, session_id, cwd, tool_name, text, tool_use_id, reason, now, now, now),
             )
-            patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
             patterns.record(
-                conn, "permission.allowed", "cockpit", None, None, None, {"kind": kind, "tool": tool_name, "rule": None, "why": why},
+                conn, "permission.requested", actor, None, None, None,
+                {"kind": kind, "tool": tool_name, "request_id": cursor.lastrowid, "session_id": session_id},
             )
-        return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
+            patterns.record(
+                conn, f"permission.{state}", "cockpit", None, None, None,
+                {"kind": kind, "tool": tool_name, "request_id": cursor.lastrowid, "rule": None, "why": why},
+            )
+        request = get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
+        return request if advice is None else {**request, "advice": advice}
     with db.transaction(conn):
         existing = None
         # The same call in another folder is another call: its card names the folder it runs in (PERM-26).
@@ -1360,12 +1308,106 @@ def report(
                 ),
             )
             request_id = cursor.lastrowid
-        # A repeat is recorded too: the same call refused again wakes the sweeper like the first (CODEX-163, MSG-5).
+        # A repeat is recorded too: the same call refused again wakes the sweeper like the first (MSG-5).
         patterns.record(
             conn, "permission.requested", actor, None, None, None,
             {"kind": kind, "tool": tool_name, "request_id": request_id, "session_id": session_id},
         )
     return get_request(conn, request_id)  # ty: ignore[invalid-argument-type]
+
+
+USER_ANSWERS = ("permission.allowed", "permission.denied", "permission.dismissed", "permission.told")
+REVIEW_CALL_MAX = 160
+
+
+def review(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any]:
+    """The permission requests of the last `days` and how each ended, for the patterns report (SPEC PERM-20), so a
+    review finds the stops that repeat and the cards that take long to read.
+
+    `requests` has one entry per request: what stopped it (`stopped_as`: auto mode's label or reason, or "dialog"),
+    the head of its call, how it ended, who answered when an event says so ("terminal" for a dialog answered in its
+    session), the minutes it stayed open, and the words of the explanation the user had to read. `user_answers`
+    counts the user's presses on permission cards and `step_presses` their Run and Allow presses on steps.
+    `repeats` names each kind of stop seen patterns.REPEAT_AT times or more, counting every retry of the same call.
+    """
+    since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    events = db.rows(
+        conn.execute(
+            "SELECT at, actor, kind, data FROM events WHERE at >= ? AND (kind LIKE 'permission.%' OR kind LIKE 'codex.%'"
+            " OR kind IN ('step.ran', 'step.allowed')) ORDER BY id",
+            (since,),
+        ).fetchall()
+    )
+    answered_by = {
+        event["data"]["request_id"]: event["actor"]
+        for event in events
+        if event["kind"] in (*USER_ANSWERS, "permission.withdrawn") and "request_id" in event["data"]
+    }
+    requests: list[dict[str, Any]] = []
+    for request in db.rows(
+        conn.execute("SELECT * FROM permission_requests WHERE last_at >= ? ORDER BY id", (since,)).fetchall()
+    ):
+        by = answered_by.get(request["id"])
+        if by is None and request["state"] == "answered" and request["message_id"] is None:
+            by = "terminal"
+        resolved = rank.parse_time(request["resolved_at"])
+        # An explanation that failed holds only its error (explain._failure): the user had nothing to read.
+        explanation = None if "error" in (request["explanation"] or {}) else request["explanation"]
+        call = call_summary(request["tool_name"], request["tool_input"])
+        requests.append({
+            "id": request["id"],
+            "kind": request["kind"],
+            "tool": request["tool_name"],
+            "stopped_as": (label_of(request["reason"]) or request["reason"]) if request["kind"] == "denied" else "dialog",
+            "call": call if len(call) <= REVIEW_CALL_MAX else call[:REVIEW_CALL_MAX] + "…",
+            "cwd": request["cwd"],
+            "times": request["count"],
+            "state": request["state"],
+            "answered_by": by,
+            "created_at": request["created_at"],
+            "minutes_open": None
+            if resolved is None
+            else round((resolved - rank.parse_time(request["created_at"])).total_seconds() / 60),  # ty: ignore[unsupported-operator]
+            "heading": explanation["heading"] if explanation else None,
+            "explanation_words": len(explanation["plain"].split()) if explanation else None,
+        })
+    kinds: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for request in requests:
+        kinds.setdefault((request["tool"], request["stopped_as"]), []).append(request)
+    # A request holds every retry of the same refused call (report folds them into one row), so stops are counted
+    # in `times`, not in rows.
+    stops = {kind: sum(r["times"] for r in same) for kind, same in kinds.items()}
+    repeats = []
+    for (tool, stopped_as), same in sorted(kinds.items(), key=lambda pair: -stops[pair[0]]):
+        if stops[tool, stopped_as] < patterns.REPEAT_AT:
+            continue
+        ended: Counter[str] = Counter()
+        for r in same:
+            ended[r["state"]] += r["times"]
+        ends = ", ".join(f"{count} {state}" for state, count in ended.most_common())
+        what = f"{tool} dialogs" if stopped_as == "dialog" else f"{tool} calls stopped by auto mode as “{stopped_as}”"
+        ids = ", ".join(str(r["id"]) + (f" ×{r['times']}" if r["times"] > 1 else "") for r in same)
+        repeats.append(f"{stops[tool, stopped_as]} {what} ({ends}): requests {ids}")
+    words = [request["explanation_words"] for request in requests if request["explanation_words"] is not None]
+    return {
+        "requests": requests,
+        "by_state": _counted(request["state"] for request in requests),
+        "user_answers": sum(event["kind"] in USER_ANSWERS and event["actor"] == "user" for event in events),
+        "step_presses": sum(event["kind"] in ("step.ran", "step.allowed") and event["actor"] == "user" for event in events),
+        "rules_added": [
+            {"at": event["at"], "list": event["data"]["list"], "rule": event["data"]["rule"]}
+            for event in events
+            if event["kind"] == "permission.rule_added"
+        ],
+        "codex_requests": sum(event["kind"] == "codex.requested" for event in events),
+        "explanation_words": {"median": round(median(words)), "longest": max(words)} if words else None,
+        "repeats": repeats,
+    }
+
+
+def _counted(values: Any) -> dict[str, int]:
+    """How often each value occurs, most frequent first."""
+    return dict(Counter(values).most_common())
 
 
 def label_of(reason: str) -> str | None:
@@ -1459,7 +1501,7 @@ def showable(path: Path, home: Path) -> Path | None:
     """`path` resolved, when Cockpit may show the file and hand it to Claude: a file under home or Claude Code's
     /tmp/claude-<uid>, never one in a credential place, a .env file or a key; else None. Both the path as named and
     the file it resolves to are checked, against the credential places as named and as they resolve, so a link to a
-    credential file, or a credential file that is a link, is no way round (from the fix review of CODEX-88). So is a
+    credential file, or a credential file that is a link, is no way round. So is a
     link inside a credential folder: a dotfiles manager's ~/.aws/credentials -> ~/dotfiles/aws.ini. So is a hard link
     to a file in a credential place, which has another name for the same file."""
     try:
@@ -1483,7 +1525,8 @@ def showable(path: Path, home: Path) -> Path | None:
         return None
 
 
-# Where a credential folder keeps only its command logs, over 100,000 files, which `place_contents` passes by.
+# Where a credential folder keeps only its command logs, which can be many thousands of files; `place_contents`
+# passes them by.
 LOG_FOLDERS = (".config/gcloud/logs",)
 
 
@@ -1571,6 +1614,7 @@ def _located(command: str, folder: Path, home: Path) -> list[tuple[Path, list[st
         found.append((folder, words))
         if Path(inner[0]).name in SHELLS and len(inner) > 2 and re.fullmatch(r"-[a-z]*c", inner[1]):
             found += _located(inner[2], folder, home)
+            continue
     return found
 
 
@@ -1593,7 +1637,7 @@ def call_removals(tool_input: dict[str, Any], cwd: str, home: Path) -> list[Path
     command with a parenthesis (a `$( )` or a subshell, whose `cd` the parse would carry past its end), a backtick, a
     comment, a quoted or escaped `~` (`'~/x'`, `\\~/x`, `~"/x"`, `~\\/x`: a literal `~`, which the parse, dropping quotes,
     would read as home) or a new HOME names none, as the parse loses what they change; what they name is the
-    shell's to say (SPEC PERM-3, CODEX-59)."""
+    shell's to say (SPEC PERM-3)."""
     command = str(tool_input.get("command", ""))
     if (
         "(" in command or "`" in command or "HOME=" in command or re.search(r"(^|\s)#", command)
@@ -1624,8 +1668,8 @@ def call_removals(tool_input: dict[str, Any], cwd: str, home: Path) -> list[Path
 
 def _dispatched(script: Path, arguments: list[str]) -> list[Path]:
     """The file a script runs by the name its first argument gives: a script file, or a folder's entry file
-    (FOLDER_ENTRIES) and README.md, beside the script or in its src folder. `node run-script.js clear-scores` in
-    matchmaking's libs/scripts runs src/clear-scores/index.ts. [] when the argument names no such file."""
+    (FOLDER_ENTRIES) and README.md, beside the script or in its src folder. `node tasks.js export-list`
+    runs src/export-list/index.ts relative to the directory containing tasks.js. [] when the argument names no such file."""
     if not arguments or arguments[0].startswith("-"):
         return []
     for base in (script.parent, script.parent / "src"):
@@ -1721,13 +1765,19 @@ def _earlier_block(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[st
 def open_requests(
     conn: sqlite3.Connection, now: datetime, home: Path, auto_allowed: list[str], dialogs: dict[str, datetime]
 ) -> list[dict[str, Any]]:
-    """Open requests the user can still act on, waiting dialogs first, each with suggestions, `held` (true for a
-    refusal younger than HOLD_SECONDS, or HOLD_MAX_SECONDS while Claude has not read it), `moved_past` (true for a
-    refusal the session got past without the user) (SPEC PERM-18) and `settled` (true for a dialog that closed in its
-    session without the user's answer in the last SETTLED_SHOWN_SECONDS, which the page shows closed, PERM-23). `auto_allowed` is the auto-mode list as
-    it stands, to tell which calls a sentence should already have allowed. `dialogs`: session UUID to when its open
-    dialog came (store.open_dialogs). A dialog keeps its card while its session waits at it, after the hook stopped
-    waiting too (SPEC PERM-8); `hook_ended_at` says since when."""
+    """The open requests (`open_rows`), each with what its card shows: suggestions, cause and drafts (`shown`).
+    `auto_allowed` is the auto-mode list as it stands, to tell which calls a sentence should already have allowed."""
+    return [row | shown(conn, row, home, auto_allowed) for row in open_rows(conn, now, dialogs)]
+
+
+def open_rows(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> list[dict[str, Any]]:
+    """Open requests the user can still act on, waiting dialogs first, each with `held` (true for a refusal younger
+    than HOLD_SECONDS, or HOLD_MAX_SECONDS while Claude has not read it), `moved_past` (true for a refusal the session
+    got past without the user) (SPEC PERM-18) and `settled` (true for a dialog that closed in its session without the
+    user's answer in the last SETTLED_SHOWN_SECONDS, which the page shows closed, PERM-23), without what a card shows
+    beside them, which takes far longer to work out. `dialogs`: session UUID to when its open dialog came
+    (store.open_dialogs). A dialog keeps its card while its session waits at it, after the hook stopped waiting too
+    (SPEC PERM-8); `hook_ended_at` says since when."""
     asked_since = min([now - timedelta(seconds=ASKED_SHOWN_SECONDS)] + [
         opened - timedelta(seconds=ASK_WAIT_SECONDS + DIALOG_MATCH_SECONDS) for opened in dialogs.values()
     ])
@@ -1744,7 +1794,7 @@ def open_requests(
         ).fetchall()
     )
     return [
-        request | shown(conn, request, home, auto_allowed)
+        request
         | {
             "hook_ended_at": hook_ended_at(request, now), "held": held(request, now), "moved_past": moved_past(request),
             "settled": request["state"] == "answered",
@@ -1901,17 +1951,14 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
     """What the page shows next to an open request, and Claude reads to explain it (explain.py); the session's own
     sentence comes first."""
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
-    # A call that reads production's secrets gets no rule to pick, not even its session's own sentence.
-    production_secrets = may_read_production_secrets(tool_name, tool_input)
-    # A call that may reach a credential gets no broad sentence: its session's words are not scoped to that credential.
     credentials = credentials_in({**tool_input, "cwd": cwd}, home)
     sensitive = may_reach_credentials({**tool_input, "cwd": cwd}, home)
-    proposed = None if production_secrets or sensitive else request["proposed_sentence"]
+    proposed = None if sensitive else request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
     kinds = work_kinds(tool_name, tool_input, cwd, home)
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
     # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
-    action = None if production_secrets or sensitive else action_sentence(request, credentials, auto_allowed)
+    action = None if sensitive else action_sentence(request, credentials, auto_allowed)
     if action is not None:
         # Claude's sentence for the blocked action itself leads the kinds of work (SPEC PERM-13). The sentences already
         # allowed drop out: auto mode stopped the call under them, and the card names them as covering.
@@ -1919,7 +1966,6 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
     rules = suggest_rules(tool_name, tool_input, cwd, home)
     covered_by = [] if sensitive else _covered_by(kinds, auto_allowed)
     cause = block_cause(conn, request, credentials, bool(covered_by), rules)
-    ask_refused = ask_refusal(tool_name, tool_input) if request["kind"] == "denied" else None
     return {
         "summary": call_summary(tool_name, tool_input),
         "description": call_description(tool_input),
@@ -1930,11 +1976,8 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         "action_sentence": action,
         "covered_by": covered_by,
         "cause": cause,
-        # Send as you, on every blocked call but a secrets read that may reach production's (SPEC PERM-13): the
-        # cause's own message when Cockpit words one for it, else the ask for the call itself.
-        "ask_draft": (cause and cause["draft"]) or ask_for_call(request) if request["kind"] == "denied" and ask_refused is None else None,
-        "ask_refused": ask_refused,
-        "production_secrets": production_secrets,
+        # A blocked call gets its cause's draft, or a direct request for the call (SPEC PERM-13).
+        "ask_draft": (cause and cause["draft"]) or ask_for_call(request) if request["kind"] == "denied" else None,
     }
 
 
@@ -2075,10 +2118,7 @@ def _covered_cause(
     order: the session's block in the hour before (`_earlier_block`); a sentence of the session's latest
     instruction that tells it to hold off (`_hold`), for a call that does more than `stays_local`; for a call that
     does not, the session's latest earlier call that did (`earlier_call`). None when none of them applies.
-
-    Requests 115 and 116 of 2026-10-10: agent sweep's message said "Change nothing in Linear or GitHub until the user
-    answers.", auto mode stopped the session's Linear issue update, which the user's Linear sentence allows, and 15 s
-    later its `cockpit get`, which the user's reads sentence allows."""
+"""
     asked = request["asked_by"]
     block = _earlier_block(conn, request)
     if block is not None:
@@ -2138,7 +2178,7 @@ def _covered_cause(
 
 
 def _instruction_words(asked: dict[str, str]) -> str:
-    """The session's latest instruction, as a cause names it: "your latest message to the session, at 06:21 UTC"."""
+    """The session's latest instruction, as a cause names it: "your latest message to the session, at 09:00 UTC"."""
     at = asked["at"][11:16]
     if asked["author"] == "user":
         return f"your latest message to the session, at {at} UTC"
@@ -2261,7 +2301,8 @@ def _take_back(conn: sqlite3.Connection, actor: str, request: dict[str, Any], no
     """
     if not taken_back(request):
         patterns.record(
-            conn, "permission.withdrawn", actor, None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
+            conn, "permission.withdrawn", actor, None, None, None,
+            {"kind": request["kind"], "tool": request["tool_name"], "request_id": request["id"]},
         )
     if user_on_card(request, now):
         conn.execute(
@@ -2338,10 +2379,6 @@ def finish_withdrawals(conn: sqlite3.Connection, now: datetime) -> list[int]:
 def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: str, sentence: str) -> dict[str, Any]:
     """The session writes the auto-mode sentence that would allow its call; a later one replaces it."""
     request = _own_open_request(conn, request_id, session_id)
-    if may_read_production_secrets(request["tool_name"], request["tool_input"]):
-        raise store.Invalid(
-            f"request {request_id} reads production secrets, which stay with {user_name()}: Cockpit takes no sentence for it"
-        )
     sentence = check_rule("auto", sentence)
     with db.transaction(conn):
         if conn.execute(
@@ -2351,7 +2388,7 @@ def propose(conn: sqlite3.Connection, actor: str, request_id: int, session_id: s
             raise store.Conflict(f"permission request {request_id} was answered meanwhile")
         patterns.record(
             conn, "permission.proposed", actor, None, None, None,
-            {"kind": request["kind"], "tool": request["tool_name"], "sentence": sentence},
+            {"kind": request["kind"], "tool": request["tool_name"], "request_id": request_id, "sentence": sentence},
         )
     return get_request(conn, request_id)
 
@@ -2450,20 +2487,21 @@ def allow(
             conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
         patterns.record(
             conn, "permission.allowed", "user", None, None, None,
-            {"kind": request["kind"], "tool": request["tool_name"], "rule": rule, "replaced": replaces},
+            {"kind": request["kind"], "tool": request["tool_name"], "request_id": request_id, "rule": rule, "replaced": replaces},
         )
     return get_request(conn, request_id), message
 
 
 def allow_step(
     conn: sqlite3.Connection, settings_path: Path, checkouts_dir: Path, step_id: int, seen: dict[str, str],
-    seen_session: str,
+    seen_session: str | None, new_session: dict[str, Any],
 ) -> dict[str, Any]:
     """The user pressed Allow on a step (SPEC NEXT-18): add its rule, and hand the step to its session to go ahead.
 
-    `seen` is the permission ({list, rule}) and `seen_session` the session told, as the user's page showed them;
-    when either changed since, the press is refused. The checks, the rule and the hand-off happen under the settings
-    lock in one transaction, so an agent's change to the step waits until the press is done (CODEX-90). The press
+    `seen` is the permission ({list, rule}) and `seen_session` the session told (None for none), as the user's page
+    showed them; when either changed since, the press is refused. A step with no session starts one with the message
+    (`new_session`: new_cwd and the start picks, store.create_message). The checks, the rule and the hand-off happen
+    under the settings lock in one transaction, so an agent's change to the step waits until the press is done. The press
     is final (NEXT-41): the step keeps `permission_allowed_at`, its card shows the rule allowed in place of the
     button, and a second press is refused. Returns the message.
     """
@@ -2481,8 +2519,6 @@ def allow_step(
                 " added its rule then"
             )
         session_id = store.target_session(conn, step["item_id"], step_id)
-        if session_id is None:
-            raise store.Conflict(f"step {step_id} has no session to tell")
         store.check_seen_target(step_id, session_id, seen_session)
         rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
         conn.execute("UPDATE steps SET permission_allowed_at = ? WHERE id = ?", (db.now_iso(), step_id))
@@ -2490,7 +2526,8 @@ def allow_step(
             f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'], None)}. Your session reloads"
             " the rules by itself, so go ahead with the work the step asked about."
         )
-        return store.hand_off(conn, step_id, "cockpit", text, {"session_id": session_id}, checkouts_dir, "allowed")
+        target = {"session_id": session_id} if session_id is not None else {"session_id": None, **new_session}
+        return store.hand_off(conn, step_id, "cockpit", text, target, checkouts_dir, "allowed")
 
 
 def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -2501,9 +2538,6 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
     request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
         raise store.Invalid("a dialog waits for its answer in the session; allow or deny it")
-    refused = ask_refusal(request["tool_name"], request["tool_input"])
-    if refused is not None:
-        raise store.Invalid(refused)
     with db.transaction(conn):
         if taken_back(get_request(conn, request_id)):
             _close_taken_back(conn, request_id, None, None)
@@ -2515,7 +2549,8 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
         message = store.create_message(conn, "user", text, {"session_id": request["session_id"]}, checkouts_dir)
         conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
         patterns.record(
-            conn, "permission.told", "user", None, None, None, {"tool": request["tool_name"], "reason": request["reason"]}
+            conn, "permission.told", "user", None, None, None,
+            {"tool": request["tool_name"], "request_id": request_id, "reason": request["reason"]},
         )
     return get_request(conn, request_id), message
 
@@ -2540,7 +2575,8 @@ def close(
         ).rowcount == 0:
             raise store.Conflict(f"permission request {request_id} changed meanwhile; look at it again")
         patterns.record(
-            conn, f"permission.{state}", "user", None, None, None, {"kind": request["kind"], "tool": request["tool_name"]}
+            conn, f"permission.{state}", "user", None, None, None,
+            {"kind": request["kind"], "tool": request["tool_name"], "request_id": request_id},
         )
         message = restart_with_answer(conn, get_request(conn, request_id), restart, checkouts_dir) if restart else None
     return get_request(conn, request_id), message

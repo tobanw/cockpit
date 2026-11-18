@@ -1,15 +1,16 @@
-// Close these tasks (SPEC CONTROL-23). On a copy of the live data, at 1440 px, on the page with the list at its left:
+// Close these tasks (SPEC CONTROL-23). On a synthetic database, at 1440 px, on the page with the list at its left:
 // - the list at the left has no key of its own that closes finished tasks;
 // - a session's step that lists tasks to close shows each with the session's why, all ticked;
 // - a tick keeps keyboard focus when Space toggles it, and an unticked task stays open;
-// - one press on the plum key with the stack icon closes the ticked tasks and the step, with no notice at the foot
-//   (to-do 481);
-// - the Undo sits on Finished this week's heading (to-do 468), and reopens the tasks and the step, also when pressed
+// - one press on the plum key with the stack icon closes the ticked tasks and the step, with no notice at the foot;
+// - the Undo sits on Finished this week's heading, and reopens the tasks and the step, also when pressed
 //   before the close answered;
+// - a finish step with a list shows no Done, Task done or Archive session key, lists its own task first, and one
+//   press closes the listed task and its own;
 // - no page errors.
-// Saves screenshots of the step at 1440 and 390 px in the work dir.
+// Saves screenshots of both steps at 1440 and 390 px in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/close_finished.cjs
@@ -18,12 +19,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -57,8 +57,9 @@ async function main() {
     const itemOf = (key) => call("GET", `/api/items?key=${encodeURIComponent(key)}`, agent);
     const stageOf = async (key) => (await itemOf(key)).stage;
     // A with a finish step, B with no step at all, C to untick; L is the cleanup session's own item.
-    const keys = { a: "note:check-close-a", b: "note:check-close-b", c: "note:check-close-c", l: "note:check-close-list" };
-    const titles = { a: "Check close A", b: "Check close B", c: "Check close C", l: "Check close list" };
+    const keys = { a: "note:check-close-a", b: "note:check-close-b", c: "note:check-close-c", l: "note:check-close-list", f: "note:check-close-export" };
+    const titles = { a: "Tasks weekly reminders", b: "Tasks list sharing", c: "Tasks CSV export", l: "Tasks finished work", f: "Tasks export rework" };
+    const reasons = { a: "Sam receives a reminder every Monday", b: "Alex can open the shared grocery list", c: "The CSV contains completed tasks" };
     const ids = {};
     for (const name of Object.keys(keys)) {
       ids[name] = (await call("PUT", "/api/items", agent, { key: keys[name], title: titles[name], stage: "building", sessions: [SESSION] })).id;
@@ -66,7 +67,7 @@ async function main() {
     await call("POST", "/api/steps", agent, { item_key: keys.a, need: "complete", ask: "Is this task done?" });
     const list = async () => (await call("POST", "/api/steps", agent, {
       item_key: keys.l, need: `close:check-${Date.now()}`, ask: "Close these three finished tasks?",
-      closes: ["a", "b", "c"].map((name) => ({ item_id: ids[name], why: `${titles[name]}: merged and checked on prod` })),
+      closes: ["a", "b", "c"].map((name) => ({ item_id: ids[name], why: reasons[name] })),
     })).step;
     let listing = await list();
 
@@ -75,15 +76,16 @@ async function main() {
     await context.setExtraHTTPHeaders({ cookie: user.cookie });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(60000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/`);
     await page.locator("#sidebar").waitFor({ timeout: 20000 });
     check("the list has no key that closes finished tasks", (await page.locator("#sidebar .close-many-key").count()) === 0, "found one");
 
-    const open = async (step) => {
-      await page.waitForFunction((id) => typeof selectItem === "function" && ui.state && ui.state.items.some((item) => item.id === id), ids.l, { timeout: 20000 });
-      await page.evaluate((id) => selectItem(id), ids.l);
+    const open = async (step, itemId = ids.l) => {
+      await page.waitForFunction((id) => typeof selectItem === "function" && ui.state && ui.state.items.some((item) => item.id === id), itemId, { timeout: 20000 });
+      await page.evaluate((id) => selectItem(id), itemId);
       const card = page.locator(`#next [data-step="${step.id}"]`);
       await card.locator(".close-list").waitFor();
       return card;
@@ -92,8 +94,8 @@ async function main() {
     const rows = card.locator(".close-list-row");
     const shown = await rows.locator(".close-list-title").allTextContents();
     check("the step lists each task", JSON.stringify(shown) === JSON.stringify([titles.a, titles.b, titles.c]), JSON.stringify(shown));
-    const why = await rows.first().locator(".close-list-why").textContent();
-    check("each task shows the session's why", why === `${titles.a}: merged and checked on prod`, why);
+    const why = await rows.locator(".close-list-why").allTextContents();
+    check("each task shows the session's why", JSON.stringify(why) === JSON.stringify([reasons.a, reasons.b, reasons.c]), JSON.stringify(why));
     const ticks = await rows.locator("input[type=checkbox]").evaluateAll((boxes) => boxes.map((box) => box.checked));
     check("all start ticked", ticks.every(Boolean), JSON.stringify(ticks));
     const go = card.locator(".close-list-go");
@@ -103,7 +105,7 @@ async function main() {
     check("the key is filled, not plain", fill !== plain && fill !== "rgba(0, 0, 0, 0)", fill);
     const box = await go.boundingBox();
     check("the plum key is a full-size key", box && box.height >= 28, JSON.stringify(box));
-    await card.screenshot({ path: path.join(work, "close-list-1440.png") });
+    await screenshotRedrawn(card, { path: path.join(work, "close-list-1440.png") });
     console.error(`  screenshots in ${work}`);
 
     const tickC = rows.filter({ hasText: titles.c }).locator("input[type=checkbox]");
@@ -165,6 +167,34 @@ async function main() {
       await sleep(500);
       await page.screenshot({ path: path.join(work, "close-list-390.png") });
     }
+
+    // A finish step with a list: its one close key, the list's, also completes its own task (CONTROL-23).
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    ids.f = (await call("PUT", "/api/items", agent, { key: keys.f, title: titles.f, stage: "building", sessions: [SESSION] })).id;
+    const finishing = (await call("POST", "/api/steps", agent, {
+      item_key: keys.f, need: "complete", ask: "Is the export done, and the CSV task with it?",
+      closes: [{ item_id: ids.c, why: reasons.c }],
+    })).step;
+    card = await open(finishing, ids.f);
+    check("a finish card with a list shows no Archive session", (await card.locator(".archive-key").count()) === 0, "found one");
+    check("nor a Done or Task done key", (await card.locator(".actions .step-keys, .actions .task-done").count()) === 0, "found one");
+    const own = card.locator(".close-list-row.own");
+    check("its own task heads the list", (await own.locator(".close-list-why").textContent()) === "This task", await own.textContent());
+    check("the key counts the own task", (await card.locator(".close-list-go").textContent()).trim() === "Close 2 tasks", await card.locator(".close-list-go").textContent());
+    await screenshotRedrawn(card, { path: path.join(work, "close-finish-1440.png") });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await sleep(500);
+    await page.screenshot({ path: path.join(work, "close-finish-390.png") });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await sleep(500);
+    await card.locator(".close-list-go").click({ timeout: 20000 });
+    let ends = [];
+    for (let tries = 0; tries < 40 && !(ends.length && ends.every((stage) => stage === "done")); tries += 1) {
+      ends = await Promise.all([keys.f, keys.c].map(stageOf));
+      if (!ends.every((stage) => stage === "done")) await sleep(250);
+    }
+    check("one press closes the listed task and the card's own", ends.every((stage) => stage === "done"), JSON.stringify(ends));
+    check("no page errors on the finish card", errors.length === 0, errors.join(" | "));
     await context.close();
   } finally {
     if (browser) await browser.close();

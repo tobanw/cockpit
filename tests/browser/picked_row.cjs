@@ -1,8 +1,8 @@
-// The picked row in the list at the left of / stands out in the accent's family (SPEC UI-58, to-do 418): a deep burnt
-// amber with light text on the light page, a light amber with dark text on the dark one. Checks, at desktop width, in
-// both schemes:
-// - the row picked when the page opens takes the --picked-bg ground and --picked-text words, and the ground is
-//   neither the page's text colour nor its plain grey (the user, 1 Nov: "black is not a color that quite fits");
+// The picked row in the list at the left of / stands out in the accent's family (SPEC UI-58): a deep burnt amber with
+// light text on the light page, a light amber with dark text on the dark one. Checks, at desktop width, in both
+// schemes:
+// - the row picked when the page opens takes the --picked-bg ground and --picked-text words, and the ground is neither
+//   the page's text colour nor its plain grey;
 // - another item picked from the list has the same, and the other rows go back to a clear ground;
 // - the picked row's age keeps at least 4.5:1 contrast on that ground, and its words at least 7:1;
 // - an urgent title's red and the unsent-draft pencil keep at least 4.5:1 on it;
@@ -10,7 +10,7 @@
 // - no page errors.
 // Screenshots of the list in each scheme go to the work folder.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/picked_row.cjs
@@ -19,12 +19,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = process.env.BROWSER_EXECUTABLE || path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 
@@ -47,7 +46,7 @@ async function main() {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // The fixture can open the "Back after" dialog over the page while the user's timer is idle; answer it
       // with Return whenever it shows, so it never takes the test's clicks.
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         // The test may close its page while an answer is under way.
