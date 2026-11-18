@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, config, db, delivery, limits, removals, resets, sessions, usage
+from cockpit import accounts, config, db, delivery, limits, parts, removals, resets, sessions, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
-from cockpit.sessions import LimitStop
+from cockpit.sessions import LimitStop, Usage
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import at_dialog
 from tests.test_delivery import effort_claude, send
@@ -326,24 +326,24 @@ def test_the_sessions_running_on_an_account_count_against_its_week(claude_accoun
     """Count running sessions against an account's remaining weekly allowance."""
     personal, work = claude_accounts
     found = {
-        "personal": record(NOW, (15, 1.5), (43, 144), NOW.timestamp()),
-        "work": record(NOW, (28, 1.2), (98, 6), NOW.timestamp()),
+        "personal": record(NOW, (20, 2.5), (40, 144), NOW.timestamp()),
+        "work": record(NOW, (30, 2.5), (98, 6), NOW.timestamp()),
     }
     assert accounts.pick([personal, work], found, NOW, None, {})[0] == work
     account, why = accounts.pick([personal, work], found, NOW, None, {"work": 6})
     assert account == personal
     assert why == (
-        "it scores 0.0025 for new work: its week resets at 2026-01-25 09:00 UTC, in 144 h, with 57 % of it left, which at"
-        " its rate so far runs out 112 h before then, and its 5-hour window is on course for 21 %; the work account"
+        "it scores 0.0025 for new work: its week resets at 2026-01-25 09:00 UTC, in 144 h, with 60 % of it left, which at"
+        " its rate so far runs out 108 h before then, and its 5-hour window is on course for 40 %; the work account"
         " scores 2.4e-20: its week resets at 2026-01-19 15:00 UTC,"
         " in 6 h, with 2 % of it left, -7.0 % after the 6 sessions running on it use 1.5 % each, and its 5-hour window"
-        " is on course for 37 %")
+        " is on course for 60 %")
     # Sessions on the other account leave this one's room alone, and one session already fills 2 %, even against a
-    # week that at its first day's rate runs out 112 hours before its reset.
+    # week that at its first day's rate runs out 108 hours before its reset.
     assert accounts.pick([personal, work], found, NOW, None, {"personal": 6})[0] == work
     assert accounts.pick([personal, work], found, NOW, None, {"work": 1})[0] == personal
     # A week with room to spare keeps new work beside its running sessions: 20 % left less six sessions' 9 %.
-    found["work"] = record(NOW, (28, 1.2), (80, 6), NOW.timestamp())
+    found["work"] = record(NOW, (30, 2.5), (80, 6), NOW.timestamp())
     assert accounts.pick([personal, work], found, NOW, None, {"work": 6})[0] == work
 
 
@@ -368,7 +368,7 @@ def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_el
     assert pick(found, claude_accounts)[0] == personal
     # A week running out early still beats one whose running sessions already use what is left, resetting in 6 hours
     # against 156.
-    found = {"personal": record(NOW, None, (43, 156), NOW.timestamp()), "work": record(NOW, None, (98, 6), NOW.timestamp())}
+    found = {"personal": record(NOW, None, (40, 156), NOW.timestamp()), "work": record(NOW, None, (98, 6), NOW.timestamp())}
     assert accounts.pick([personal, work], found, NOW, None, {"work": 2})[0] == personal
     # With nothing left, an unused week and a barely used one score alike.
     assert accounts.usage.room(record(NOW, None, (0, 40), NOW.timestamp()), NOW.timestamp(), [], None, 67).week_runs_out_early == 40
@@ -379,18 +379,18 @@ def test_a_five_hour_window_on_course_to_run_out_sends_new_sessions_elsewhere(cl
     """Send new sessions elsewhere when the five-hour window is on course to run out."""
     personal, work = claude_accounts
     found = {
-        "personal": record(NOW, (7, 3.4), (60, 87), NOW.timestamp()),
-        "work": record(NOW, (10, 4.25), (13, 80), NOW.timestamp()),
+        "personal": record(NOW, (10, 3), (60, 90), NOW.timestamp()),
+        "work": record(NOW, (10, 4), (10, 80), NOW.timestamp()),
     }
     assert pick(found, claude_accounts)[0] == work
-    found["work"] = record(NOW, (78, 4.25), (13, 80), NOW.timestamp())
+    found["work"] = record(NOW, (80, 4), (10, 80), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == personal
     # Early in the window a little use is no pace yet: 15 % used with 3 % gone, or 25 % with 10 % gone.
     for five in ((15, 4.85), (25, 4.5)):
-        found["work"] = record(NOW, five, (13, 80), NOW.timestamp())
+        found["work"] = record(NOW, five, (10, 80), NOW.timestamp())
         assert pick(found, claude_accounts)[0] == work
     # A window on course to end below its limit keeps the account first: 60 % used with 70 % of it gone.
-    found["work"] = record(NOW, (60, 1.5), (13, 80), NOW.timestamp())
+    found["work"] = record(NOW, (60, 1.5), (10, 80), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
@@ -444,23 +444,23 @@ def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_
 
     bank()
     found = {
-        # 80 % / 100 h = 0.8 per hour against work's 68 % / 100 h = 0.68.
+        # 80 % / 100 h = 0.8 per hour against work's 70 % / 100 h = 0.7.
         "personal": record(NOW, (10, 3), (20, 100), NOW.timestamp()),
-        "work": record(NOW, (10, 3), (32, 100), NOW.timestamp()),
+        "work": record(NOW, (10, 3), (30, 100), NOW.timestamp()),
     }
     assert pick(found, claude_accounts) == (work, (
         "it holds a banked usage-limit reset that expires at 2026-01-22 16:00 UTC, so its week is used up first;"
-        " its week resets at 2026-01-23 13:00 UTC, in 100 h, with 68 % of it left, and its 5-hour window is on course"
+        " its week resets at 2026-01-23 13:00 UTC, in 100 h, with 70 % of it left, and its 5-hour window is on course"
         " for 22 %"))
     # Near the end of its week it still gets new work: reaching the limit is when the reset pays.
     found["work"] = record(NOW, (10, 3), (95, 100), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
     # Its 5-hour window on pace to fill, or a limit reached, sends new work elsewhere until it has room again.
-    for five in ((78, 4.25), (100, 3)):
-        found["work"] = record(NOW, five, (32, 100), NOW.timestamp())
+    for five in ((80, 4), (100, 3)):
+        found["work"] = record(NOW, five, (30, 100), NOW.timestamp())
         assert pick(found, claude_accounts)[0] == personal
     # A reset spent, paused, expired, without an end or one that leaves the week in place counts for nothing.
-    found["work"] = record(NOW, (10, 3), (32, 100), NOW.timestamp())
+    found["work"] = record(NOW, (10, 3), (30, 100), NOW.timestamp())
     for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-01-19T08:59:00+00:00"}, {"ends_at": None},
                   {"clears": ["five_hour"]}):
         bank(**spent)
@@ -579,7 +579,7 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
     world: World, claude_accounts: tuple[Account, Account], monkeypatch
 ) -> None:
     stop = (datetime.now(UTC) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(stop, None), SESSION_B: LimitStop(stop, None)}.get)
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(stop, None, 0), SESSION_B: LimitStop(stop, None, 0)}.get)
     answering = "33333333-3333-4333-8333-333333333333"
     world.cache.sessions = [
         make_session(SESSION_A, pid=None), on_work(make_session(SESSION_B, pid=None)),
@@ -588,12 +588,13 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
     now = datetime.now(UTC)
     later = now.timestamp() - 60
     # A session on the work account got an answer after the stop: that says nothing about the personal account.
-    monkeypatch.setattr(limits, "last_answer", lambda session_id, since: (now, True) if session_id == answering else None)
+    monkeypatch.setattr(limits, "transcript_usage", lambda session_id: Usage(
+        stop=None, answer=(now, True) if session_id == answering else None, model="claude-fable-5-2"))
     readings = {
         # Personal is still spent.
         "personal": {"rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": now.timestamp() + HOUR}},
                      "captured_at": later},
-        "work": {"rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": now.timestamp() + HOUR}},
+        "work": {"rate_limits": {"five_hour": {"used_percentage": 10, "resets_at": now.timestamp() + HOUR}},
                  "captured_at": later},
     }
     conn = db.connect(world.db_path)
@@ -888,7 +889,7 @@ def test_a_background_listing_queued_behind_a_waiting_call_does_not_list_again(
 
 def retire_work(monkeypatch: pytest.MonkeyPatch) -> None:
     """The setup file retires the work account (SPEC UI-78)."""
-    setup = replace(config.read_setup(config.SETUP_PATH), retired_accounts=("work",))
+    setup = replace(config.read_setup(config.SETUP_PATH, parts.setup_tables()), retired_accounts=("work",))
     monkeypatch.setattr(config, "setup", lambda: setup)
 
 

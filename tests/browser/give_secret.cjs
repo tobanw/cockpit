@@ -47,8 +47,8 @@ async function main() {
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
     // The fixture database's open steps are snoozed, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:secret-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Secret test", priority: "urgent" });
     const step = (await agent("POST", "/api/steps", { item_key: key, need: "secret", ask: "Give the local export preview a test key", score: 100, session_id: SESSION_B })).step;

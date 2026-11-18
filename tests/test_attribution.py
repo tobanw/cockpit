@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cockpit.attribution import LINEAR_COMMENT, refusal
+from cockpit.attribution import refusal
 
 SIGNED = "**[Claude Code]** _written and posted by Claude Code on Sam's behalf_\n\nCI is green on aaaa111."
 UNSIGNED = "CI is green on aaaa111.\n\n**[Claude Code]**"
@@ -18,14 +18,40 @@ def bash(command: str) -> dict:
     return {"tool_name": "Bash", "tool_input": {"command": command}}
 
 
-def linear(body: str) -> dict:
-    return {"tool_name": LINEAR_COMMENT, "tool_input": {"issueId": "ENG-123", "body": body}}
+def linear(tool: str, body: str) -> dict:
+    return {"tool_name": tool, "tool_input": {"issueId": "ENG-123", "body": body}}
 
 
-def test_linear_comment_needs_the_attribution_first() -> None:
-    assert refusal(linear(SIGNED)) is None
-    assert "first line" in refusal(linear(UNSIGNED))
-    assert "no text" in refusal({"tool_name": LINEAR_COMMENT, "tool_input": {"issueId": "ENG-123"}})
+@pytest.mark.parametrize("tool", ["mcp__claude_ai_Linear__save_comment", "mcp__linear__save_comment"])
+def test_linear_comment_needs_the_attribution_first(tool: str) -> None:
+    assert refusal(linear(tool, SIGNED)) is None
+    assert "first line" in refusal(linear(tool, UNSIGNED))
+    assert "no text" in refusal({"tool_name": tool, "tool_input": {"issueId": "ENG-123"}})
+
+
+@pytest.mark.parametrize("server", ["mcp__claude_ai_Slack", "mcp__slack"])
+@pytest.mark.parametrize("tool", ["slack_send_message", "slack_schedule_message", "slack_send_message_draft"])
+def test_slack_message_needs_the_attribution_first(server: str, tool: str) -> None:
+    def message(text: str) -> dict:
+        return {"tool_name": f"{server}__{tool}", "tool_input": {"channel_id": "C123", "message": text}}
+
+    assert refusal(message(SIGNED)) is None
+    assert "first line" in refusal(message(UNSIGNED))
+    assert "without text" in refusal(message(""))
+
+
+def test_slack_file_shared_to_a_channel_needs_an_attributed_comment() -> None:
+    def upload(**fields: str) -> dict:
+        return {"tool_name": "mcp__slack__slack_complete_file_upload", "tool_input": {"file_id": "F123", **fields}}
+
+    assert refusal(upload(channel_id="C123", initial_comment=SIGNED)) is None
+    assert "first line" in refusal(upload(channel_id="C123", initial_comment=UNSIGNED))
+    assert "without text" in refusal(upload(channel_id="C123"))
+    assert refusal(upload()) is None
+
+
+def test_slack_reads_pass() -> None:
+    assert refusal({"tool_name": "mcp__slack__slack_read_channel", "tool_input": {"channel_id": "C123"}}) is None
 
 
 @pytest.mark.parametrize("command", [
@@ -477,7 +503,7 @@ def test_an_ansi_c_escape_the_hook_does_not_decode_is_refused() -> None:
 
 
 def test_repository_arguments_are_checked_independently_of_body_text() -> None:
-    # the standing allow rule `gh pr comment *--repo example-org/*` matches quoted text too.
+    # An allow rule such as `gh pr comment *--repo example-org/*` matches quoted text too.
     text = shlex.quote(f"{SIGNED}\n\nExample: --repo example-org/app")
     assert refusal(bash(f"gh pr comment 10 --repo other-org/app --body {text}")) is None
     # Claude Code may match the rule against any of the call, so a post elsewhere goes in a call of its own.
@@ -511,10 +537,185 @@ def test_review_without_text_is_refused() -> None:
     assert "no text" in refusal(bash("gh pr review 10 --approve"))
 
 
+REPLY = "gh api repos/example-org/app/pulls/10/comments/20/replies"
+
+
+@pytest.mark.parametrize("command", [
+    f"{REPLY} -f body={{text}}",
+    f"{REPLY} -fbody={{text}}",
+    f"{REPLY} -f=body={{text}}",
+    f"{REPLY} --raw-field body={{text}}",
+    f"{REPLY} --raw-field=body={{text}}",
+    f"{REPLY} -F body={{text}}",
+    f"{REPLY} -Fbody={{text}}",
+    f"{REPLY} --field body={{text}}",
+    f"{REPLY} --field=body={{text}}",
+    "gh api --method POST /repos/example-org/app/issues/40/comments -f body={text}",
+    "gh api -XPOST 'repos/{{owner}}/{{repo}}/pulls/10/reviews' -f event=COMMENT -f body={text}",
+    "gh api --paginate repos/example-org/app/commits/aaaa111/comments -F body={text}",
+    "timeout 30 gh api https://api.github.com/repos/example-org/app/issues/40/comments -f body={text}",
+    # `-i=t` gives `t` to -i, which leaves the address the next word.
+    "gh api -i=t repos/example-org/app/issues/40/comments -f body={text}",
+    "gh api -if=body={text} repos/example-org/app/issues/40/comments",
+    "gh api 'repos/example-org/app/issues/40/comments#latest' -f body={text}",
+    "gh api 'repos/example-org/app/issues/40/comments?per_page=1#latest' -f body={text}",
+])
+def test_a_gh_api_post_needs_the_attribution_first(command: str) -> None:
+    assert refusal(bash(command.format(text=shlex.quote(SIGNED)))) is None
+    assert "first line" in refusal(bash(command.format(text=shlex.quote(UNSIGNED))))
+
+
+@pytest.mark.parametrize("command", [
+    "gh api repos/example-org/app/issues/comments/42 -X PATCH -f body={text}",
+    "gh api repos/example-org/app/pulls/comments/42 --method=patch -f body={text}",
+    "gh api repos/example-org/app/comments/42 -X PATCH -f body={text}",
+    "gh api repos/example-org/app/pulls/1/reviews/9 -X PUT -f body={text}",
+    "gh api repos/example-org/app/pulls/1/reviews/9/events -f event=COMMENT -f body={text}",
+    "gh api gists/abc123/comments/42 -X PATCH -f body={text}",
+    "gh api repos/example-org/app/discussions/3/comments/42 -X PATCH -f body={text}",
+    "gh api 'repos/example-org/app/issues/comments/42/' -X PATCH -f body={text}",
+])
+def test_a_gh_api_edit_of_a_comment_or_review_needs_the_attribution_first(command: str) -> None:
+    assert refusal(bash(command.format(text=shlex.quote(SIGNED)))) is None
+    assert "first line" in refusal(bash(command.format(text=shlex.quote(UNSIGNED))))
+
+
+@pytest.mark.parametrize("command", [
+    "gh api repos/example-org/app/issues/comments/42",
+    "gh api repos/example-org/app/pulls/comments/42 --jq .body",
+    "gh api repos/example-org/app/pulls/1/reviews/9 -X GET",
+    "gh api gists/abc123/comments/42",
+    "gh api repos/example-org/app/issues/comments/42 -X DELETE",
+    "gh api repos/example-org/app/issues/comments/42/reactions -f content=+1",
+])
+def test_reading_or_deleting_one_comment_passes(command: str) -> None:
+    assert refusal(bash(command)) is None
+
+
+@pytest.mark.parametrize("mutation", [
+    "mutation($id: ID!, $body: String!) { updateIssueComment(input: {id: $id, body: $body}) { issueComment { id } } }",
+    "mutation($id: ID!, $body: String!) { updatePullRequestReviewComment(input: {pullRequestReviewCommentId: $id,"
+    " body: $body}) { pullRequestReviewComment { id } } }",
+    "mutation($id: ID!, $body: String!) { updatePullRequestReview(input: {pullRequestReviewId: $id, body: $body})"
+    " { pullRequestReview { id } } }",
+])
+def test_a_graphql_edit_of_a_comment_or_review_needs_the_attribution_first(mutation: str) -> None:
+    call = f"gh api graphql -f query={shlex.quote(mutation)} -f id=IC_1"
+    assert refusal(bash(f"{call} -f body={shlex.quote(SIGNED)}")) is None
+    assert "first line" in refusal(bash(f"{call} -f body={shlex.quote(UNSIGNED)}"))
+    assert "no text" in refusal(bash(call))
+    # Text inside an input object is none the hook reads.
+    whole = "mutation($input: UpdateIssueCommentInput!) { updateIssueComment(input: $input) { issueComment { id } } }"
+    fields = f"-f 'input[id]=IC_1' -f {shlex.quote('input[body]=' + UNSIGNED)}"
+    assert "no text" in refusal(bash(f"gh api graphql -f query={shlex.quote(whole)} {fields}"))
+
+
+def test_a_gh_api_post_reads_its_text_from_a_file_stdin_or_its_input(tmp_path: Path) -> None:
+    signed, unsigned = tmp_path / "signed.md", tmp_path / "unsigned.md"
+    signed.write_text(SIGNED)
+    unsigned.write_text(UNSIGNED)
+    assert refusal(bash(f"{REPLY} -F body=@{signed}")) is None
+    assert "first line" in refusal(bash(f"{REPLY} -F body=@{unsigned}"))
+    assert refusal(bash(f"{REPLY} -F body=@- < {signed}")) is None
+    assert refusal(bash(f"{REPLY} -F body=@- <<'EOF'\n{SIGNED}\nEOF")) is None
+    # -f sends `@FILE` as it is written.
+    assert "first line" in refusal(bash(f"{REPLY} -f body=@{signed}"))
+    # --input's JSON holds the text in its body field; JSON writes a newline as `\n`, so the file's first line holds
+    # all of it.
+    review = "gh api repos/example-org/app/pulls/10/reviews"
+    signed_json, unsigned_json = tmp_path / "signed.json", tmp_path / "unsigned.json"
+    signed_json.write_text(json.dumps({"body": SIGNED, "event": "COMMENT"}))
+    unsigned_json.write_text(json.dumps({"body": UNSIGNED, "event": "COMMENT"}))
+    assert refusal(bash(f"{review} --input {signed_json}")) is None
+    assert refusal(bash(f"{review} --input={signed_json}")) is None
+    assert "first line" in refusal(bash(f"{review} --input {unsigned_json}"))
+    assert refusal(bash(f"{review} --input - <<'EOF'\n{json.dumps({'body': SIGNED})}\nEOF")) is None
+    # bash changes an unquoted heredoc's backslashes, and with them where the JSON's text starts a line.
+    assert "no text" in refusal(bash(f"{review} --input - <<EOF\n{json.dumps({'body': SIGNED})}\nEOF"))
+    assert "no text" in refusal(bash(f"{review} -f event=APPROVE"))
+    assert "gives its text 2 times" in refusal(bash(f"{review} --input {signed_json} -f body=Unsigned"))
+
+
+def test_a_graphql_mutation_that_posts_text_needs_the_attribution_first(tmp_path: Path) -> None:
+    reply = (
+        "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input:"
+        " {pullRequestReviewThreadId: $thread, body: $body}) { comment { id } } }"
+    )
+    call = f"gh api graphql -f query={shlex.quote(reply)} -f thread=PRRT_1"
+    assert refusal(bash(f"{call} -f body={shlex.quote(SIGNED)}")) is None
+    assert "first line" in refusal(bash(f"{call} -f body={shlex.quote(UNSIGNED)}"))
+    assert "first line" in refusal(bash(f"{call} --raw-field=body={shlex.quote(UNSIGNED)}"))
+    assert "no text" in refusal(bash(call))
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps({"query": reply, "variables": {"thread": "PRRT_1", "body": SIGNED}}))
+    assert refusal(bash(f"gh api graphql --input {request}")) is None
+    request.write_text(json.dumps({"query": reply, "variables": {"thread": "PRRT_1", "body": UNSIGNED}}))
+    assert "first line" in refusal(bash(f"gh api graphql --input {request}"))
+    # Text written in the query is none the hook reads, nor is text inside an input object or a `body` argument that
+    # takes anything but $body.
+    inline = 'mutation { addComment(input: {subjectId: "I_1", body: "Done."}) { clientMutationId } }'
+    assert "no text" in refusal(bash(f"gh api graphql -f query={shlex.quote(inline)}"))
+    whole = "mutation($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }"
+    fields = f"-f 'input[subjectId]=I_1' -f {shlex.quote('input[body]=' + UNSIGNED)}"
+    assert "no text" in refusal(bash(f"gh api graphql -f query={shlex.quote(whole)} {fields}"))
+    other = (
+        'mutation($body: String!) { addComment(input: {subjectId: "I_1", body: "Done.", clientMutationId: $body})'
+        " { clientMutationId } }"
+    )
+    assert "no text" in refusal(bash(f"gh api graphql -f query={shlex.quote(other)} -f body={shlex.quote(SIGNED)}"))
+    request.write_text(json.dumps({"query": other, "variables": {"body": SIGNED}}))
+    assert "no text" in refusal(bash(f"gh api graphql --input {request}"))
+    # A mutation that posts no text passes, as does a query.
+    resolve = 'mutation { resolveReviewThread(input: {threadId: "PRRT_1"}) { thread { isResolved } } }'
+    assert refusal(bash(f"gh api graphql -f query={shlex.quote(resolve)}")) is None
+    read = 'query { node(id: "PR_1") { ... on PullRequest { comments(first: 5) { nodes { body } } } } }'
+    assert refusal(bash(f"gh api graphql -F query={shlex.quote(read)}")) is None
+
+
+def test_a_graphql_query_in_a_file_is_read_from_the_file(tmp_path: Path) -> None:
+    reply = (
+        "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input:"
+        " {pullRequestReviewThreadId: $thread, body: $body}) { comment { id } } }"
+    )
+    read = 'query { node(id: "PR_1") { ... on PullRequest { comments(first: 5) { nodes { body } } } } }'
+    query, request = tmp_path / "query.graphql", tmp_path / "request.json"
+    # A query the hook cannot read may post.
+    assert "no text" in refusal(bash(f"gh api graphql -F query=@{query}"))
+    assert "no text" in refusal(bash(f"gh api graphql --input {request}"))
+    query.write_text(read)
+    request.write_text(json.dumps({"query": read, "variables": {}}))
+    assert refusal(bash(f"gh api graphql -F query=@{query}")) is None
+    assert refusal(bash(f"gh api graphql --input {request}")) is None
+    assert refusal(bash(f"gh api graphql -F query=@- <<'EOF'\n{read}\nEOF")) is None
+    # -f sends `@FILE` as it is written, which is no mutation.
+    assert refusal(bash(f"gh api graphql -f query=@{query}")) is None
+    query.write_text(reply)
+    call = f"gh api graphql -F query=@{query} -f thread=PRRT_1"
+    assert refusal(bash(f"{call} -f body={shlex.quote(SIGNED)}")) is None
+    assert "first line" in refusal(bash(f"{call} -f body={shlex.quote(UNSIGNED)}"))
+    assert "no text" in refusal(bash(call))
+    # bash changes the `$`s of an unquoted heredoc, and with them the query.
+    assert "no text" in refusal(bash(f"gh api graphql -F query=@- -f body={shlex.quote(SIGNED)} <<EOF\n{reply}\nEOF"))
+
+
+def test_a_gh_api_post_in_a_shape_the_hook_cannot_follow_is_refused() -> None:
+    expanded = f"{REPLY} -F body=@- <<EOF\nFixed in $(git rev-parse HEAD).\nEOF"
+    assert "cannot split" in refusal(bash(expanded))
+    assert "runs under xargs" in refusal(bash(
+        "gh pr list --json number -q '.[].number' | xargs -I{} gh api repos/example-org/app/issues/{}/comments -f body=hi"
+    ))
+    assert refusal(bash("cat <<EOF\n$(date)\nEOF\ngh api repos/example-org/app/pulls/10/comments --jq '.[].body'")) is None
+
+
 @pytest.mark.parametrize("command", [
     "gh pr view 10 --comments",
     "gh pr checks 10",
     "gh pr comment 10 --delete-last --yes",
+    "gh api repos/example-org/app/pulls/10/comments --jq '.[].body'",
+    "gh api repos/example-org/app/issues/40/comments -X GET -f per_page=100",
+    "gh api --method=get repos/example-org/app/pulls/10/reviews -F per_page=100",
+    "gh api repos/example-org/app/pulls/10/comments --paginate --slurp",
+    "gh api -X PATCH repos/example-org/app/pulls/10 -f title='Fix the hook'",
     "git commit -m \"Explain why gh pr comment needs the attribution\"",
     "grep -n 'gh pr comment' SKILL.md",
 ])

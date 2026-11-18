@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, config, db, delivery, projects, store
+from cockpit import cli, config, db, delivery, projects, store, wakes
 from tests.conftest import ORIGIN, SESSION_B, World
 from tests.test_cli import route_cli_to
 from tests.test_db import database_at
@@ -294,3 +294,123 @@ def test_projects_stay_a_few_broad_areas(world: World) -> None:
     merged = agent(world).post("/api/projects/area-1/merge", json={"into": "area-0"}, headers=world.agent("projects"))
     assert merged.status_code == 200, merged.text
     assert put_project(world, name="one-more")["name"] == "one-more"
+
+
+def nested_checkout(world: World) -> Path:
+    """A git checkout one folder deeper than the others, as a project inside a group folder is."""
+    place = world.checkout.parent / "shop" / "site"
+    (place / ".git").mkdir(parents=True)
+    return place
+
+
+def test_a_projects_checkout_is_a_git_checkout_inside_the_checkouts_folder(world: World, tmp_path: Path) -> None:
+    """SESSION-24: a project's checkout may sit one folder deeper inside the checkouts folder; its sessions start there."""
+    place = nested_checkout(world)
+    (world.checkout.parent / "notes").mkdir()
+    (tmp_path / "outside" / ".git").mkdir(parents=True)
+    for checkout, refused in (
+        ("shop/site", "is an absolute path"),
+        (str(tmp_path / "outside"), "inside"),
+        (str(world.checkout.parent), "inside"),
+        (f"{world.checkout.parent}/app/../../outside", "inside"),
+        (str(world.checkout.parent / "notes"), "has no .git"),
+        (str(world.checkout.parent / "missing"), "has no .git"),
+    ):
+        response = agent(world).put(
+            "/api/projects", json={"name": "Shop site", "checkout": checkout}, headers=world.agent("projects")
+        )
+        assert response.status_code == 400, checkout
+        assert refused in response.json()["detail"], checkout
+    assert put_project(world, name="Shop site", checkout=f"{place}/")["checkout"] == str(place)
+    # A put without it keeps it; null clears it.
+    assert put_project(world, name="Shop site", about="Storefront")["checkout"] == str(place)
+    assert put_project(world, name="Shop site", checkout=None)["checkout"] is None
+
+
+def test_a_new_session_may_start_in_a_projects_checkout(world: World) -> None:
+    place = nested_checkout(world)
+    refused = world.client.post(
+        "/api/messages", json={"text": "pitch it", "target": {"new_cwd": str(place)}}, headers=world.user()
+    )
+    assert refused.status_code == 400
+    put_project(world, name="Shop site", checkout=str(place))
+    assert str(place) in world.client.get("/api/state").json()["checkouts"]
+    sent = world.client.post(
+        "/api/messages", json={"text": "pitch it", "target": {"new_cwd": str(place)}}, headers=world.user()
+    )
+    assert sent.status_code == 200, sent.text
+
+
+def test_a_projects_checkout_gone_from_disk_leaves_the_list_with_an_error(world: World, caplog) -> None:
+    place = nested_checkout(world)
+    put_project(world, name="Shop site", checkout=str(place))
+    (place / ".git").rmdir()
+    conn = db.connect(world.db_path)
+    try:
+        assert str(place) not in store.checkouts(conn, world.checkout.parent)
+    finally:
+        conn.close()
+    assert "is no git checkout any more" in caplog.text
+
+
+def test_a_projects_checkout_outside_a_moved_checkouts_folder_leaves_the_list_with_an_error(
+    world: World, tmp_path: Path, caplog
+) -> None:
+    place = nested_checkout(world)
+    put_project(world, name="Shop site", checkout=str(place))
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    conn = db.connect(world.db_path)
+    try:
+        assert store.checkouts(conn, moved) == [str(moved)]
+    finally:
+        conn.close()
+    assert "is outside" in caplog.text
+
+
+def test_a_projects_checkout_that_became_a_symlink_loop_leaves_the_list_with_an_error(world: World, caplog) -> None:
+    place = nested_checkout(world)
+    put_project(world, name="Shop site", checkout=str(place))
+    (place / ".git").rmdir()
+    place.rmdir()
+    place.symlink_to(place)
+    conn = db.connect(world.db_path)
+    try:
+        assert str(place) not in store.checkouts(conn, world.checkout.parent)
+    finally:
+        conn.close()
+    assert "failed" in caplog.text
+
+
+def test_a_deeper_checkout_named_like_another_project_serves_only_its_own(world: World) -> None:
+    """A project's checkout ~/dev/z/app must not take wake-ups for project app from ~/dev/app."""
+    deeper = world.checkout.parent / "z" / world.checkout.name
+    (deeper / ".git").mkdir(parents=True)
+    put_project(world, name="Shop site", checkout=str(deeper))
+    item = {"key": "note:idea", "project": world.checkout.name, "links": []}
+    conn = db.connect(world.db_path)
+    try:
+        assert wakes._checkout(conn, item, {}, world.checkout.parent) == str(world.checkout)
+    finally:
+        conn.close()
+
+
+def test_a_wake_up_without_a_session_starts_in_the_projects_checkout(world: World) -> None:
+    place = nested_checkout(world)
+    put_project(world, name="Shop site", checkout=str(place))
+    item = {"key": "note:idea", "project": "Shop site", "links": []}
+    conn = db.connect(world.db_path)
+    try:
+        assert wakes._checkout(conn, item, {}, world.checkout.parent) == str(place)
+        assert wakes._checkout(conn, item | {"project": "app"}, {}, world.checkout.parent) == str(world.checkout)
+    finally:
+        conn.close()
+
+
+def test_the_cli_shows_a_projects_checkout(world: World, monkeypatch, capsys) -> None:
+    place = nested_checkout(world)
+    route_cli_to(world, monkeypatch)
+    put_project(world, name="Shop site", about="Storefront", checkout=str(place))
+    capsys.readouterr()
+    assert cli.main(["project", "list"]) == 0
+    assert f"Shop site: 0 open, no logo yet\n  Storefront\n  new sessions start in {place}\n" in capsys.readouterr().out

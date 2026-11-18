@@ -32,7 +32,6 @@ log = logging.getLogger(__name__)
 
 ACTOR = "cockpit"
 NEED = store.MOVE_NEED
-PRIORITIES = ("urgent", "high")
 # Room another account must have for a recommendation: no window at its limit, and at most this share used.
 ROOM = {"seven_day": 70, "five_hour": 80}
 # A message of the user's sent this long before the stop counts as the one the stopped turn worked on (_body).
@@ -259,7 +258,7 @@ def _body(
 ) -> str:
     """What waits on the stopped session, when it goes on by itself, and what Move costs, in words."""
     until = f" until {stop.resets:%a %H:%M} UTC" if stop.resets else ""
-    first = f"The session working on this item is stopped: the {session.account} account is at its usage limit{until}."
+    first = f"This item's session is stopped: the {session.account} account is at its usage limit{until}."
     message = conn.execute(
         "SELECT created_at, step_ask FROM messages WHERE session_id = ? AND author = 'user' AND state = 'sent'"
         " AND created_at >= ?"
@@ -267,16 +266,15 @@ def _body(
         (session.session_id, (stop.at - TURN).strftime("%Y-%m-%dT%H:%M:%SZ")),
     ).fetchone()
     if message is not None:
-        on = f' on "{message["step_ask"]}"' if message["step_ask"] else ""
+        on = f' on "{store._clip(message["step_ask"], 70)}"' if message["step_ask"] else ""
         first += f" It stopped while working on your message of {message['created_at'][11:16]} UTC{on}."
     week = usage.room(readings.get(account), now.timestamp(), [], None, 0).week_used
     return "\n\n".join([
         first,
-        f"Left alone, it goes on by itself once the {session.account} account has room again.",
-        f"**Yes, move it** continues it now on the {account} account, whose week is {week:.0f} % used. Its first turn"
-        " there costs more of that account's usage, as the conversation's cache stays on the old account. **No, let it"
-        " wait** closes this step.",
-    ])[: store.TEXT_LIMITS["body"]]
+        f"**Yes, move it** continues it now on the {account} account, whose week is {week:.0f} % used; its first turn"
+        " there costs more, as the cache stays behind. **No, let it wait** closes this step, and the session goes on"
+        " by itself once its account has room.",
+    ])
 
 
 def _put(

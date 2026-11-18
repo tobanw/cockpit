@@ -1,7 +1,6 @@
 "use strict";
 
-// The Usage page (SPEC SESSION-9 to SESSION-16). It leads with the weekly meters: each Claude account's share of
-// its weekly limit and each Codex account's, as they last reported them, then a graph of Claude use, Codex use and steps done on
+// The Usage page (SPEC SESSION-9 to SESSION-16) shows weekly limits, then a graph of Claude use, Codex use and steps done on
 // each of the last 30 days. Below come the period's core numbers, counted from the Claude Code transcripts on the
 // host (spend.py) and Codex's own session files (codex.py): Claude's total, the cost of cache misses, the share of
 // input read from the cache and Codex's total as tiles, the cost by kind of token, where the use went (sessions,
@@ -22,6 +21,13 @@ const WEEK_MS = 7 * 86400e3;
 const TOP_ROWS = 25;
 // The rows of a ranked list.
 const RANK_ROWS = 6;
+// Reuse formatters across the many figures in the charts, hovers and tables.
+const FIXED_NUMBERS = [0, 1, 2].map((digits) => new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: digits, maximumFractionDigits: digits,
+}));
+const SHORT_NUMBERS = [0, 1, 2].map((digits) => new Intl.NumberFormat("en-US", { maximumFractionDigits: digits }));
+const DAY_NAME = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+const DAY_TICK = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 // Token kinds in the order a call uses them, with what each one is.
 const KINDS = [
   ["fresh", "Uncached input", "Input charged at full price"],
@@ -77,30 +83,17 @@ const ui = {
   // `period` is the one the buttons chose; `shownPeriod` the one `data` covers, whose words label it until the
   // chosen period's data is in.
   period: periodFromUrl(), shownPeriod: null, measure: measureChosen(), data: null, loads: 0,
+  // Why the last choice of the account for new sessions did not save, in words; null once one saved.
+  preferFailed: null,
   // Whether the load line runs for a period switch; the latest load ends it.
   lineOn: false,
+  tablesDirty: true,
   sort: { models: "value", origins: "value", session_kinds: "value", sessions: "value", skills: "value" },
   all: { models: false, origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false },
   // The rows whose breakdown is open, and the day whose figures show under the charts; a poll's redraw keeps them.
   opened: new Set(), day: null,
 };
 let timer = null;
-
-function h(tag, props, ...children) {
-  const el = document.createElement(tag);
-  for (const [name, value] of Object.entries(props || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (name === "class") el.className = value;
-    else if (name === "text") el.textContent = value;
-    else if (name.startsWith("on")) el.addEventListener(name.slice(2), value);
-    else el.setAttribute(name, value === true ? "" : String(value));
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return el;
-}
 
 async function api(path) {
   const { response, data } = await readThroughRestart(path, { credentials: "same-origin" });
@@ -133,21 +126,16 @@ function fill(id, ...children) {
   document.getElementById(id).replaceChildren(...children.flat().filter(Boolean));
 }
 
-// A section's heading, as on the Cockpit page, with a line on how to read the section beside it.
-function head(id, title, hint) {
-  return h("div", { class: "section-head" }, h("h2", { id, text: title }), hint && h("span", { class: "hint", text: hint }));
-}
-
 // $6,349 / $138 / $4.20 / $0.02: cents only where they matter.
 function dollars(usd) {
   const digits = usd < 10 ? 2 : 0;
-  return `$${usd.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  return `$${FIXED_NUMBERS[digits].format(usd)}`;
 }
 
 // 276 % / 4.3 % / 0.04 %.
 function percent(value) {
   const digits = value < 1 ? 2 : value < 10 ? 1 : 0;
-  return `${value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} %`;
+  return `${FIXED_NUMBERS[digits].format(value)} %`;
 }
 
 // A meter's share as it reported it: whole percents as 4 %, a fraction as percent() writes it.
@@ -160,28 +148,10 @@ function tokens(count) {
   for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "k"]]) {
     if (count >= size) {
       const value = count / size;
-      return `${value.toLocaleString("en-US", { maximumFractionDigits: value < 100 ? 1 : 0 })} ${unit}`;
+      return `${SHORT_NUMBERS[value < 100 ? 1 : 0].format(value)} ${unit}`;
     }
   }
   return String(count);
-}
-
-function moment(iso) {
-  return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function clock(iso) {
-  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-// How long until a time: "45 min", "4 h 12 min", "3 d 22 h".
-function countdown(iso) {
-  const minutes = Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 60000));
-  if (minutes < 60) return `${minutes} min`;
-  const [big, small, unit] = minutes < 1440
-    ? [`${Math.floor(minutes / 60)} h`, minutes % 60, "min"]
-    : [`${Math.floor(minutes / 1440)} d`, Math.floor((minutes % 1440) / 60), "h"];
-  return small ? `${big} ${small} ${unit}` : big;
 }
 
 // List-price dollars in the measure the user picked.
@@ -243,13 +213,12 @@ const SHARE_COLUMNS = [
 ];
 
 // One weekly meter: the share used, a bar filled to it with a tick where the clock is, coloured by pace as in the
-// header (usage.py pace), and when it resets. `used` is the figure the account reports; the bar shows `fill`, its
-// share of all the account's room (SPEC UI-76).
-function meter({ name, plan, used, fill: filled, elapsed, pace, line, title }) {
+// header (usage.py pace), and when it resets. `used` is the figure the account reports, which the bar fills to.
+function meter({ name, plan, used, elapsed, pace, line, title }) {
   const bar = h("span", { class: "meter-bar", "aria-hidden": "true" });
   if (used !== null) {
     const fill = h("span", { class: "meter-used" });
-    fill.style.width = `${Math.min(100, filled)}%`;
+    fill.style.width = `${Math.min(100, used)}%`;
     const tick = h("span", { class: "meter-tick" });
     tick.style.left = `${elapsed}%`;
     bar.append(fill, tick);
@@ -261,24 +230,42 @@ function meter({ name, plan, used, fill: filled, elapsed, pace, line, title }) {
     h("span", { class: "meter-line", text: line }));
 }
 
-// Several accounts' meters added up. Each account allows 100 % a week and each banked reset 100 % more.
-function sumMeter(name, used, count, banked) {
+// Several accounts' meters added up. Each account allows 100 % a week.
+function sumMeter(name, used, count) {
   return h("div", {
     class: "meter sum",
   },
     h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: name })),
     h("span", { class: "spend-figure", text: meterPercent(used) }),
-    h("span", { class: "meter-line", text: `of ${(count + banked) * 100} % for ${count} accounts${banked ? ` and ${banked === 1 ? "1 banked reset" : `${banked} banked resets`}` : ""}` }));
+    h("span", { class: "meter-line", text: `of ${count * 100} % for ${count} accounts` }));
 }
 
 function weekLine(week) {
   if (week.used === null) return "No use since its week reset";
   const gone = week.counted_until ? `${week.elapsed} % of the time until ${moment(week.counted_until)} gone` : `${week.elapsed} % of its week gone`;
-  const room = week.banked ? `with ${week.banked === 1 ? "1 banked reset" : `${week.banked} banked resets`}, ${week.room_used} % of all its room · ` : "";
-  return `${room}${gone} · resets ${moment(week.resets_at)}, in ${countdown(week.resets_at)}`;
+  return `${gone} · resets ${moment(week.resets_at)}, in ${countdown(week.resets_at)}`;
 }
 
+// A Claude account's weekly limit that counts one model's use alone (usage.py model_week), beside its week for all models.
+function modelMeter(account, week) {
+  return meter({
+    name: `${week.model} · ${account.email}`, plan: "", used: week.used, elapsed: week.elapsed, pace: week.pace,
+    line: week.used === null ? `No ${week.model} use reported since it reset` : weekLine(week),
+    title: `The weekly limit that counts ${week.model}'s use alone\nReported ${moment(account.captured_at)}`,
+  });
+}
+
+// A part of this install (window.cockpitUsagePart) may draw limits in place of the machine's own: while its
+// ownsLimits() says so, they hide. It calls redrawLimits when that answer changes.
+function redrawLimits() {
+  if (ui.data) renderLimits(ui.data);
+}
+
+// The machine's own accounts.
 function renderLimits(data) {
+  const part = document.getElementById("spend-limits");
+  part.hidden = Boolean(window.cockpitUsagePart?.ownsLimits());
+  if (part.hidden) return;
   const { accounts, error } = data.limits;
   const weeks = accounts.map((account) => ({ account, week: account.windows.find((window) => window.key === "seven_day") }));
   const known = weeks.filter(({ week }) => week.used !== null);
@@ -287,23 +274,23 @@ function renderLimits(data) {
   const codexSum = codex.reduce((total, { week }) => total + (week && week.used !== null ? week.used : 0), 0);
   // Claude's accounts on one row and Codex's on the next, each with its sum first.
   const claudeCards = [
-    accounts.length > 1 && sumMeter("Claude, all accounts", sum, accounts.length, known.reduce((total, { week }) => total + week.banked, 0)),
-    ...weeks.map(({ account, week }) => meter({
-      name: account.email, plan: account.plan, used: week.used, fill: week.room_used, elapsed: week.elapsed, pace: week.pace,
+    accounts.length > 1 && sumMeter("Claude, all accounts", sum, accounts.length),
+    ...weeks.flatMap(({ account, week }) => [meter({
+      name: account.email, plan: account.plan, used: week.used, elapsed: week.elapsed, pace: week.pace,
       line: weekLine(week),
-      title: `Reported ${moment(account.captured_at)}`,
-    })),
+      title: account.model_weeks.length ? `The weekly limit all models share\nReported ${moment(account.captured_at)}` : `Reported ${moment(account.captured_at)}`,
+    }), ...account.model_weeks.map((modelWeek) => modelMeter(account, modelWeek))]),
   ];
   const codexCards = [
-    codex.length > 1 && sumMeter("Codex, all accounts", codexSum, codex.length, codex.reduce((total, { week }) => total + (week ? week.banked : 0), 0)),
+    codex.length > 1 && sumMeter("Codex, all accounts", codexSum, codex.length),
     ...codex.map(({ email, folder, week }) => week
       ? meter({
-          name: `Codex · ${email || folder}`, plan: week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`, used: week.used, fill: week.room_used,
+          name: `Codex · ${email || folder}`, plan: week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`, used: week.used,
           elapsed: week.elapsed, pace: week.pace, line: weekLine(week),
           title: `Codex's own weekly limit\nReported ${moment(week.captured_at)}`,
         })
       : meter({
-          name: `Codex · ${email || folder}`, plan: "", used: null, fill: null, elapsed: null, pace: null,
+          name: `Codex · ${email || folder}`, plan: "", used: null, elapsed: null, pace: null,
           line: "Not reported yet", title: `Codex's own weekly limit\nNo Codex session has read it yet`,
         })),
   ];
@@ -379,9 +366,11 @@ async function sendPreference(account, minutes) {
     if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
   } catch (error) {
     logError("choosing the account for new sessions", error);
-    document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `The choice did not save: ${error.message}` }));
+    ui.preferFailed = error.message;
+    render();
     return;
   }
+  ui.preferFailed = null;
   load();
 }
 
@@ -427,7 +416,7 @@ function available(data) {
 }
 
 // The total's label. In the share of a week it says what the accounts allowed, so the share reads against it:
-// 246 % of the 400 % two accounts allowed in 7 days with two resets in them.
+// 250 % of the 400 % two accounts allowed in 7 days with two resets in them.
 function totalLabel(data) {
   const allowed = ui.measure === "week" && available(data)?.toLocaleString("en-US");
   if (!allowed) return MEASURES[ui.measure].words;
@@ -547,6 +536,7 @@ function openTable(id) {
   const more = document.getElementById("spend-more");
   more.classList.add("at-once");
   more.open = true;
+  renderTables();
   document.getElementById(id).scrollIntoView({ block: "start" });
   more.classList.remove("at-once");
 }
@@ -667,7 +657,7 @@ function renderDaily(data) {
           bar.style.height = `${(valueOf(day) / top) * 100}%`;
           const column = h("button", {
             type: "button", class: at === days.length - 1 ? "daily-day today" : "daily-day", "data-day": at, "data-focus": `${kind}:${at}`,
-            "aria-label": day.start.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }),
+            "aria-label": DAY_NAME.format(day.start),
             "aria-pressed": String(day === chosen), onpointerenter: () => light(at), onclick: () => choose(day),
           }, bar);
           columns.push(column);
@@ -683,7 +673,7 @@ function renderDaily(data) {
       chart("steps", "Steps done", (day) => day.done, (at) => (Number.isInteger(at) ? String(at) : "")),
       h("div", { class: "daily-dates", "aria-hidden": "true" }, days.flatMap((day, at) => {
         if (day.start.getDay() !== 1) return [];
-        const label = h("span", { class: at > days.length - 5 ? "end" : null, text: day.start.toLocaleDateString(undefined, { day: "numeric", month: "short" }) });
+        const label = h("span", { class: at > days.length - 5 ? "end" : null, text: DAY_TICK.format(day.start) });
         label.style.setProperty("--at", String(at));
         label.style.setProperty("--days", String(days.length));
         return [label];
@@ -696,7 +686,7 @@ function dayTitle(day) {
   const { use, codex, done, dismissed } = day;
   const today = day.start.toDateString() === new Date().toDateString();
   return [
-    `${day.start.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}${today ? ", so far" : ""}`,
+    `${DAY_NAME.format(day.start)}${today ? ", so far" : ""}`,
     use ? `Claude: ${percent(use.week_percent)} of a week, ${dollars(use.usd)} at API list prices` : "No Claude use",
     codex ? `Codex: ${percent(codex)} of its own week` : "No Codex use",
     `Steps done: ${done}; dismissed: ${dismissed}`,
@@ -714,7 +704,7 @@ function niceTop(value) {
 
 // An axis figure: 2,000 / 25 / 2.5 / 0.25.
 function axisFigure(value) {
-  return value.toLocaleString("en-US", { maximumFractionDigits: value < 1 ? 2 : value < 10 ? 1 : 0 });
+  return SHORT_NUMBERS[value < 1 ? 2 : value < 10 ? 1 : 0].format(value);
 }
 
 // A sortable table of rows that carry `use`; `label` heads the name column, `lead` gives a row's name cell,
@@ -937,7 +927,7 @@ function renderCodex(data) {
 
 // One line: the period the figures cover and when they were read; how they are counted is under the figures.
 function lede(data) {
-  const updated = `Updated ${clock(data.ready_at)}.`;
+  const updated = `Updated ${clock(data.ready_at)}.${data.refreshing ? " Updating usage from session files…" : ""}`;
   if (ui.shownPeriod === "week") return `This week, since ${moment(data.since)}. ${updated}`;
   return `The last ${PERIOD_WORDS[ui.shownPeriod]}, since ${moment(data.since)}. ${updated}`;
 }
@@ -966,6 +956,21 @@ function draw() {
   renderTotals(data);
   renderWhere(data);
   renderMisses(data);
+  ui.tablesDirty = true;
+  if (document.getElementById("spend-more").open) renderTables();
+  fill("spend-method",
+    `Claude Code's and Codex's calls, read from their session files on the host; this week begins when the earlier of the Claude accounts' current weeks began. `
+    + `List prices per million tokens on Opus 5.5: $4 input, $20 output, $0.20 for a cache read. `
+    + `The weekly share is an estimate using ${dollars(data.week_list_usd)} of list-price use as its reference budget. A turn runs from one prompt to the next; a subagent's calls count in the turn it started in, `
+    + `and so does the work after a background command or subagent finished and woke the session.`);
+  showBanners(data.unpriced_models.length > 0
+    && `The totals on this page leave out calls to ${data.unpriced_models.join(", ")}, because Cockpit does not know that model's price yet.`);
+}
+
+// Build the detailed tables when opened, using the latest data and display choices.
+function renderTables() {
+  if (!ui.data || !ui.tablesDirty) return;
+  const data = ui.data;
   renderModels(data);
   renderSessions(data);
   renderSkills(data);
@@ -973,15 +978,17 @@ function draw() {
   renderSessionKinds(data);
   renderTop(data);
   renderCodex(data);
-  fill("spend-method",
-    `Claude Code's and Codex's calls, read from their session files on the host; this week begins when the earlier of the Claude accounts' current weeks began. `
-    + `List prices per million tokens on Opus 5.5: $4 input, $20 output, $0.20 for a cache read. `
-    + `The weekly share is an estimate using ${dollars(data.week_list_usd)} of list-price use as its reference budget. A turn runs from one prompt to the next; a subagent's calls count in the turn it started in, `
-    + `and so does the work after a background command or subagent finished and woke the session.`);
-  const banner = data.unpriced_models.length
-    ? h("div", { class: "banner fail", text: `Calls to ${data.unpriced_models.join(", ")} are left out: Cockpit has no price for them.` })
-    : null;
-  document.getElementById("banner").replaceChildren(...[banner].filter(Boolean));
+  ui.tablesDirty = false;
+}
+
+document.getElementById("spend-more").addEventListener("toggle", (event) => {
+  if (event.currentTarget.open) renderTables();
+});
+
+// The page's red lines: an account choice that did not save, until one saves, then the line given, if any.
+function showBanners(line) {
+  const lines = [ui.preferFailed && `The choice did not save: ${ui.preferFailed}`, line];
+  document.getElementById("banner").replaceChildren(...lines.filter(Boolean).map((text) => h("div", { class: "banner fail", text })));
 }
 
 // A load started after this one (the user picked another period) wins: this one's answer and its next poll drop.
@@ -1012,6 +1019,7 @@ async function load() {
       ui.data = data;
       ui.shownPeriod = period;
       render();
+      if (data.refreshing) wait = COUNTING_MS;
     } else {
       fill("spend-lede", "Reading the session transcripts. Cockpit does this once after it starts, in about half a minute.");
       wait = COUNTING_MS;
@@ -1020,8 +1028,9 @@ async function load() {
     if (mine !== ui.loads) return;
     logError("loading usage", error);
     done();
-    Loading.failed(layout);
-    document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `Usage did not load: ${error.message}` }));
+    // A part's sections (class usage-part) load on their own.
+    for (const part of layout.querySelectorAll(":scope > :not(.usage-part)")) Loading.failed(part);
+    showBanners(`Usage did not load: ${error.message}`);
   }
   timer = setTimeout(load, wait);
 }
@@ -1049,4 +1058,5 @@ for (const button of document.querySelectorAll(".spend-measures button")) {
   });
 }
 render();
+window.cockpitUsagePart?.start();
 load();

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import socket
 import sqlite3
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,13 +17,16 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, config, db, delivery, store
+from cockpit import cli, config, db, delivery, sessions, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
-from tests.test_api import put_item, put_step, run_sql
+from tests.test_api import add_item, put_item, put_step, run_sql
 
 
-def listen(path: Path) -> tuple[socket.socket, list[bytes]]:
+@contextmanager
+def listen(path: Path) -> Iterator[list[bytes]]:
+    """A session's socket at `path` for the block. The list holds what the first connection sent once the block has
+    ended: the sender is done as soon as it has written, so the block's end waits for the reading thread."""
     path.parent.mkdir(parents=True, exist_ok=True)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(path))
@@ -32,8 +38,13 @@ def listen(path: Path) -> tuple[socket.socket, list[bytes]]:
         with connection:
             received.append(connection.recv(65536))
 
-    threading.Thread(target=accept, daemon=True).start()
-    return server, received
+    reader = threading.Thread(target=accept, daemon=True)
+    reader.start()
+    try:
+        yield received
+    finally:
+        reader.join(5)
+        server.close()
 
 
 def message(world: World, message_id: int) -> dict:
@@ -79,11 +90,8 @@ def stops_and_resumes(world: World, session: Session, monkeypatch) -> None:
 
 def test_agent_message_reaches_a_live_session_on_its_socket(world: World, tmp_path: Path) -> None:
     world.cache.sessions = [live("working", "busy")]
-    server, received = listen(tmp_path / "socks" / "4242.sock")
-    try:
+    with listen(tmp_path / "socks" / "4242.sock") as received:
         sent = send_as_agent(world, {"session_id": SESSION_A})
-    finally:
-        server.close()
     assert sent["state"] == "sent" and sent["via"] == "socket" and sent["as_prompt"] == 0
     line = json.loads(received[0].decode())
     assert line["type"] == "user"
@@ -97,12 +105,9 @@ def test_agent_message_names_how_to_reply_to_its_session(world: World, tmp_path:
     sender = "a0a0a006-0000-4000-8000-000000000006"
     world.cache.sessions = [live("working", "busy")]
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    server, received = listen(tmp_path / "socks" / "4242.sock")
-    try:
+    with listen(tmp_path / "socks" / "4242.sock") as received:
         response = agent.post("/api/messages", json={"text": "Is it live?", "target": {"session_id": SESSION_A},
                                                      "from_session": sender}, headers=world.agent("todo-10"))
-    finally:
-        server.close()
     assert response.status_code == 200, response.text
     assert response.json()["from_session"] == sender
     content = json.loads(received[0].decode())["message"]["content"]
@@ -398,12 +403,10 @@ def test_messages_that_wait_together_keep_waiting_together(world: World, tmp_pat
     assert [message(world, each["id"])["state"] for each in (first, second)] == ["queued", "queued"]
     assert message(world, second["id"])["waits_since"] == second["waits_since"]
     # An agent's message goes alone and never takes the user's along.
-    server, received = listen(tmp_path / "socks" / "4242.sock")
-    try:
+    with listen(tmp_path / "socks" / "4242.sock") as received:
         world.cache.sessions = [live("working", "busy")]
-        assert send_as_agent(world, {"session_id": SESSION_A})["state"] == "sent" and received
-    finally:
-        server.close()
+        assert send_as_agent(world, {"session_id": SESSION_A})["state"] == "sent"
+    assert received
     assert [message(world, each["id"])["state"] for each in (first, second)] == ["queued", "queued"]
 
 
@@ -578,7 +581,7 @@ def test_an_older_agent_message_does_not_block_an_overdue_user_prompt_to_codex(w
     agent = CodexAgent(world.db_path)
     agent.rpc = FakeRpc(agent)
     world.deliverer.codex = agent
-    agent.start(world.checkout, "test", "Do some work", "gpt-6.1-sol", "high")
+    agent.start(world.checkout, "test", "Do some work", "gpt-6.1-sol", "high", "standard")
     world.cache.sessions = agent.sessions()
     older = send_as_agent(world, {"session_id": SESSION_B}, "The checks passed")
     user = send(world, {"session_id": SESSION_B}, "Change direction")
@@ -605,11 +608,8 @@ def test_an_older_agent_message_does_not_block_an_overdue_user_prompt_to_codex(w
 def test_agent_message_never_waits_behind_user_s(world: World, tmp_path: Path) -> None:
     world.cache.sessions = [live("working", "busy")]
     send(world, {"session_id": SESSION_A})
-    server, received = listen(tmp_path / "socks" / "4242.sock")
-    try:
+    with listen(tmp_path / "socks" / "4242.sock") as received:
         sent = send_as_agent(world, {"session_id": SESSION_A})
-    finally:
-        server.close()
     assert sent["state"] == "sent" and sent["via"] == "socket" and received
 
 
@@ -779,11 +779,8 @@ def test_agent_message_to_an_idle_session_at_extra_high_moves_it_then_uses_the_s
     world: World, tmp_path: Path, monkeypatch
 ) -> None:
     effort_claude(world, replace(live("done", "idle", str(tmp_path)), effort="xhigh"), monkeypatch)
-    server, received = listen(tmp_path / "socks" / "99.sock")
-    try:
+    with listen(tmp_path / "socks" / "99.sock") as received:
         sent = send_as_agent(world, {"session_id": SESSION_A})
-    finally:
-        server.close()
     assert sent["state"] == "sent" and sent["via"] == "socket"
     assert sent["detail"] == "written to the live session (pid 99); first moved it from xhigh to high effort"
     assert [args for args, _ in world.runner.calls] == [
@@ -796,11 +793,8 @@ def test_a_session_at_extra_high_in_the_middle_of_a_turn_gets_the_agent_message_
     world: World, tmp_path: Path, monkeypatch
 ) -> None:
     effort_claude(world, replace(live("working", "busy", str(tmp_path), tempo="active"), effort="xhigh"), monkeypatch)
-    server, received = listen(tmp_path / "socks" / "4242.sock")
-    try:
+    with listen(tmp_path / "socks" / "4242.sock") as received:
         sent = send_as_agent(world, {"session_id": SESSION_A})
-    finally:
-        server.close()
     assert sent["via"] == "socket" and sent["detail"] == "written to the live session (pid 4242)"
     assert world.runner.calls == [] and received
 
@@ -872,6 +866,19 @@ def test_new_session_is_started_and_linked(world: World) -> None:
     linked = next(entry for entry in state["items"] if entry["id"] == item["id"])
     assert linked["sessions"] == [SESSION_B]
     assert linked["touched_at"]
+
+
+def test_a_session_started_on_the_default_keeps_that_model_as_intended_after_the_default_changes(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert send(world, {"new_cwd": str(world.checkout), "effort": "low"})["state"] == "sent"
+    monkeypatch.setattr(config, "MAIN_MODEL", "claude-next-6")
+    conn = db.connect(world.db_path)
+    try:
+        assert store.started_models(conn)[SESSION_B] == "claude-opus-5-5"
+        assert store.chosen_effort(conn, SESSION_B) == "low"
+    finally:
+        conn.close()
 
 
 def test_a_new_session_starts_on_the_model_and_effort_the_user_picked(world: World) -> None:
@@ -1009,6 +1016,78 @@ def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
     assert item["sessions"] == [SESSION_B] and item["untriaged"] is False
 
 
+def add_gif(world: World, item_id: int) -> int:
+    response = world.client.post(f"/api/items/{item_id}/images", content=b"GIF89a\x00",
+                                 headers=world.user() | {"content-type": "image/gif"})
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
+def test_images_sent_with_a_message_are_named_in_its_text(world: World) -> None:
+    item = put_item(world)
+    first, second = add_gif(world, item["id"]), add_gif(world, item["id"])
+    response = world.client.post("/api/messages", headers=world.user(), json={
+        "text": "Look at these", "target": {"item_id": item["id"], "new_cwd": str(world.checkout)},
+        "images": [first, second]})
+    assert response.status_code == 200, response.text
+    assert message(world, response.json()["id"])["images"] == [first, second]
+    prompt = world.runner.calls[0][0][-1]
+    assert prompt.startswith(
+        "Message from Sam via Cockpit:\n\nLook at these\n\n"
+        f"Sam sent these images with the message: {first}, {second}. Save each with `cockpit image get ID --out FILE`,"
+        " then open the file to see it.")
+
+
+def test_a_message_to_a_session_takes_images_on_an_item_that_session_works_on(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    image = add_gif(world, item["id"])
+    response = world.client.post("/api/messages", headers=world.user(), json={
+        "text": "This one", "target": {"session_id": SESSION_A}, "images": [image]})
+    assert response.status_code == 200, response.text
+    assert message(world, response.json()["id"])["images"] == [image]
+
+
+def test_a_hand_off_carries_images_on_the_steps_item(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    image = add_gif(world, item["id"])
+    step = put_step(world)["step"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Like this", "images": [image]},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    assert message(world, handed.json()["id"])["images"] == [image]
+    # Take back hands the images back with the words, for the box to send them again.
+    taken = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).json()
+    assert (taken["unsent"], taken["unsent_images"]) == ("Like this", [image])
+
+
+def test_more_words_for_a_to_do_carry_their_images_to_its_session(world: World) -> None:
+    item = add_item(world, "Test list sharing")
+    run_sql(world, "UPDATE items SET sessions = ? WHERE id = ?", (f'["{SESSION_A}"]', item["id"]))
+    image = add_gif(world, item["id"])
+    added = world.client.post(f"/api/items/{item['id']}/add-more", json={"text": "like this", "images": [image]},
+                              headers=world.user())
+    assert added.status_code == 200, added.text
+    assert message(world, added.json()["message"]["id"])["images"] == [image]
+
+
+def test_a_message_refuses_images_from_another_task_and_more_than_ten(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    other = put_item(world, key="note:other", title="Other task")
+    stranger = add_gif(world, other["id"])
+    refused = world.client.post("/api/messages", headers=world.user(), json={
+        "text": "This one", "target": {"item_id": item["id"], "session_id": SESSION_A}, "images": [stranger]})
+    assert refused.status_code == 400, refused.text
+    assert f"image {stranger} is on item {other['id']}, not on this message's task" in refused.text
+    too_many = world.client.post("/api/messages", headers=world.user(), json={
+        "text": "These", "target": {"item_id": item["id"], "session_id": SESSION_A}, "images": [stranger] * 11})
+    assert too_many.status_code == 400 and "at most 10 items" in too_many.text, too_many.text
+    conn = db.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT count(*) FROM messages").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 def test_an_agents_step_text_cannot_pass_for_a_sender_line_in_the_users_message(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent()).json()
@@ -1090,15 +1169,30 @@ def test_new_session_adds_a_trusted_entry_for_a_checkout_without_one(world: Worl
 
 def test_trust_adds_an_entry_for_a_checkout_that_is_a_linked_worktree(tmp_path: Path) -> None:
     checkouts = tmp_path / "checkouts"
-    skills = checkouts / "skills"
-    (skills / "skills").mkdir(parents=True)
-    (skills / ".git").write_text(f"gitdir: {checkouts}/agents/.git/worktrees/skills\n")
+    feature = checkouts / "feature"
+    (feature / "src").mkdir(parents=True)
+    (feature / ".git").write_text(f"gitdir: {checkouts}/app/.git/worktrees/feature\n")
     claude_state = tmp_path / "claude.json"
     claude_state.write_text(json.dumps({"projects": {str(checkouts): {"hasTrustDialogAccepted": True}}}))
-    delivery.trust_checkout(checkouts, claude_state, skills / "skills")
+    delivery.trust_checkout(checkouts, claude_state, feature / "src")
     projects = json.loads(claude_state.read_text())["projects"]
-    assert projects == {str(checkouts): {"hasTrustDialogAccepted": True}, str(skills): delivery.TRUSTED_PROJECT}
+    assert projects == {str(checkouts): {"hasTrustDialogAccepted": True}, str(feature): delivery.TRUSTED_PROJECT}
 
+
+def test_trust_goes_to_the_nearest_checkout_above_the_folder(tmp_path: Path) -> None:
+    """A project's own checkout may sit deeper in the checkouts folder (SPEC SESSION-24), and Claude Code looks for
+    trust only up to the nearest checkout."""
+    checkouts = tmp_path / "checkouts"
+    site = checkouts / "shop" / "site"
+    (site / "src").mkdir(parents=True)
+    (site / ".git").mkdir()
+    (checkouts / "shop" / ".git").mkdir()
+    claude_state = tmp_path / "claude.json"
+    claude_state.write_text(json.dumps({"projects": {}}))
+    delivery.trust_checkout(checkouts, claude_state, site / "src")
+    delivery.trust_checkout(checkouts, claude_state, checkouts / "shop")
+    projects = json.loads(claude_state.read_text())["projects"]
+    assert projects == {str(site): delivery.TRUSTED_PROJECT, str(checkouts / "shop"): delivery.TRUSTED_PROJECT}
 
 def test_trust_state_is_private_from_creation(tmp_path, monkeypatch):
     state = tmp_path / "claude.json"
@@ -1146,7 +1240,7 @@ def test_trust_removes_the_temporary_file_when_writing_fails(tmp_path, monkeypat
 
 
 def test_the_checkouts_directory_is_trusted_for_a_session_there_or_in_a_plain_folder(tmp_path: Path) -> None:
-    """The work account's state had no entry for ~/dev"""
+    """An account's state may have no entry for the checkouts folder, or one that is not yet trusted."""
     checkouts = tmp_path / "checkouts"
     (checkouts / "notes").mkdir(parents=True)
     for cwd, before in ((checkouts, {}), (checkouts / "notes", {str(checkouts): {"hasTrustDialogAccepted": False}})):
@@ -1261,6 +1355,51 @@ def test_lookup_error_marks_the_message_failed(world: World) -> None:
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
     assert sent["detail"] == "ValueError: claude agents printed garbage"
+
+
+def test_an_agent_message_while_the_session_listing_fails_is_refused_with_a_503(world: World, caplog) -> None:
+    def broken(session_id):
+        raise sessions.LookupFailed("Listing the work account's Claude sessions failed: timed out after 30 seconds")
+
+    world.deliverer.lookup = broken
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    response = agent.post("/api/messages", json={"text": "Rebased", "target": {"session_id": SESSION_A}},
+                          headers=world.agent("app-fix"))
+    assert response.status_code == 503
+    assert "cannot tell whether the session runs" in response.json()["detail"]
+    conn = db.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+    finally:
+        conn.close()
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_a_resume_waits_out_a_listing_that_failed_once(world: World, tmp_path: Path, monkeypatch, caplog) -> None:
+    resumable(world, tmp_path, monkeypatch)
+    monkeypatch.setattr(delivery, "RESUME_SETTLE_SECONDS", 5)
+    stopped = world.cache.sessions[0]
+    after_resume = []
+
+    def runner(account, args, cwd):
+        after_resume.append(args)
+        return world.runner(account, args, cwd)
+
+    def lookup(session_id):
+        if not after_resume:
+            return stopped
+        after_resume.append("lookup")
+        if len(after_resume) == 2:
+            raise sessions.LookupFailed("timed out after 30 seconds")
+        return replace(stopped, pid=99)
+
+    world.deliverer.run = runner
+    world.deliverer.lookup = lookup
+    world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
+    assert send(world, {"session_id": SESSION_A})["state"] == "sent"
+    assert [(r.levelno, r.message.split(":")[0]) for r in caplog.records if r.name == "cockpit.delivery"] == [
+        (logging.WARNING, f"looking up session {SESSION_A} after a resume failed")
+    ]
 
 
 def test_a_session_named_like_a_copy_is_still_resumed(world: World, tmp_path: Path, monkeypatch) -> None:

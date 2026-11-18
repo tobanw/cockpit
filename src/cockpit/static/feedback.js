@@ -1,6 +1,6 @@
 "use strict";
 
-// Feedback mode on Cockpit's other tabs (SPEC FEEDBACK-6): Usage, Briefing, Spec and Skills. As on the Cockpit
+// Feedback mode on Cockpit's other tabs (SPEC FEEDBACK-6): Usage, Briefing, Pages, Spec and Skills. As on the Cockpit
 // page (app.js, FEEDBACK-3 and FEEDBACK-4), the user presses the Feedback key or F, clicks any part of the page and
 // says what should change. The feedback names the tab and the part (`page:/usage/spend-sessions/td`) and quotes
 // what the part said, so the reader knows what the user meant after the page changes. This script adds the key, its
@@ -115,10 +115,15 @@
     leftDraft = null;
   });
 
+  // The hover mark draws a box around the part under the pointer, labelled with the place the feedback would name,
+  // so the user sees what a click picks before clicking. The chosen part has its own mark.
   function markHover(el) {
+    const part = el === ui.pick?.el ? null : el;
+    if (part === hovered) return;
     if (hovered) hovered.classList.remove("pick-hover");
-    hovered = el;
-    if (el) el.classList.add("pick-hover");
+    hovered = part;
+    if (part) part.classList.add("pick-hover");
+    Pick.mark("hover", part, part ? pickPlace(part).replace(/^page:/, "") : null);
   }
 
   const key = h("button", {
@@ -149,8 +154,8 @@
   // The feedback no sweep has read yet, as a number on the key and its menu entry (SPEC FEEDBACK-9), as on the
   // Cockpit page: read when the page opens, each minute and on coming back to it while it shows, and after each
   // feedback sent from it. The read waits through a restart of Cockpit (CODE-5), so only a failure that outlasts one
-  // reaches the error log: page errors 16 and 17 were the count read once during a deploy. As a read may wait that
-  // long, one read goes at a time: a call meanwhile reads once more after it, so an older answer never lands last.
+  // reaches the error log. As a read may wait that long, one read goes at a time: a call meanwhile reads once more
+  // after it, so an older answer never lands last.
   let reading = false;
   let readAgain = false;
   async function showCount() {
@@ -173,7 +178,7 @@
     let count;
     try {
       const { response, data } = await readThroughRestart("/api/feedback", { credentials: "same-origin" });
-      if (!response.ok) throw new Error(`Cockpit answered ${response.status}`);
+      if (!response.ok) throw Object.assign(new Error(`Cockpit answered ${response.status}`), { status: response.status });
       count = data.length;
     } catch (error) {
       logError("reading the unread feedback", error);
@@ -207,7 +212,7 @@
       h("span", { text: ui.pick ? `${tap} it again for another guess` : `${tap} the part your feedback is about` }),
       h("button", {
         class: "button small ghost whole-page", type: "button",
-        onclick: () => choosePick(document.body, document.body),
+        onclick: () => choosePick(document.body, document.body, null),
       }, icon("wider"), h("span", { class: "label", text: "Whole page" })),
       h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, TOUCH.matches ? "Stop" : "Stop (Esc)"));
   }
@@ -223,22 +228,31 @@
   }
 
   // Where the part is: the tab, the nearest named area around it, and the part's kind.
-  function pickTarget(el) {
-    if (el === document.body) return { el, target: `page:${PAGE}/whole page`, quote: "", words: "" };
+  function pickPlace(el) {
+    if (el === document.body) return `page:${PAGE}/whole page`;
     const area = el.closest("[id]");
-    const parts = [PAGE, area ? area.id : "page"];
+    // A part of a page framed in this one is named by that page.
+    const parts = [Pick.framedPath(el) || PAGE, area ? area.id : "page"];
     const kind = [...el.classList].find((name) => !name.startsWith("pick-")) || el.tagName.toLowerCase();
     if (el !== area) parts.push(kind);
-    const text = Pick.words(el).replace(/\s+/g, " ").trim();
-    // `words`: the whole passage, for a writing example (the server takes up to 20,000 characters).
-    return { el, target: `page:${parts.join("/")}`, quote: clip(text, 2000), words: clip(text, 20000) };
+    return `page:${parts.join("/")}`;
   }
 
-  // `from`: the part the user clicked. Wider and Narrower keep it, so Narrower can step back toward it.
+  // A pick: its place, the words it shows, and `detail`, how a session finds the part again (pick.js).
+  function pickTarget(el) {
+    const detail = Pick.describe(el);
+    if (el === document.body) return { el, target: pickPlace(el), quote: "", words: "", detail };
+    const text = Pick.words(el).replace(/\s+/g, " ").trim();
+    // `words`: the whole passage, for a writing example (the server takes up to 20,000 characters).
+    return { el, target: pickPlace(el), quote: clip(text, 2000), words: clip(text, 20000), detail };
+  }
+
+  // `from`: the part the user clicked, or last went Sideways to. `side`: the parts Sideways goes through, or null
+  // (pick.js step).
   // Feedback mode stays on until the user writes, so a click on the same spot tries the next guess there.
-  function choosePick(el, from) {
+  function choosePick(el, from, side) {
     if (ui.pick) ui.pick.el.classList.remove("pick-chosen");
-    ui.pick = { ...pickTarget(el), from };
+    ui.pick = { ...pickTarget(el), from, side };
     el.classList.add("pick-chosen");
     markHover(null);
     if (ui.picking) renderBar();
@@ -246,20 +260,10 @@
     box.querySelector("textarea").focus();
   }
 
-  // Wider: the part around the picked one, and last the whole page (FEEDBACK-4). Narrower: the next part
-  // inside it on the way back to the part the user clicked. Each is null where the way ends, and each step
-  // changes the outline the user sees (pick.js).
-  function widerPart(pick) {
-    return pick.el === document.body ? null : Pick.around(pick.el, PICKABLE);
-  }
-
-  function narrowerPart(pick) {
-    return Pick.toward(pick.el, pick.from, PICKABLE);
-  }
-
-  // A step works while the page still shows the part; the page redraws its numbers every minute.
-  function stepPick(part) {
-    if (part && part.isConnected) { choosePick(part, ui.pick.from); return; }
+  // A step (pick.js step) works while the page still shows the part; the page redraws its numbers every minute.
+  // The part comes into view when the step went to one mostly out of it.
+  function stepPick(next) {
+    if (next && Pick.alive(next.part)) { Pick.reveal(next.part); choosePick(next.part, next.from, next.side); return; }
     toast("The page redrew since you picked; pick the part again", true, null);
     startPicking();
   }
@@ -314,7 +318,7 @@
     try {
       const { response, data } = await sendAction("/api/feedback", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, seconds, target: pick.target, quote: pick.quote, step_id: null, item_id: null }),
+        body: JSON.stringify({ text, seconds, target: pick.target, quote: pick.quote, detail: pick.detail, step_id: null, item_id: null }),
       }, TRY_MS, { store: DRAFT_KEY, key: null, text: sent });
       if (response.status === 401) { keepForSignIn(sent); return; }
       if (!response.ok) throw Object.assign(new Error(data.detail || `Cockpit answered ${response.status}`), { status: response.status });
@@ -366,8 +370,14 @@
 
   function renderPick() {
     const pick = ui.pick;
-    if (!pick) { box.hidden = true; box.replaceChildren(); return; }
-    const area = h("textarea", { rows: 3, placeholder: "What should change here?" });
+    if (!pick) {
+      box.hidden = true;
+      box.replaceChildren();
+      Pick.mark("chosen", null, null);
+      Pick.dock(box, null, 0);
+      return;
+    }
+    const area = h("textarea", { rows: 5, placeholder: "What should change here?" });
     area.value = draft;
     area.addEventListener("input", () => {
       saveDraft(area.value);
@@ -377,25 +387,22 @@
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPick(); }
     });
     const whole = pick.el === document.body;
-    const wider = h("button", {
-      class: "button ghost", type: "button", title: "Wider",
-      disabled: !widerPart(pick), onclick: () => stepPick(widerPart(ui.pick)),
-    }, icon("wider"), h("span", { class: "label", text: "Wider" }));
-    const narrower = h("button", {
-      class: "button ghost", type: "button", title: "Narrower",
-      disabled: !narrowerPart(pick), onclick: () => stepPick(narrowerPart(ui.pick)),
-    }, icon("narrower"), h("span", { class: "label", text: "Narrower" }));
+    const step = (name, title) => h("button", {
+      class: "button ghost", type: "button", title, disabled: !Pick.step(name, pick, PICKABLE, CONTROLS),
+      onclick: () => stepPick(Pick.step(name, ui.pick, PICKABLE, CONTROLS)),
+    }, icon(name), h("span", { class: "label", text: title }));
+    const narrower = step("narrower", "Narrower");
     box.replaceChildren(...[
       h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
-        h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
+        h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, ""), title: pickTitle(pick) }),
+        h("button", { class: "button ghost small close icon-only", type: "button", title: "Close", "aria-label": "Close", onclick: closePick }, icon("x"))),
       preview(pick),
       area,
       h("div", { class: "actions" },
-        h("button", { class: "button", type: "button", onclick: sendPick }, icon("send"), "Send"),
-        whole ? narrowerPart(pick) && narrower : [wider, narrower],
+        whole ? !narrower.disabled && narrower : [step("wider", "Wider"), narrower, step("sideways", "Sideways")],
         h("button", { class: "button ghost", type: "button", onclick: startPicking },
           icon("pick"), h("span", { class: "label", text: "Pick again" })),
-        h("button", { class: "button ghost close icon-only", type: "button", title: "Close", "aria-label": "Close", onclick: closePick }, icon("x"))),
+        h("button", { class: "button primary send", type: "button", onclick: sendPick }, icon("send"), "Send")),
       !whole && h("div", { class: "pick-writing" },
         h("span", { class: "meta", text: "Keep as an example of" }),
         h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("good"),
@@ -406,15 +413,23 @@
         icon("writing-bad"), "Hard to understand")),
     ].filter(Boolean));
     box.hidden = false;
+    // The chosen part keeps its mark while the user writes, and the box stands beside it, the page not darkened.
+    Pick.mark("chosen", pick.el, pick.target.replace(/^page:/, ""));
+    Pick.dock(box, pick.el, Math.max(16, (bar.hidden ? document.querySelector("header.top") : bar).getBoundingClientRect().bottom + 8));
+  }
+
+  // What a hover over the pick's name or copy shows: everything the feedback sends to find the part.
+  function pickTitle(pick) {
+    return `${pick.target}\n${pick.detail}`;
   }
 
   // The picked part as the user sees it, scaled into the box where it fits (pick.js), with its words under a
   // copy too small to read; else its words.
   function preview(pick) {
-    const copy = Pick.copy(pick.el, Math.min(408, window.innerWidth - 64), 140);
+    const copy = Pick.copy(pick.el, Math.min(688, window.innerWidth - 64), 180);
     if (copy) {
       // Set through the style object: the page's content policy drops style attributes.
-      const frame = h("div", { class: "pick-preview" }, copy);
+      const frame = h("div", { class: "pick-preview", title: pickTitle(pick) }, copy);
       frame.style.setProperty("--ground", Pick.ground(pick.el));
       if (!copy.classList.contains("small") || !pick.quote) return frame;
       return h("div", { class: "pick-shown" }, frame, h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) }));
@@ -446,34 +461,34 @@
   // click before any button, link or row sees it. The picker's own controls work as usual. A click within
   // 8 px of the last one takes the next of that spot's guesses (pick.js); one elsewhere starts over. A click
   // from the keyboard has no spot: it picks the focused control, and again on the same one takes the next guess.
+  // A click on the page that finds no part still acts on nothing.
   document.addEventListener("click", (event) => {
     if (!ui.picking || event.target.closest(CONTROLS)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
     const keyboard = event.detail === 0;
     const first = keyboard ? Pick.of(event.target, PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
     if (!first) return;
-    event.preventDefault();
-    event.stopPropagation();
     const last = ui.guess;
     const same = last && (keyboard ? last.target === event.target : !last.target && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 8);
     const again = same && last.parts.every((part) => part.isConnected);
     if (again) last.index = (last.index + 1) % last.parts.length;
-    else ui.guess = { x: event.clientX, y: event.clientY, target: keyboard ? event.target : null, parts: Pick.guesses(first, PICKABLE), index: 0 };
+    else ui.guess = { x: event.clientX, y: event.clientY, target: keyboard ? event.target : null, parts: Pick.guesses(first, PICKABLE, CONTROLS), index: 0 };
     const el = ui.guess.parts[ui.guess.index];
-    choosePick(el, el);
-  }, true);
-
-  // While picking, a press on the page neither moves the focus (an input box would take it) nor starts a
-  // selection; the click that follows picks.
-  document.addEventListener("mousedown", (event) => {
-    if (ui.picking && !event.target.closest(CONTROLS)) event.preventDefault();
+    choosePick(el, el, null);
   }, true);
 
   // The mark follows the pointer once a frame: a disabled control lets the pointer through, so moving onto
-  // one brings no pointerover.
+  // one brings no pointerover. It listens on the window before the page's hold, which keeps pointer moves from
+  // the page.
   let hoverFrame = 0;
-  document.addEventListener("pointermove", (event) => {
+  addEventListener("pointermove", (event) => {
     if (!ui.picking || event.pointerType === "touch") return;
     cancelAnimationFrame(hoverFrame);
     hoverFrame = requestAnimationFrame(() => { if (ui.picking) markHover(Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS)); });
-  });
+  }, { capture: true, passive: true });
+
+  // While picking, a press or the pointer's arrival on the page reaches none of its own handlers; the click
+  // that follows picks (pick.js).
+  Pick.holdPage(() => ui.picking, () => CONTROLS);
 })();

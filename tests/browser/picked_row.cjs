@@ -10,7 +10,7 @@
 // - no page errors.
 // Screenshots of the list in each scheme go to the work folder.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/picked_row.cjs

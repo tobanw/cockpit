@@ -49,12 +49,15 @@ def _fenced(text: str) -> str:
 
 
 def start(
-    conn: sqlite3.Connection, step_id: int, seen: str, seen_cwd: str, seen_session: str, checkouts_dir: Path
+    conn: sqlite3.Connection, step_id: int, seen: str, seen_cwd: str, seen_session: str | None, new_session: dict[str, Any],
+    checkouts_dir: Path,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The user pressed Run: record the run and hand the step to its session with a message saying it runs.
 
     `seen`, `seen_cwd` and `seen_session` are the command, its folder and the session the output goes to as the
-    user's page showed them; when any changed since, the press is refused, so the user runs only what they read.
+    user's page showed them (None for no session); when any changed since, the press is refused, so the user runs only
+    what they read. A step with no session starts one with the message (`new_session`: new_cwd and the start picks,
+    store.create_message), and the run's session is the one that message starts (`execute`).
     Returns the run and the message; the caller then starts `execute`.
     """
     with db.transaction(conn):
@@ -66,8 +69,6 @@ def start(
         if (command["run"], command["cwd"]) != (seen, seen_cwd):
             raise store.Conflict(f"step {step_id}'s command changed since your page showed it; read it again")
         session_id = store.target_session(conn, step["item_id"], step_id)
-        if session_id is None:
-            raise store.Conflict(f"step {step_id} has no session to send the output to")
         store.check_seen_target(step_id, session_id, seen_session)
         if not Path(command["cwd"]).is_dir():
             raise store.Invalid(f"{command['cwd']} is not a folder on the host")
@@ -77,7 +78,8 @@ def start(
             f" sends you its exit code and output when it ends; it stops the command after {TIMEOUT_MINUTES} minutes."
             " Wait for that message before you act on the result.\n\n" + _fenced(command["run"])
         )
-        message = store.hand_off(conn, step_id, "cockpit", text, {"session_id": session_id}, checkouts_dir, "ran")
+        target = {"session_id": session_id} if session_id is not None else {"session_id": None, **new_session}
+        message = store.hand_off(conn, step_id, "cockpit", text, target, checkouts_dir, "ran")
         run_id = conn.execute(
             "INSERT INTO command_runs (step_id, session_id, command_text, cwd, started_at) VALUES (?, ?, ?, ?, ?)",
             (step_id, session_id, command["run"], command["cwd"], db.now_iso()),
@@ -116,6 +118,12 @@ def execute(
             process = None
             note = f"Cockpit could not run it: {exc}"
         _deliver_logged(deliver, start_message_id)
+        # A run that started a new session sends its output there, once the start message names it.
+        conn.execute(
+            "UPDATE command_runs SET session_id = (SELECT session_id FROM messages WHERE id = ?)"
+            " WHERE id = ? AND session_id IS NULL",
+            (start_message_id, run_id),
+        )
         cut = 0
         if process is not None:
             tail = _Tail(process)
@@ -144,7 +152,8 @@ def execute(
         message = finish(conn, checkouts_dir, run_id, exit_code, output, cut, note)
     finally:
         conn.close()
-    deliver(message["id"])
+    if message is not None:
+        deliver(message["id"])
 
 
 class _Tail:
@@ -254,8 +263,11 @@ def _deliver_logged(deliver: Callable[[int], None], message_id: int) -> None:
 def finish(
     conn: sqlite3.Connection, checkouts_dir: Path, run_id: int, exit_code: int | None, output: str, cut: int,
     note: str,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     """Record how a run ended and queue the message that tells its session; returns the message.
+
+    A run whose new session never started, or was never named, has no session to tell: the result stays on the run,
+    shown on the step's card, and the error log says so; returns None then.
 
     `output` is the end of what the command printed, after `cut` characters already dropped. `exit_code` is None
     when the command did not end by itself; `note` then says why, and the stored output ends with it.
@@ -278,15 +290,31 @@ def finish(
             f"The command {user_name()} ran from step {run['step_id']} {ended}.\n\n{_fenced(run['command_text'])}"
             f"\n\n{shown}"
         )
-        message = store.create_message(
-            conn, "cockpit", text, {"session_id": run["session_id"], "step_id": run["step_id"]}, checkouts_dir
-        )
+        session_id = _run_session(conn, run)
+        message = None
+        if session_id is None:
+            log.error("command run %s on step %s ended with no session to tell: its new session never started", run_id, run["step_id"])
+        else:
+            message = store.create_message(
+                conn, "cockpit", text, {"session_id": session_id, "step_id": run["step_id"]}, checkouts_dir
+            )
         conn.execute(
-            "UPDATE command_runs SET finished_at = ?, exit_code = ?, output = ?, result_message_id = ? WHERE id = ?",
-            (now, exit_code, "\n\n".join(part for part in (output, note) if part), message["id"], run_id),
+            "UPDATE command_runs SET session_id = ?, finished_at = ?, exit_code = ?, output = ?, result_message_id = ?"
+            " WHERE id = ?",
+            (session_id, now, exit_code, "\n\n".join(part for part in (output, note) if part),
+             message["id"] if message else None, run_id),
         )
         patterns.record_step(conn, "command_finished", "cockpit", store.get_step(conn, run["step_id"]))
     return message
+
+
+def _run_session(conn: sqlite3.Connection, run: dict[str, Any]) -> str | None:
+    """The session a run's output goes to: the one it was handed to, else, when the run started a new session whose
+    name came only after the start message went, the step's session by now (store.target_session)."""
+    if run["session_id"] is not None:
+        return run["session_id"]
+    step = store.get_step(conn, run["step_id"])
+    return store.target_session(conn, step["item_id"], step["id"])
 
 
 def interrupted(conn: sqlite3.Connection, checkouts_dir: Path) -> list[int]:
@@ -306,12 +334,18 @@ def interrupted(conn: sqlite3.Connection, checkouts_dir: Path) -> list[int]:
             except PermissionError:
                 alive = True
         if not alive:
-            messages.append(finish(conn, checkouts_dir, run["id"], None, "", 0, RESTARTED)["id"])
+            message = finish(conn, checkouts_dir, run["id"], None, "", 0, RESTARTED)
+            if message is not None:
+                messages.append(message["id"])
         elif run["output"] != STILL_RUNNING:
+            session_id = _run_session(conn, run)
+            if session_id is None:
+                log.error("command run %s on step %s still runs with no session to tell: its new session never started", run["id"], run["step_id"])
+                continue
             with db.transaction(conn):
                 message = store.create_message(
                     conn, "cockpit", f"The command from step {run['step_id']} (process group {pid}): {STILL_RUNNING}",
-                    {"session_id": run["session_id"], "step_id": run["step_id"]}, checkouts_dir,
+                    {"session_id": session_id, "step_id": run["step_id"]}, checkouts_dir,
                 )
                 conn.execute("UPDATE command_runs SET output = ? WHERE id = ?", (STILL_RUNNING, run["id"]))
                 messages.append(message["id"])

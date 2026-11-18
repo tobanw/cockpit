@@ -7,7 +7,7 @@
 // - no page errors.
 // Saves a screenshot of the card per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/bare_links.cjs
@@ -53,8 +53,8 @@ async function main() {
       return response.json();
     };
     // The fixture database's open steps are snoozed, so this run's step takes Next up.
-    const copied = await call("GET", "/api/state", headers);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await call("GET", "/api/state", headers);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:bare-links-${Date.now()}`;
     await call("PUT", "/api/items", AGENT, { key, title: "Bare links test" });
     const { step } = await call("POST", "/api/steps", AGENT, { item_key: key, need: "read:links", ask: "Bare links test", body: BODY, score: 100, session_id: SESSION_B });

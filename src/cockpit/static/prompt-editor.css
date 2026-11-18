@@ -21,7 +21,6 @@
 .prompt-field .tok-emphasis { font-style: italic; }
 .prompt-field .tok-link, .prompt-field .tok-url { color: var(--working); text-decoration: underline; }
 .prompt-field .tok-comment, .prompt-field .tok-meta { color: var(--text-3); }
-.prompt-field .tok-strikethrough { text-decoration: line-through; }
 .composer:has(.cm-focused) { outline: 2px solid var(--focus); outline-offset: 1px; }
 .composer:not(.filled):not(:focus-within) .cm-scroller { min-height: 28px; }
 .composer:not(.filled):not(:focus-within) .cm-panels { display: none; }

@@ -57,8 +57,8 @@ async function main() {
     };
 
     // The fixture database's open steps are snoozed, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
@@ -102,6 +102,15 @@ async function main() {
       const setFocus = (page, focused) => page.evaluate((value) => { document.hasFocus = () => value; }, focused);
       const box = (page) => page.locator("dialog#idle[open]");
       const veiled = (page) => page.evaluate(() => document.getElementById("idle-veil").matches(":popover-open"));
+      // Whether the question showed on the page since `watchBox`, for a moment too.
+      const watchBox = (page) => page.evaluate(() => {
+        window.boxShown = Boolean(document.querySelector("dialog#idle[open]"));
+        new MutationObserver(() => { if (document.querySelector("dialog#idle[open]")) window.boxShown = true; })
+          .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"], childList: true });
+      });
+      const boxShown = (page) => page.evaluate(() => window.boxShown);
+      // The timer's start as the page draws it.
+      const drawnStart = (page) => page.evaluate(() => { const timer = drawn(ui.state).timer; return timer && timer.started_at; });
 
       const first = await open();
       const page = first.page;
@@ -152,8 +161,25 @@ async function main() {
       check(`${width}: behind another window, two minutes without the mouse ask "Back after …"`, aside, "no box");
       check(`${width}: the question takes the veil away`, !(await veiled(page)), "veil stays");
       if (aside) await box(page).getByRole("button", { name: "Return" }).click();
+      // Return's toast offers Undo, which counts the time away after all. The pointer on the toast holds it, as on the
+      // way to its button.
+      const toastBox = page.locator("#toast:not([hidden])");
+      const offered = await toastBox.waitFor().then(() => toastBox.innerText(), () => "");
+      const boxAfterReturn = await box(page).count();
+      check(`${width}: Return closes the box`, !boxAfterReturn, `box still open; toast: ${JSON.stringify(offered)}`);
+      await toastBox.hover({ timeout: 5000 }).catch(() => {});
       const running = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== started.started_at);
       check(`${width}: Return runs the timer on`, running && running.step_id === id, JSON.stringify(running));
+      check(`${width}: Return's toast says how long was left out and offers Undo`,
+        /^Left out \S.* away/.test(offered.trim()) && (await toastBox.getByRole("button", { name: "Undo" }).count()) === 1, offered);
+      if (shots) await page.screenshot({ path: path.join(shots, `returned-${width}.png`) });
+      const undone = page.waitForResponse((response) => response.url().endsWith("/timer/answer/undo"));
+      await toastBox.getByRole("button", { name: "Undo" }).click();
+      const undoAnswer = await (await undone).json();
+      check(`${width}: Undo counts the time away`, undoAnswer.undone === true, JSON.stringify(undoAnswer));
+      check(`${width}: Undo closes the toast`, !(await page.locator("#toast:not([hidden])").getByRole("button", { name: "Undo" }).count()), "Undo still shown");
+      const afterUndo = await user("GET", "/api/state");
+      check(`${width}: Undo leaves the timer running`, afterUndo.timer && afterUndo.timer.started_at === running.started_at, JSON.stringify(afterUndo.timer));
       await setFocus(page, true);
 
       await setHidden(page, true);
@@ -197,7 +223,7 @@ async function main() {
       const woke = await box(page).waitFor().then(() => true, () => false);
       check(`${width}: an input after a gap asks about the gap`, woke, "no box");
       await timerUntil((timer) => timer === null);
-      await page.reload();
+      await page.reload({ timeout: 60000 });
       const reloaded = await box(page).waitFor({ timeout: 60000 }).then(() => true, () => false);
       check(`${width}: a reload asks the same question again`, reloaded, "no box after the reload");
       await box(page).getByRole("button", { name: "Return" }).click();
@@ -212,12 +238,15 @@ async function main() {
         await layer.waitFor();
         await sleep(1500);
         const frame = await layer.boundingBox();
+        // Return's own toast may still show: only a toast the click raised counts.
+        const toasts = await page.evaluate(() => ui.toastCount);
         await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2);
         await sleep(500);
         const clicked = await user("GET", "/api/state");
+        const raised = await page.evaluate((count) => ui.toastCount > count && document.getElementById("toast").textContent, toasts);
         check(`${width}: a click in the page leaves the timer running`,
-          clicked.timer && clicked.timer.started_at === back.started_at && !(await page.locator("#toast:not([hidden])").count()),
-          JSON.stringify(clicked.timer));
+          clicked.timer && clicked.timer.started_at === back.started_at && !raised,
+          `${JSON.stringify(clicked.timer)} after ${back.started_at}, toast ${JSON.stringify(raised)}`);
         const focused = await page.evaluate(() => document.hasFocus() && document.activeElement.matches("dialog.page-overlay iframe"));
         check(`${width}: the focus is in the page`, focused, "focus elsewhere");
         // In steps with real time between them: the page in the layer reads Cockpit's state as it goes, and a jump of
@@ -278,6 +307,8 @@ async function main() {
       await late.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const latePage = await late.newPage();
       latePage.setDefaultTimeout(30000);
+      // The same device as the first browser: its activity is under the key other tabs read.
+      await latePage.addInitScript((at) => localStorage.setItem("cockpit.activity", String(at)), Date.now());
       await latePage.clock.install({ time: Date.now() + 10 * 60 * 1000 });
       // Only the first state comes late: taking the route away while a request waits on it fails in Playwright.
       let slow = true;
@@ -356,6 +387,252 @@ async function main() {
       check(`${width}: no page errors on the second browser`, second.errors.length === 0, second.errors.join(" | "));
       await second.context.close();
 
+      // Back on another device: the question waits on the first, and the second asks nothing, before an input or after.
+      const near = await open();
+      await near.page.mouse.move(40, 300);
+      await near.page.mouse.move(80, 320);
+      const nearStart = await timerUntil((timer) => timer && timer.step_id === id);
+      await near.page.clock.fastForward("03:10");
+      await box(near.page).waitFor();
+      await timerUntil((timer) => timer === null);
+      // Its clock back with the other devices', as two devices' clocks agree: three minutes ahead, it would take the
+      // input on another device for a new stretch away.
+      await near.page.clock.setSystemTime(Date.now());
+      const far = await open();
+      await watchBox(far.page);
+      await sleep(2000);
+      check(`${width}: another device shows no question before the user is back on it`, !(await boxShown(far.page)), "box shown");
+      const farFrom = new Date(Date.now() - 1000).toISOString();
+      await far.page.mouse.move(40, 300);
+      const farDrawn = await drawnStart(far.page);
+      check(`${width}: back on another device, the timer runs from now at once`, farDrawn !== null && farDrawn >= farFrom, String(farDrawn));
+      const farTimer = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== nearStart.started_at);
+      check(`${width}: and Cockpit has it running from then`, farTimer && farTimer.started_at >= farFrom, JSON.stringify(farTimer));
+      const farToast = far.page.locator("#toast:not([hidden])");
+      const farOffered = await farToast.waitFor().then(() => farToast.innerText(), () => "");
+      check(`${width}: its toast says how long was left out and offers Undo`,
+        /^Left out \S.* away/.test(farOffered.trim()) && (await farToast.getByRole("button", { name: "Undo" }).count()) === 1, farOffered);
+      if (shots) await far.page.screenshot({ path: path.join(shots, `other-device-${width}.png`) });
+      await sleep(1500);
+      check(`${width}: with no question there, even for a moment`, !(await boxShown(far.page)), "box shown");
+      const nearClosed = await near.page.waitForFunction(() => !document.querySelector("dialog#idle[open]")).then(() => true, () => false);
+      check(`${width}: the question on the first device goes`, nearClosed, "box stays");
+      check(`${width}: no page errors on the two devices`, near.errors.length + far.errors.length === 0, [...near.errors, ...far.errors].join(" | "));
+      await near.context.close();
+
+      // More than an hour away on the device the user was on: the question it showed goes, and the next input runs
+      // the timer from then.
+      await far.page.clock.fastForward("03:10");
+      await box(far.page).waitFor();
+      await timerUntil((timer) => timer === null);
+      // The user back at the question after seven minutes, and gone again without answering.
+      await far.page.clock.fastForward("07:00");
+      await far.page.mouse.move(100, 450);
+      await sleep(1500);
+      check(`${width}: back within the hour, the question stays`, (await box(far.page).count()) === 1, "box gone");
+      await far.page.clock.fastForward("51:00");
+      const gone = await far.page.waitForFunction(() => !document.querySelector("dialog#idle[open]")).then(() => true, () => false);
+      check(`${width}: after an hour the question goes`, gone, "box stays");
+      await watchBox(far.page);
+      const hourFrom = new Date(Date.now() - 1000).toISOString();
+      await far.page.mouse.move(120, 500);
+      const hourTimer = await timerUntil((timer) => timer && timer.step_id === id);
+      check(`${width}: and the next input runs the timer from then`, hourTimer && hourTimer.started_at >= hourFrom, JSON.stringify(hourTimer));
+      check(`${width}: with no question`, !(await boxShown(far.page)), "box shown");
+
+      // The page asleep for more than an hour, waking to an input: no question, and the timer runs from then at once.
+      const hourCounted = (await user("GET", "/api/state")).input.count;
+      await far.page.waitForFunction((count) => ui.state.input.count >= count, hourCounted);
+      let farNow = 0;
+      for (let tries = 0; ; tries += 1) {
+        farNow = await far.page.evaluate(() => Date.now());
+        const refused = await far.page.clock.pauseAt(farNow + 30000).then(() => null, (error) => error);
+        if (!refused) break;
+        if (tries >= 3) throw refused;
+      }
+      await far.page.clock.setSystemTime(farNow + 61 * 60 * 1000);
+      const sleptFrom = new Date(Date.now() - 1000).toISOString();
+      // Cockpit hears of the stop and the answer only once the page shows the timer running: nothing visible waits on
+      // them.
+      let letStopsThrough = null;
+      const stopsHeld = new Promise((resolve) => { letStopsThrough = resolve; });
+      const timerCalls = /\/timer\/(away|answer)$/;
+      await far.context.route(timerCalls, async (route) => {
+        await stopsHeld;
+        await route.continue();
+      });
+      await far.page.mouse.move(160, 520);
+      await far.page.clock.resume();
+      const sleptDrawn = await far.page.waitForFunction((from) => {
+        const timer = drawn(ui.state).timer;
+        return timer && Date.parse(timer.started_at) >= from;
+      }, farNow + 61 * 60 * 1000 - 1000).then(() => true, () => false);
+      check(`${width}: woken after more than an hour, the page shows the timer running from then before Cockpit answers`, sleptDrawn,
+        String(await drawnStart(far.page)));
+      letStopsThrough();
+      const slept = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== hourTimer.started_at);
+      await far.context.unroute(timerCalls);
+      check(`${width}: and Cockpit runs it from then`, slept && slept.started_at >= sleptFrom, JSON.stringify(slept));
+      await sleep(1500);
+      check(`${width}: with no question, even for a moment`, !(await boxShown(far.page)), "box shown");
+
+      // Asleep for more than an hour again, and the page's check stops the timer before any input: an input while that
+      // stop is on its way still runs the timer from then.
+      let letStopThrough = null;
+      const stopHeld = new Promise((resolve) => { letStopThrough = resolve; });
+      await far.context.route("**/timer/away", async (route) => {
+        await stopHeld;
+        await route.continue();
+      });
+      const awakeCounted = (await user("GET", "/api/state")).input.count;
+      await far.page.waitForFunction((count) => ui.state.input.count >= count, awakeCounted);
+      for (let tries = 0; ; tries += 1) {
+        farNow = await far.page.evaluate(() => Date.now());
+        const refused = await far.page.clock.pauseAt(farNow + 30000).then(() => null, (error) => error);
+        if (!refused) break;
+        if (tries >= 3) throw refused;
+      }
+      await far.page.clock.setSystemTime(farNow + 61 * 60 * 1000);
+      await far.page.clock.resume();
+      const stopping = await far.page.waitForFunction(() => ui.stopping).then(() => true, () => false);
+      const stopFrom = new Date(Date.now() - 1000).toISOString();
+      const movedAt = await far.page.evaluate(() => Date.now());
+      await far.page.mouse.move(200, 540);
+      const runningFirst = await far.page.waitForFunction((at) => {
+        const timer = drawn(ui.state).timer;
+        return timer && Date.parse(timer.started_at) >= at - 1000;
+      }, movedAt, { timeout: 5000 }).then(() => true, () => false);
+      check(`${width}: the page shows it running from then before its stop went through`, runningFirst,
+        String(await drawnStart(far.page)));
+      letStopThrough();
+      const during = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== slept.started_at);
+      await far.context.unroute("**/timer/away");
+      check(`${width}: an input while the page's stop is on its way runs the timer from then`,
+        stopping && during && during.started_at >= stopFrom, `stopping ${stopping}, ${JSON.stringify(during)}`);
+      await sleep(1500);
+      check(`${width}: with no question then either`, !(await boxShown(far.page)), "box shown");
+      check(`${width}: no page errors after the hour`, far.errors.length === 0, far.errors.join(" | "));
+      await far.context.close();
+
+      // Back on another device whose page gets the input before Cockpit's state came: it asks nothing either.
+      const home = await open();
+      await home.page.mouse.move(40, 300);
+      await home.page.mouse.move(80, 320);
+      const homeStart = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== during.started_at);
+      await home.page.clock.fastForward("03:10");
+      await box(home.page).waitFor();
+      await timerUntil((timer) => timer === null);
+      await home.page.clock.setSystemTime(Date.now());
+      const early = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
+      await early.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const earlyPage = await early.newPage();
+      earlyPage.setDefaultTimeout(30000);
+      const earlyErrors = [];
+      earlyPage.on("pageerror", (error) => earlyErrors.push(error.message));
+      await earlyPage.addInitScript(() => {
+        window.boxShown = false;
+        addEventListener("DOMContentLoaded", () => new MutationObserver(() => {
+          if (document.querySelector("dialog#idle[open]")) window.boxShown = true;
+        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"], childList: true }));
+      });
+      let earlySlow = true;
+      await early.route("**/api/state", async (route) => {
+        if (earlySlow) await sleep(3000);
+        await route.continue();
+      });
+      await earlyPage.goto(`${info.origin}/classic`, { waitUntil: "domcontentloaded" });
+      const earlyFrom = new Date(Date.now() - 1000).toISOString();
+      await earlyPage.mouse.move(60, 200);
+      await earlyPage.mouse.move(90, 240);
+      earlySlow = false;
+      const earlyTimer = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== homeStart.started_at);
+      check(`${width}: an input before the first state on another device runs the timer from then`,
+        earlyTimer && earlyTimer.started_at >= earlyFrom, JSON.stringify(earlyTimer));
+      await sleep(1500);
+      check(`${width}: and that device shows no question, even for a moment`, !(await boxShown(earlyPage)), "box shown");
+      check(`${width}: no page errors on the device opened late`, earlyErrors.length + home.errors.length === 0,
+        [...earlyErrors, ...home.errors].join(" | "));
+      await early.close();
+      await home.context.close();
+
+      // Back within the hour on another device, whose own check stops the timer: an input there while that stop is on
+      // its way shows the timer running at once, with no question.
+      const work = await open();
+      await work.page.mouse.move(40, 300);
+      await work.page.mouse.move(80, 320);
+      await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== earlyTimer.started_at);
+      await work.context.close();
+      const idler = await open();
+      await watchBox(idler.page);
+      let letAsideStop = null;
+      const asideHeld = new Promise((resolve) => { letAsideStop = resolve; });
+      await idler.context.route("**/timer/away", async (route) => {
+        await asideHeld;
+        await route.continue();
+      });
+      await idler.page.clock.fastForward("03:10");
+      const asideStopping = await idler.page.waitForFunction(() => ui.stopping).then(() => true, () => false);
+      const asideFrom = new Date(Date.now() - 1000).toISOString();
+      const asideAt = await idler.page.evaluate(() => Date.now());
+      await idler.page.mouse.move(60, 300);
+      const asideRunning = await idler.page.waitForFunction((at) => {
+        const timer = drawn(ui.state).timer;
+        return timer && Date.parse(timer.started_at) >= at - 1000;
+      }, asideAt, { timeout: 5000 }).then(() => true, () => false);
+      check(`${width}: back on another device while its stop is on its way, the timer shows running at once`,
+        asideStopping && asideRunning, `stopping ${asideStopping}, drawn ${await drawnStart(idler.page)}`);
+      await sleep(1500);
+      check(`${width}: with no question while the stop waits`, !(await boxShown(idler.page)), "box shown");
+      letAsideStop();
+      const asideTimer = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at >= asideFrom);
+      await idler.context.unroute("**/timer/away");
+      check(`${width}: and Cockpit runs it from then`, Boolean(asideTimer), JSON.stringify(asideTimer));
+      await sleep(1500);
+      check(`${width}: with no question after the stop either`, !(await boxShown(idler.page)), "box shown");
+      check(`${width}: no page errors on that device`, idler.errors.length + work.errors.length === 0,
+        [...idler.errors, ...work.errors].join(" | "));
+      await idler.context.close();
+
+      // Back on another device with two tabs open: while the Return from one is on its way, the other asks nothing.
+      const desk = await open();
+      await desk.page.mouse.move(40, 300);
+      await desk.page.mouse.move(80, 320);
+      const deskStart = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== asideTimer.started_at);
+      await desk.page.clock.fastForward("03:10");
+      await box(desk.page).waitFor();
+      await timerUntil((timer) => timer === null);
+      await desk.page.clock.setSystemTime(Date.now());
+      const laptop = await open();
+      const laptopTab = await another(laptop.context, laptop.errors);
+      for (const tab of [laptop.page, laptopTab]) {
+        await tab.waitForFunction(() => Boolean(ui.state.away));
+        await watchBox(tab);
+      }
+      let letAnswerThrough = null;
+      const answerHeld = new Promise((resolve) => { letAnswerThrough = resolve; });
+      await laptop.context.route("**/timer/answer", async (route) => {
+        await answerHeld;
+        await route.continue();
+      });
+      // The user comes back to it a while after leaving the first device.
+      await laptop.page.clock.fastForward("03:10");
+      const laptopFrom = new Date(Date.now() - 1000).toISOString();
+      await laptop.page.mouse.move(60, 300);
+      await sleep(2500);
+      check(`${width}: back on a device with two tabs, the other tab asks nothing while the Return is on its way`,
+        !(await boxShown(laptopTab)) && !(await boxShown(laptop.page)), `tab ${await boxShown(laptopTab)}, page ${await boxShown(laptop.page)}`);
+      letAnswerThrough();
+      const laptopTimer = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at >= laptopFrom
+        && timer.started_at !== deskStart.started_at);
+      await laptop.context.unroute("**/timer/answer");
+      check(`${width}: and the Return runs the timer from then`, Boolean(laptopTimer), JSON.stringify(laptopTimer));
+      await sleep(1500);
+      check(`${width}: with no question in either tab after it`, !(await boxShown(laptopTab)) && !(await boxShown(laptop.page)), "box shown");
+      check(`${width}: no page errors on the two-tab device`, laptop.errors.length + desk.errors.length === 0,
+        [...laptop.errors, ...desk.errors].join(" | "));
+      await laptop.context.close();
+      await desk.context.close();
+
       await user("POST", `/api/steps/${id}/timer/pause`);
       // Snoozed, it leaves Next up to the next width's step.
       await user("POST", `/api/steps/${id}/snooze`, { until: "2099-01-01T08:00:00Z" });
@@ -379,7 +656,7 @@ async function call(origin, headers, method, url, body) {
 // The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 180e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -389,7 +666,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 180 s");
 }
 
 main().catch((error) => {

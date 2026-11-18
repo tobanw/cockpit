@@ -10,7 +10,7 @@
 // - Send pressed while a Take back is still on its way to Cockpit waits for it, and hands the step off with its receipt
 //   kept; its notice keeps Take back, and says so when the Take back found the earlier message already gone.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
@@ -55,9 +55,9 @@ async function main() {
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
     // The fixture database's open steps are snoozed and its timer paused, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {

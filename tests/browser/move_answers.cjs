@@ -1,10 +1,16 @@
-// A move step Cockpit recommends offers "Yes, move it" and "No, let it wait" as one-press answers. On a copy of the
-// synthetic data, per width (1440 and 390 px): - the card shows both answers in its answer row, and no separate Move
-// button; - "Yes, move it" asks Cockpit to move the session to the step's account (the request is caught, so no real
-// session moves) and hands nothing to a session; - "No, let it wait" dismisses the step; - no page errors. Saves a
-// screenshot of the card per width in the work dir.  Starts serve_preview.py (this checkout's Cockpit on a copy of
-// a synthetic database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and
-// exits 1 when one failed.  Usage, from the checkout: node tests/browser/move_answers.cjs
+// A move step Cockpit recommends offers "Yes, move it" and "No, let it wait" as one-press answers. On a synthetic
+// database, on /classic at 1440 and 390 px:
+// - the card shows both answers in its answer row, and no separate Move button;
+// - "Yes, move it" asks Cockpit to move the session to the step's account (the request is caught, so no session
+//   moves) and hands nothing to a session;
+// - "No, let it wait" dismisses the step;
+// - no page errors.
+// Saves a screenshot of the card per width in the work folder.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives
+// a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/move_answers.cjs
 
 "use strict";
 
@@ -57,7 +63,7 @@ async function main() {
         item_key: key, need: `move:${SESSION}:work:20260115T100000`, score: 100,
         ask: "Move this item's session to the work Claude account, so it continues now?",
       })).step;
-      // The answers as moves.sync puts them: agents may not give an answer an action, so set them in the copy.
+      // The answers as moves.sync puts them: agents may not give an answer an action, so set them in the fixture database.
       execFileSync(PYTHON, ["-c", [
         "import json, sqlite3, sys",
         "sys.path.insert(0, 'src')",
@@ -88,7 +94,7 @@ async function main() {
         if (!(await card.evaluate((el) => el.classList.contains("open")))) await card.locator(".row-head .row-title").click();
       }
       await sleep(500);
-      const answers = await card.locator(".answers .answer").allInnerTexts();
+      const answers = await card.locator(".answers .answer:not(.task-done)").allInnerTexts();
       check(`${width} px: the card offers "Yes, move it" and "No, let it wait"`,
         JSON.stringify(answers.map((text) => text.trim())) === JSON.stringify(["Yes, move it", "No, let it wait"]), JSON.stringify(answers));
       check(`${width} px: no separate Move button`, (await card.locator('[aria-label="Move"]').count()) === 0, "a Move block is still there");

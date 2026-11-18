@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import subprocess
 import time
@@ -13,8 +14,16 @@ import pytest
 
 from cockpit import commands, db, delivery, permissions, store, sweeper
 from tests.conftest import SESSION_A, SESSION_B, World
-from tests.test_api import agent_client, put_item, put_step
+from tests.test_api import agent_client, put_card, put_item, put_step
 from tests.test_permission_answers import events
+
+
+# A press on a step with a session names no new one; a press on a step without one says where to start it.
+NO_START = {"new_cwd": None, "provider": None, "model": None, "effort": None, "account": None, "speed": None}
+
+
+def new_start(world: World) -> dict[str, Any]:
+    return NO_START | {"new_cwd": str(world.checkout)}
 
 
 def step_put(world: World, **fields: Any):
@@ -85,7 +94,7 @@ def test_run_runs_the_command_as_user_and_sends_its_output_to_the_step_s_session
     assert state_step(world, step["id"])["command"] == command | {"explain_html": "<p>Prints <strong>ok</strong>, the folder, and exits 3.</p>\n"}
 
     run_url = f"/api/steps/{step['id']}/run"
-    command_seen = {"command": command["run"], "cwd": command["cwd"], "session_id": SESSION_A}
+    command_seen = {"command": command["run"], "cwd": command["cwd"], "session_id": SESSION_A} | NO_START
     assert agent_client(world).post(run_url, json=command_seen, headers=world.agent()).status_code == 403
     changed = world.client.post(run_url, json=command_seen | {"command": "printf other"}, headers=world.user())
     assert changed.status_code == 409 and "read it again" in changed.text
@@ -129,10 +138,11 @@ def test_run_runs_the_command_as_user_and_sends_its_output_to_the_step_s_session
     assert texts.index(next(t for t in texts if "Sam pressed Run" in t)) < texts.index(next(t for t in texts if "exit code 3" in t))
 
 
-def test_run_needs_an_open_step_with_a_command_a_folder_and_a_session(world: World, tmp_path: Path) -> None:
+def test_run_needs_an_open_step_with_a_command_a_folder_and_somewhere_to_send_the_output(world: World, tmp_path: Path) -> None:
     put_item(world, key="gh:example-org/app#10")
-    bare = put_step(world, item_key="gh:example-org/app#10")["step"]
-    assert world.client.post(f"/api/steps/{bare['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A}, headers=world.user()).status_code == 409
+    # Each step is on a task of its own: a task shows one card at a time (SPEC NEXT-55).
+    bare = put_card(world, "review@abc")["step"]
+    assert world.client.post(f"/api/steps/{bare['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A} | NO_START, headers=world.user()).status_code == 409
     assert step_put(world, ask="Run it", command={"run": "true", "cwd": "relative/folder", "explain": "Does nothing."}).status_code == 400
     # A command comes with what it does in plain words (NEXT-40).
     unexplained = step_put(world, ask="Run it", command={"run": "true", "cwd": str(tmp_path)})
@@ -143,25 +153,74 @@ def test_run_needs_an_open_step_with_a_command_a_folder_and_a_session(world: Wor
     forged = step_put(world, ask="Run it", command={"run": heredoc, "cwd": "/tmp", "explain": "Does nothing."})
     assert forged.status_code == 400 and "sender header" in forged.text
     no_session = step_put(world, ask="Run it", command={"run": "true", "cwd": str(tmp_path), "explain": "Does nothing."}).json()["step"]
-    response = world.client.post(f"/api/steps/{no_session['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A}, headers=world.user())
-    assert response.status_code == 409 and "no session" in response.text
+    # The page saw no session, so it names none; without a checkout to start one in there is nowhere to send the output.
+    response = world.client.post(f"/api/steps/{no_session['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": None} | NO_START, headers=world.user())
+    assert response.status_code == 400 and "no linked session" in response.text
+    assert state_step(world, no_session["id"])["run"] is None
     put_item(world, key="gh:example-org/app#10", sessions=[SESSION_A])
-    gone = step_put(world, need="run:gone", ask="Run it", command={"run": "true", "cwd": str(tmp_path / "gone"), "explain": "Does nothing."}).json()
-    response = world.client.post(f"/api/steps/{gone['step']['id']}/run", json={"command": "true", "cwd": str(tmp_path / "gone"), "session_id": SESSION_A}, headers=world.user())
+    gone = put_card(world, "run:gone", ask="Run it", command={"run": "true", "cwd": str(tmp_path / "gone"), "explain": "Does nothing."})
+    response = world.client.post(f"/api/steps/{gone['step']['id']}/run", json={"command": "true", "cwd": str(tmp_path / "gone"), "session_id": SESSION_A} | NO_START, headers=world.user())
     assert response.status_code == 400 and "not a folder" in response.text
     # A folder as long as a step may name is one its Run may name too.
     deep = str(tmp_path / ("d" * 200) / ("e" * 200))
-    long = step_put(world, need="run:long", ask="Run it", command={"run": "true", "cwd": deep, "explain": "Does nothing."}).json()
-    response = world.client.post(f"/api/steps/{long['step']['id']}/run", json={"command": "true", "cwd": deep, "session_id": SESSION_A}, headers=world.user())
+    long = put_card(world, "run:long", ask="Run it", command={"run": "true", "cwd": deep, "explain": "Does nothing."})
+    response = world.client.post(f"/api/steps/{long['step']['id']}/run", json={"command": "true", "cwd": deep, "session_id": SESSION_A} | NO_START, headers=world.user())
     assert response.status_code == 400 and "not a folder" in response.text
     # A run hands the step over, so a second press finds it with its session.
-    first = world.client.post(f"/api/steps/{no_session['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A}, headers=world.user())
+    first = world.client.post(f"/api/steps/{no_session['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A} | NO_START, headers=world.user())
     assert first.status_code == 200
-    again = world.client.post(f"/api/steps/{no_session['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A}, headers=world.user())
+    again = world.client.post(f"/api/steps/{no_session['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A} | NO_START, headers=world.user())
     assert again.status_code == 409
     wait_for_run(world, first.json()["run"]["id"])
     put_step(world, item_key="gh:example-org/app#10", need="run:readback", command=None)
     assert state_step(world, no_session["id"])["command"] is None
+
+
+def test_run_on_a_step_with_no_session_starts_one_that_gets_the_output(world: World, tmp_path: Path) -> None:
+    put_item(world, key="gh:example-org/app#10")
+    command = {"run": "printf 'readback ok'", "cwd": str(tmp_path), "explain": "Prints ok."}
+    step = step_put(world, ask="Check the export folder", command=command).json()["step"]
+    assert state_step(world, step["id"])["target"] is None
+    seen = {"command": command["run"], "cwd": command["cwd"], "session_id": None}
+
+    pressed = world.client.post(f"/api/steps/{step['id']}/run", json=seen | new_start(world), headers=world.user())
+    assert pressed.status_code == 200, pressed.text
+    started = pressed.json()["message"]
+    assert (started["session_id"], started["new_cwd"], started["step_id"]) == (None, str(world.checkout), step["id"])
+    assert started["text"].startswith(f"Sam pressed Run on step {step['id']}.")
+
+    run = wait_for_run(world, pressed.json()["run"]["id"])
+    assert message(world, started["id"])["session_id"] == SESSION_B
+    assert run["session_id"] == SESSION_B
+    result = message(world, run["result_message_id"])
+    assert (result["session_id"], result["step_id"]) == (SESSION_B, step["id"])
+    assert "readback ok" in result["text"]
+    assert state_step(world, step["id"])["target"]["session_id"] == SESSION_B
+    # A page that still shows no session is now out of date: the step has one.
+    stale = world.client.post(f"/api/steps/{step['id']}/run", json=seen | new_start(world), headers=world.user())
+    assert stale.status_code == 409
+
+
+def test_a_run_whose_new_session_never_started_keeps_its_result_on_the_card(
+    world: World, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    put_item(world, key="gh:example-org/app#10")
+    step = step_put(world, ask="Run it", command={"run": "true", "cwd": str(tmp_path), "explain": "Does nothing."}).json()["step"]
+    conn = db.connect(world.db_path)
+    try:
+        insert = "INSERT INTO command_runs (step_id, session_id, command_text, cwd, started_at) VALUES (?, NULL, 'true', ?, ?)"
+        run_id = conn.execute(insert, (step["id"], str(tmp_path), db.now_iso())).lastrowid
+        with caplog.at_level(logging.ERROR):
+            assert commands.finish(conn, world.checkout.parent, run_id, 0, "", 0, "") is None
+        ended = store.get_run(conn, run_id)
+        assert (ended["exit_code"], ended["finished_at"] is not None, ended["result_message_id"]) == (0, True, None)
+        assert f"command run {run_id} on step {step['id']} ended with no session to tell" in caplog.text
+        # A restart finds the same: nothing to tell, and the run ends.
+        cut_off = conn.execute(insert, (step["id"], str(tmp_path), db.now_iso())).lastrowid
+        assert commands.interrupted(conn, world.checkout.parent) == []
+        assert store.get_run(conn, cut_off)["output"] == commands.RESTARTED
+    finally:
+        conn.close()
 
 
 def test_a_run_stops_at_the_timeout_and_a_restart_ends_a_run_that_was_cut_off(
@@ -171,7 +230,7 @@ def test_a_run_stops_at_the_timeout_and_a_restart_ends_a_run_that_was_cut_off(
     monkeypatch.setattr(commands, "KILL_GRACE_SECONDS", 1)
     put_item(world, key="gh:example-org/app#10", sessions=[SESSION_A])
     step = step_put(world, ask="Run it", command={"run": "echo started; sleep 30", "cwd": str(tmp_path), "explain": "Does nothing."}).json()["step"]
-    pressed = world.client.post(f"/api/steps/{step['id']}/run", json={"command": "echo started; sleep 30", "cwd": str(tmp_path), "session_id": SESSION_A},
+    pressed = world.client.post(f"/api/steps/{step['id']}/run", json={"command": "echo started; sleep 30", "cwd": str(tmp_path), "session_id": SESSION_A} | NO_START,
                                 headers=world.user())
     run = wait_for_run(world, pressed.json()["run"]["id"])
     assert run["exit_code"] is None
@@ -425,7 +484,7 @@ def test_allow_adds_the_step_s_rule_and_hands_the_step_to_its_session(world: Wor
     assert state_step(world, step["id"])["permission"] == wanted
 
     allow_url = f"/api/steps/{step['id']}/allow"
-    seen = wanted | {"session_id": SESSION_A}
+    seen = wanted | {"session_id": SESSION_A} | NO_START
     assert agent_client(world).post(allow_url, json=seen, headers=world.agent()).status_code == 403
     other = world.client.post(allow_url, json=seen | {"rule": "Bash(rm build *)"}, headers=world.user())
     assert other.status_code == 409
@@ -444,12 +503,27 @@ def test_allow_adds_the_step_s_rule_and_hands_the_step_to_its_session(world: Wor
     assert world.client.post(allow_url, json=seen, headers=world.user()).status_code == 409
 
 
+def test_allow_on_a_step_with_no_session_starts_one_with_the_news(world: World) -> None:
+    put_item(world, key="gh:example-org/app#10")
+    wanted = {"list": "allow", "rule": "Bash(ls build *)"}
+    step = step_put(world, ask="Let the session list build files", permission=wanted).json()["step"]
+    allow_url = f"/api/steps/{step['id']}/allow"
+    allowed = world.client.post(allow_url, json=wanted | {"session_id": None} | new_start(world), headers=world.user())
+    assert allowed.status_code == 200, allowed.text
+    assert "Bash(ls build *)" in json.loads(world.claude_settings.read_text())["permissions"]["allow"]
+    sent = allowed.json()
+    assert (sent["author"], sent["new_cwd"], sent["step_id"]) == ("cockpit", str(world.checkout), step["id"])
+    assert sent["text"].startswith(f"Sam pressed Allow on step {step['id']}")
+    assert message(world, sent["id"])["session_id"] == SESSION_B
+    assert [entry["id"] for entry in world.client.get("/api/state").json()["with_agents"]] == [step["id"]]
+
+
 def test_allow_is_final_once_the_session_returns_the_step(world: World) -> None:
     put_item(world, key="gh:example-org/app#10", sessions=[SESSION_A])
     wanted = {"list": "allow", "rule": "Bash(ls build *)"}
     step = step_put(world, ask="Let the session list build files", permission=wanted).json()["step"]
     allow_url = f"/api/steps/{step['id']}/allow"
-    seen = wanted | {"session_id": SESSION_A}
+    seen = wanted | {"session_id": SESSION_A} | NO_START
     assert world.client.post(allow_url, json=seen, headers=world.user()).status_code == 200
     returned = agent_client(world).post(
         f"/api/steps/{step['id']}/return", json={"note": "Done: the rule is in"}, headers=world.agent("app")
@@ -480,7 +554,7 @@ def test_allow_is_final_once_the_session_returns_the_step(world: World) -> None:
     assert same["permission_allowed_at"] == returned_step["permission_allowed_at"]
     other = {"list": "allow", "rule": "Bash(ls exports *)"}
     assert step_put(world, ask="Let the session list export files", permission=other).json()["step"]["permission_allowed_at"] is None
-    assert world.client.post(allow_url, json=other | {"session_id": SESSION_A}, headers=world.user()).status_code == 200
+    assert world.client.post(allow_url, json=other | {"session_id": SESSION_A} | NO_START, headers=world.user()).status_code == 200
 
     # A withdrawn step put back with its old rule asks again.
     agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("app"))
@@ -508,7 +582,7 @@ def test_an_agent_cannot_change_the_step_while_allow_hands_it_off(world: World, 
         return real_add_rule(*args)
 
     monkeypatch.setattr(permissions, "add_rule", agent_writes_first)
-    allowed = world.client.post(f"/api/steps/{step['id']}/allow", json=wanted | {"session_id": SESSION_A}, headers=world.user())
+    allowed = world.client.post(f"/api/steps/{step['id']}/allow", json=wanted | {"session_id": SESSION_A} | NO_START, headers=world.user())
     assert allowed.status_code == 200, allowed.text
     assert refused == ["database is locked"]
     assert state_step(world, step["id"])["ask"] == "Let the session list build files"

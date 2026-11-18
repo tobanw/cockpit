@@ -233,9 +233,11 @@ def test_the_session_s_question_drops_the_handed_step_s_reply_hint(world: World)
 def test_a_session_s_question_goes_on_its_handed_step_while_another_step_covers_it(world: World) -> None:
     """a second open step on the session's item covers the session, yet its answer comes back (NEXT-37)."""
     put_item(world, "note:a", [SESSION_A])
-    agent(world).post("/api/steps", json={"item_key": "note:a", "need": "other", "ask": "Read the notes"},
-                      headers=world.agent())
     step = handed_step(world, {"need": "complete", "ask": "Is this task done?"}, SESSION_A)
+    # Only the user's own put adds a step beside a handed one (SPEC NEXT-55).
+    other = world.client.post("/api/steps", json={"item_key": "note:a", "need": "other", "ask": "Read the notes"},
+                              headers=world.user())
+    assert other.status_code == 200, other.text
     sync(world)
     asks = {shown["id"]: shown["ask"] for shown in state(world)["queue"]}
     assert asks[step["id"]] == "Pick A or B"
@@ -269,12 +271,13 @@ def test_a_session_holding_two_handed_steps_asks_on_the_one_handed_last(world: W
     """A session holding two handed steps asks on the one handed last."""
     put_item(world, "note:a", [SESSION_A])
     ids = []
-    for need in ("check:1", "check:2"):
-        put = agent(world).post("/api/steps", json={"item_key": "note:a", "need": need, "ask": f"Run {need}?"},
-                                headers=world.agent())
+    for need, sent_at in (("check:1", "2026-01-04T08:00:00Z"), ("check:2", "2026-01-04T08:30:00Z")):
+        # Only the user's own put adds a step beside a handed one (SPEC NEXT-55).
+        client, headers = (world.client, world.user()) if ids else (agent(world), world.agent())
+        put = client.post("/api/steps", json={"item_key": "note:a", "need": need, "ask": f"Run {need}?"}, headers=headers)
         assert put.status_code == 200, put.text
-        ids.append(put.json()["step"]["id"])
-    for step_id, sent_at in zip(ids, ("2026-01-04T08:00:00Z", "2026-01-04T08:30:00Z"), strict=True):
+        step_id = put.json()["step"]["id"]
+        ids.append(step_id)
         handed = world.client.post(f"/api/steps/{step_id}/hand-off", json={"text": "Go on", "session_id": SESSION_A},
                                    headers=world.user())
         assert handed.status_code == 200, handed.text

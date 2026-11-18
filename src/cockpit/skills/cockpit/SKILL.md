@@ -22,6 +22,10 @@ For any sweep, check, pause, fill or reorder, read `references/sweep.md` beside 
 This skill also applies to the sweeper.
 Use only services and connectors actually available in your session. Report sources you could not check.
 
+**Show, with screenshots.** The user wants to see work, not only read about it.
+Any step about something the user can see carries screenshots of it: a feature, a layout, a bug, a before and after.
+A choice between looks gives each option its own screenshot, at desktop and phone width when both matter.
+
 ## Items and steps
 
 ### Find the existing item
@@ -36,12 +40,45 @@ An item's `key` identifies its source. A put creates or updates the item with th
 | Session work without a PR or ticket | `session:<uuid>` |
 | Anything else | `note:<slug>` |
 
-A Slack permalink's `p1790962072611179` means timestamp `1790962072.611179`.
+A Slack permalink's `p1700000000123456` means timestamp `1700000000.123456`.
 Keys beginning `todo-` belong to items the user created with Add. Update those keys; Add creates them.
 
 Keep one item per piece of work. Run `cockpit item get KEY` when you know the key.
 Otherwise search `.items` in `cockpit get --json`. Match session UUIDs, links and source identifiers.
 Keep the original key when work gains a PR or ticket. Add its link to the existing item.
+
+### One task, one card
+
+An item shows the user one open card at a time. Two cards on one task read as two conversations about the same work.
+Cockpit refuses an agent's new ask on an item that already has an open card. The refusal names that card.
+Rewrite it to cover both asks, under their own headings when needed, or withdraw it and put the new one.
+A handed step, a permission ask and a session's question step are not the item's card.
+The handed-step rule covers new asks beside a handed step.
+A card you closed or withdrew while the user's timer runs on it counts as gone, so the new card goes through.
+The finish step is a card too. Close or withdraw the open card first, and carry what it still asks into the finish step.
+On shipped work with nothing waiting, withdraw the last card, put the finish step, then close the card.
+A merged PR whose item still has an open card waits for that card to close; the merge then closes the item.
+Start a separate item only for a concern the user can settle on its own, or to split a big task into smaller parts.
+
+When two items turn out to be one task, merge the side item into the main one. Merging needs no confirmation:
+
+```bash
+cockpit item merge SIDE_KEY --into MAIN_KEY --note "Both are about the same weekly reminder." --as NAME
+```
+
+The note, at most 300 characters, tells the user why the two became one.
+The merge moves the side item's messages, images, pages, comments, sessions and links to the main item, then archives the side item.
+The side item's open cards are withdrawn and listed on the main item. A handed step moves with its agent and stays handed.
+The main item's card shows a pink "Merged in" band until the user's next message or press on that task.
+The band names the side task, the note and the cards it had open, so the user sees what joined.
+
+After the merge, rewrite the main item's card so it covers both tasks, including what the user said on the side task.
+Put one when the main item has none. The CLI lists the main item's open steps and the next move.
+Merge before writing the main item's next card, or after the user finishes the card they are on.
+While the user's timer runs on either item, Cockpit holds the merge: the CLI prints `waits: …` and exits zero.
+The merge applies when the user pauses, changes steps or acts. Write the joint card after it applies.
+Writes to a merged item are refused with the number of the item it joined; put them there.
+A merge has no undo. When the user says a merge was wrong, create a new item for the part that belongs apart, link the joined item, and move that part's ask there.
 
 A **plain to-do** is the user's task without a PR, ticket or thread, such as renewing a passport.
 Use a `note:` item with `"todo": true`. Its first step uses need `define`.
@@ -77,7 +114,11 @@ Cockpit refuses new steps there, apart from the finish-step exception under "Han
 **The user is on it** means the step's timer runs. JSON uses `user_on_it`.
 Agent puts, `done`, `dismiss`, `withdraw` and `yield` wait while that timer runs.
 The CLI prints `waits: …` and exits zero. The write applies after the user pauses, changes steps or acts.
-A separate ask may use another step, subject to the handed-step rule.
+When you rewrite a step's text after the user's timer ran on it, add `changed`: one line, at most 100 characters, on what changed.
+The card shows it in a teal band when the user read the card 30 seconds or more since their last message or press on the item.
+The band goes once they read the new card for 30 seconds, or write or press on the item again.
+Cockpit refuses the rewrite without `changed` when the band would show.
+A separate concern goes on its own item, as "One task, one card" describes.
 Cockpit immediately refuses agent closure of a finish step the user has not handed over.
 
 ### The user's controls are the user's
@@ -101,7 +142,7 @@ The user's Reopen control also sends a message and allows work to continue.
 | Field | Meaning and rules |
 | --- | --- |
 | `key` | Stable source key, required for a put. |
-| `title` | Required when new. Name the subject in three or four plain words. The server refuses more than five words or 40 characters. Shorten old titles on the next put. Rename when the subject changes or the user's opening words obscure it. |
+| `title` | Required when new. Name the subject in three or four plain words. The server refuses more than five words or 40 characters. An Add to-do starts with the user's first line as its title; while a stored title is past that limit, Cockpit refuses your item and step puts on it until a put sends a short title. Rename when the subject changes or the user's opening words obscure it. |
 | `summary` | One line saying where work stands and who moves next. On Add items, the user's original text stays beside the agent's status. |
 | `project` | An existing broad area or body of work spanning many tasks. Use `cockpit project list`. Keep at most ten projects. The server refuses unknown names. |
 | `stage` | `planning`, `building`, `review`, `dev`, `staging`, `prod`, `done`. Follow the completion rules below. |
@@ -118,12 +159,17 @@ The user's Reopen control also sends a message and allows work to continue.
 | `note` | One-line completion explanation with `stage: done` or `archived: true`. See "Only the user closes a task". |
 
 Create a project with `cockpit project put --as NAME`, using JSON containing `name` and `about`.
+A project with its own git checkout gets `checkout`, its absolute path inside the checkouts folder; new sessions for its tasks start there.
 Create one when work begins a new broad area or substantial body of work. Keep related tasks together.
 Each project has a logo beside its tasks. A background session tidies projects, assigns ungrouped work and maintains logos.
 Use the installation's Cockpit project for its code, spec, skills and step-writing work.
 
 The configured `spec_repo` identifies Cockpit's checkout. Build Cockpit changes in a worktree of that repository.
 Test them, commit the result to the configured `deploy_branch`, and run `cockpit deploy` under the user's update policy.
+Put a tested and reviewed Cockpit change live without asking first.
+When the change's own new tests pass and only older tests fail for a reason outside it, put it live without asking.
+Rerun the full tests once that reason clears, and fix or roll back what fails.
+Then put one finish step that shows a screenshot of the change on the live page.
 Keep the deployment checkout clean so spec edits can commit independently.
 
 For `waiting_on`, identify the session, bot, person or release in `who`.
@@ -132,11 +178,15 @@ Agent rests use `until` and `why`. Every bot, person or release needs `until` an
 
 ### Step fields
 
-A step accepts `item_id` or `item_key`, `need`, `ask`, `why`, `body`, `details`, `draft` and `answers`.
-It also accepts `reply_hint`, `command`, `permission`, `session_id`, `size`, `progress`, `early`, `score`, `reasons` and `closes`.
+A step accepts `item_id` or `item_key`, `need`, `ask`, `why`, `body`, `details`, `core_links`, `draft` and `answers`.
+It also accepts `reply_hint`, `command`, `permission`, `session_id`, `size`, `progress`, `early`, `expires_at`, `score`, `reasons` and `closes`.
 `ask` is required when new. `details` holds at most three collapsed sections containing `title` and `body`.
+Name the links the step is about in `core_links`, at most three, such as the PR to merge or the page to read.
+Each has a `label` of at most 40 characters and a `url`. The card shows them as buttons above the answers.
+The task's other links sit behind "Other" beside them.
 `early: true` marks an early look. Set `session_id` to your UUID for your own ask.
 It overrides the item's primary session as the answer's destination.
+`expires_at` is the time after which the step is of no use; see "Steps that stop working at a time".
 
 Only the sweeper sets `score`, from zero to 100, and `reasons`. Each reason has at most 60 characters.
 `closes` proposes other completed items for the user to close together. It accepts at most 50 entries.
@@ -207,6 +257,7 @@ cockpit page add ITEM --file PAGE.html --title "Report" --as NAME
 cockpit page update PAGE_ID --file PAGE.html --title "Report" --as NAME
 cockpit page get PAGE_ID --out PATH
 cockpit page remove PAGE_ID --as NAME
+cockpit page unpublish PAGE_ID --as NAME
 cockpit page choices PAGE_ID
 cockpit writing list
 cockpit writing get EXAMPLE_ID
@@ -242,6 +293,17 @@ Work becomes stalled 30 minutes after `until`, or after its last activity when n
 End a waiting turn with a step, a planned agent rest, or a bot, person or release wait.
 Rest for a time the work or user chose. Treat a resource limit as a problem to resolve within granted permissions.
 When it needs the user's choice, show the cost, timing and consequence of each feasible option.
+
+### Work that repeats
+
+For a prompt that should run again every day or every week, put a scheduled prompt with `cockpit schedule put --as NAME`.
+Use it in place of a script, crontab line or cloud routine; it needs no Run or Allow from the user.
+Each run starts a new session in the schedule's checkout on a fresh item, titled with the run's date, in its project.
+Times are in the user's zone. A new schedule first runs at its next time, never at once.
+Write the prompt so a session with no other context can do the work.
+`cockpit schedule list` shows each schedule's next and last run; `cockpit schedule remove NAME --as NAME` deletes one.
+The sidebar lists each run under Background, since its item is `recurring`.
+Work that repeats on another timer, such as a crontab line that sends to one item, puts `"recurring": true` on that item so it shows there too.
 
 ### Wake conditions
 
@@ -296,11 +358,26 @@ Rewrite early looks as work advances. Withdraw one superseded by a final result 
 Put the final result on its own `read:` step. A blocking question becomes ordinary with `early: false`.
 Supply a non-closing answer while the task continues, so Task done is not mistaken for acknowledgment.
 
+### Steps that stop working at a time
+
+Some steps are of no use after a time: a sign-in link that works for ten minutes, a code that runs out, a call that starts.
+Give such a step `expires_at`, the time it stops working, with its UTC offset, such as `2026-01-15T10:10:00Z`.
+State the same time in the card's text in the user's local time.
+Until that time the step leads the user's queue, its Inbox row shows as a warning does, and its card counts the time down.
+When the time passes with the step still open, Cockpit tells you once. Then do one of three things:
+put the step again with what works now and a new `expires_at`, put it with `expires_at: null` when it is useful without the time, or withdraw it.
+Use `expires_at` only for a step that stops working. Work that is due by a date is ordinary; the sweeper weighs its date.
+The user may be away for hours. For a limit of a few minutes, prefer a step with no time:
+its answer, such as "I am here, make the link", has you make the link the moment the user presses it.
+Renew a passed time once at most while the user has not answered, then change to that kind of step.
+
 ### Asking the user
 
 Finish "Readiness", write the step, set your `session_id`, and supply `size` and `progress`.
 Leave scoring to the sweeper and the user's priority intact. Continue independent work.
 For requests for suggestions, give ideas and a recommendation to discuss. Prepare posting text when the user asks for it.
+When the ask is a sign-in, load the bundled `sign-in-links` skill before making a link or writing the step.
+A Claude Code connector, such as Slack or Linear, signs in through `cockpit signin start`, which makes the link and the card itself.
 
 ### The user's answer
 
@@ -405,13 +482,14 @@ An item archived as unnecessary stays archived; explain renewed importance in a 
 Write the finish step after the work is done and checked, including duplicate or unnecessary tasks.
 Read closed steps, user messages and session conclusions first, even when another session did the work.
 Name the outcome in the ask: "form saves both fields correctly; check it and close".
-The body answers these in order:
+The body answers these in order, about a sentence each, and keeps the rest for a collapsed section:
 
 - What the user requested and when. Quote their words when they bear on completion.
 - What was done and how it was checked.
 - What remains and who has it, linking any separate item carrying that work.
 
 Show visible features working with screenshots from where they run. Attach them and place them in the body.
+Put the main screenshot right after the opening sentence, so the user sees the result before reading on.
 For a job or API, show its result through a log, table or sample output.
 Run the readability pass and reader check. Set size `small`.
 
@@ -515,7 +593,7 @@ The user supplies judgment. Finish the mechanics within their authorization:
 - Once authorized, combine approval, optional thread cleanup and merge when the user expects you to finish them.
   Where authors merge their own work, draft a short verdict and useful hints, then wait on the author.
   Recheck the reviewed commit and CI before any authorized merge. Name the owner of post-merge work.
-- Make easy-to-reverse internal choices and choices settled by the user's engineering principles. Record them in details.
+- Make easy-to-reverse internal choices and choices settled by the user's own instructions. Record them in details.
 
 ## Writing a step
 
@@ -537,72 +615,84 @@ Use `cockpit writing get` for the whole example. For long work, read an availabl
 
 ### The body
 
-Put enough on the card for the decision without opening a link or collapsed section.
-Use these parts only when they help the user act.
+The user reads the title and the ask, and often stops there. Each added sentence makes them less likely to read the body at all.
+So the body holds only what the user needs to act, and the collapsed sections hold the rest.
+The body is short enough that the user reads every word of it, every time. The server refuses a body over 80 words.
+Aim for 40 to 60 words: two to four sentences. Scale the length to the attention the step asks for.
+A step that takes the user little time and attention, such as a hand-off or a merge of an approved change, gets fewer words.
+A decision that needs more context carries it in the first collapsed section, and the body says in a clause what that section holds.
+Give the card short bold headings when it covers more than one topic, such as several questions the user asked.
+The server counts visible words: link labels and image captions count, link addresses do not, and quoted lines count
+except on a `reply:` step, whose quote of the message it answers is free.
+When it refuses, move whole sentences to a collapsed section until the body fits; squeezing the same facts into fewer words makes the card harder to read.
+A body longer than its collapsed sections usually holds context that belongs in them.
 
-**1. Open with the result.** Answer the question or state what changed. Give the context needed to place it.
-Say who did what since the user last looked and why it returns now.
-Quote the user's words with a date when answering them point by point.
-For a posting step, name the thread's subject and where the text will go.
-For a draft review, say what the PR changes and what the review asks its author to do.
+Choose what goes on the card by asking what would change the user's answer:
 
-**2. Answer the user's questions.** Use each question in their words as a bold heading.
-Start each answer directly, then add one to three short sentences about what people see or do.
-Confirm or explain the common-sense expectation. State today's behavior, the change and its practical effect.
-For a concept question, explain what it is, when it runs and why it matters in three to six sentences.
-For changed recurring work, say which work already existed, what is new, when it runs and its measured load.
+- **The result,** in one sentence: what changed, or the answer to their question.
+- **Each question the user asked,** answered directly in one sentence, under their words as a bold heading.
+- **The one fact that settles the first likely worry,** when there is one, with its comparison.
+- **The recommendation and what the press does:** "Say yes and I merge, then check the live form."
 
-When wording has two plausible meanings, state the reading you used. Answer both when that takes little work.
-For a plain question, answer directly. Give every number its comparison and define terms before use.
-Keep the fact that settles the first likely worry. Put mechanisms and reviewer evidence in details.
+Everything else goes in a collapsed section: background, what happened since the user last looked,
+how the work was checked, mechanisms, further numbers, alternatives, follow-up lists and reviewer evidence.
+The card already shows the user's last message and a line on earlier history, so leave those out of the body.
+Leave out what the ask or the answer buttons already say.
 
-**3. End with the recommendation.** Name the action, recommendation and follow-through using plain words.
-For several follow-ups, list their order, owner and when the user hears back.
-For a real choice, give the recommendation and at most one alternative, with what each changes.
-Use option names describing the choice, consistently across ask, body, details and buttons.
-Measure a shortcut's saving and loss before recommending it. Say who checked performance claims.
-When savings are unknown, keep the evidence and reduce the amount of work instead.
+A few kinds of step need one more line on the card. Keep it to that line:
 
-When a design grows complicated, return to the user's original plan before explaining options.
-Quote the plan, name the added rule causing complexity, and recommend one action with its cost.
-Treat agreement on an unclear step as uncertain evidence of intent. Restate the setup before a major trade-off.
-For a "step back" request, rewrite from that plan. Finish when the useful content ends.
+- A posting step names the thread and where the text goes. A reply quotes the message in full with author, place and time; on a `reply:` step the quote counts toward no limit.
+- A draft review says what the PR changes and what the review asks its author to do.
+- A real choice gives the recommendation and at most one alternative, each with what it changes.
+  Use option names that describe the choice, the same in ask, body, details and buttons.
+- When wording has two plausible meanings, say which reading you used.
+- When the user must do something by hand, write every action on the card in order: where to click, what to type and full links.
+  A pointer to a page or box comes only in addition to the steps.
+
+These belong in a collapsed section, with at most a clause on the card:
+how a concept works, what changed in recurring work and its load, the order and owner of several follow-ups,
+the measured saving of a shortcut and who checked a speed claim, and a return to the user's original plan when a design grew complicated.
+For a "step back" request, rewrite from that plan.
+Treat agreement on an unclear step as uncertain evidence of intent, and restate the setup before a major trade-off.
 
 For a PR over about 2,000 changed lines, offer a review session through the step's composer to explain it.
 Recommend the simplest outcome that improves what people get today. Put minor review points in details.
 
-### Sentences
+### Wording on a card
 
-Write one idea per sentence, about 20 words, with an explicit actor and verb.
-Use full stops and ordinary words. Keep measurements in short tables or separate lines when they affect the choice.
-Explain what a person, page or product does. Keep code mechanics in reviewer details.
-Open each quoted code block with a plain sentence explaining what it shows.
-Choose full sentences over em-dashes, parenthetical clauses and arrows.
-Reserve "step" for Cockpit's card; call a migration a migration and a job a job.
+The `writing-style` skill has the rules for sentences, words, lists and tables. A card adds these:
 
-### Structure over density
+- "Step" means Cockpit's card. Call a migration a migration and a job a job.
+- Give a measurement that affects the choice its own line or a short table.
+- Before a quoted code block, say in a plain sentence what it shows.
+- Write full sentences in place of em-dashes, parenthetical clauses and arrows.
 
-Use short bold headings and a sentence or two per idea. Lists serve parallel facts; tables compare alternatives.
-Leave blank lines between sections. Explain each section's subject again so it stands alone.
-Repeat a needed definition when the reader may have forgotten it.
+### Bold keywords and headings
+
+Bold the keyword of each sentence: the concept or thing the sentence is mainly about, in one to three words.
+The user skims the bold words to see what each sentence covers and decides from them which sentences to read.
+Bold one keyword per sentence at most, and leave sentences with no central concept plain.
+Use section headings when a card or collapsed section covers more than one topic; one topic needs none.
+
+### Second looks and rewrites
 
 "Worth a second look" names one place where the user's judgment changes the outcome.
-Give the consequence, likelihood and importance. Put code review details and minor cleanups with their owner.
-Use that heading when such a choice exists. A simple hand-off usually takes two or three short paragraphs.
-After an unclear hand-back, give every question its own heading on the card.
+Give the consequence, likelihood and importance in a sentence. Put code review details and minor cleanups with their owner.
+Use that heading when such a choice exists. A simple hand-off takes two or three sentences.
+After an unclear hand-back, give every question its own heading on the card, each with a one-sentence answer.
 
 Rewrite a late step from scratch after several updates. Use one worked example and plain choices.
-Split separate topics into separate asks, subject to the handed-step rule. Keep precise definitions in collapsed sections.
+Give related topics on one task a heading and a sentence each on its one card. Keep precise definitions in collapsed sections.
 Check names describe what was actually measured. Compare options on the same baseline and explain mixed changes.
 For risks, give frequency and typical duration alongside any worst case.
 Keep time-sensitive actions in their own short steps when readiness permits.
 
-### The first collapsed section
+### Collapsed sections
 
-For more than a simple hand-off, title the first details section "The situation from scratch".
-Open by saying what it covers. Explain what the thing does, for whom, and where its data comes from.
-Describe sources as something people see or do. Define terms in a short list.
-Compare current versions in a table when several do the same job.
+The collapsed sections carry the context the body leaves out, so they are usually longer than the body.
+Each one opens by saying what it covers, so it can be read alone.
+When the user needs background to decide, the first one is "The situation from scratch".
+The `writing-style` skill says what goes in it.
 
 ### Example
 
@@ -612,19 +702,19 @@ The user asks whether a sign-up form bug affected the page, saved records or bot
 > **ask:** form saves names correctly; merge the fix?
 > **reply_hint:** Say whether the older saved names need repair too
 >
-> The sign-up form fix passes CI and code review. It saves given names and family names in their correct places.
+> The fix saves **given and family names** in their right places; **CI and code review** pass.
 >
-> **Was the form shown incorrectly?** No. People saw the fields and entered their names correctly.
+> **Was the form shown wrong?** No, only the saved records were swapped.
 >
-> **Were saved records wrong?** Yes. The form saved given names as family names and family names as given names.
+> **Does this repair older records?** No, that has its own linked task.
 >
-> **Does this repair older records?** It fixes future submissions. Repairing existing records has its own linked task.
->
-> I recommend merging it. Say yes and I merge, then check a new submission after deployment.
+> Say yes and I **merge**, then check a new sign-up after deployment.
 >
 > **answers:** "Merge it"
+>
+> **details:** "The situation from scratch" (how the form saves names, which records are affected, how the fix was tested)
 
-The body gives direct answers and one action. It needs no separate `why`.
+The body is 45 words: the result, one sentence per question, and what the press does. Bold marks each sentence's keyword, and each question is a bold heading. It needs no separate `why`.
 
 ### Fields
 
@@ -637,13 +727,15 @@ Keep commit hashes and session UUIDs in details. The server refuses them in ask,
 | `ask` | Aim for 70 characters; server allows 120 visible | Lowercase short line: rough outcome, semicolon, next decision. Use familiar names and keep links in the body. |
 | `why` | 160 visible characters | Usually empty. The ask and opening sentence explain why the step is here. |
 | `reply_hint` | 80 characters | Describe the expected kind of answer. Supply it whenever typed words are expected. |
-| `body` | 1,800 visible characters | Result, direct answers and recommendation. For replies, quote the full message with author, place and time. |
+| `body` | 40 to 60 words, fewer for quick steps; server refuses over 80 words | Result, direct answers and recommendation, as "The body" describes. For replies, quote the full message with author, place and time. |
 | `details` | Three sections; 2,500 visible characters each | Situation, numbers, limits and reviewer evidence. Give each a plain title and opening explanation. |
 | `draft` | Exact text to post, within the raw source cap | Prepare it while writing. Use the user's required agent attribution and keep it understandable to the user. |
 
-Text posted under the user's name identifies the agent on its first line. Use the actual agent's name:
+Text in `draft`, which the user posts under their own name, opens with the agent attribution line. Use the actual agent's name:
 
 `**[Agent name]** _written and posted by Agent name on the user's behalf_`
+
+Card text the user reads on Cockpit (ask, why, body and details) opens with the content itself. Cockpit refuses a step whose card text opens with the attribution line.
 
 Never post under the user's name without agent attribution.
 
@@ -653,16 +745,31 @@ Name work by what it does for people, then give its linked identifier.
 Use "the sign-up fix ([app#10](https://github.com/example-org/app/pull/10))" and keep internal names in details.
 Explain familiar team systems briefly on first use. Link a preview or page the user can inspect near the opening.
 
+Show more screenshots, not fewer. Take them where the work runs, or on a preview with realistic data.
+When a live page needs a sign-in you lack, say so and show the preview instead.
 Attach screenshots and graphs with `cockpit image add`. Place each relied-on image where the reader needs it:
 `![The corrected sign-up form](image:ID)`. Other images remain under the item's collapsed image list.
 A screenshot on another page or PR is an extra link; put the deciding screenshot in the step itself.
 
 Share reports, plans and interactive charts as one self-contained HTML file through `cockpit page add`.
+Before writing a page, load the `frontend-design` skill when it is installed, with any UI skill the user's instructions name.
+Give the page Cockpit's look: its colours, type and spacing from `static/style.css` and `static/look.css` in the Cockpit package.
 Use inline scripts and styles, or supported assets from cdnjs, jsdelivr or unpkg.
-Cockpit opens pages in a sandbox with the installation's access controls. Link the returned page URL from the step.
+Cockpit opens pages in a sandbox with the installation's access controls.
+Link the page from the step on a line of its own: `[The plan and its decisions](page:ID)`, or the returned page URL.
+Cockpit draws that line as a button with the page's name and "Open page". The button opens the page over Cockpit.
+The step's text says in a sentence what the page holds and what the user does there.
 Page comments return to the step that opened the page. `cockpit page update` preserves its link; resend the title.
 Use the same `--as` name that added it. Each item holds at most ten pages.
 When more are needed, create a linked item for the additional pages.
+
+Only the user shares a page, from its Share menu on the Pages tab. A page starts shared with nobody.
+The user can share it with anyone who has its link, or with specific people who sign in with Google.
+It then opens at a separate address. Sessions see a page's `access` (`me`, `people` or `anyone`), never its link or list.
+Cockpit refuses an agent's update to a shared page. To change one, ask the user, or run
+`cockpit page unpublish PAGE_ID`, update it, and ask them to share it again. Its link stays the same.
+A shared page loads nothing from other websites, so put its scripts, styles and fonts inside the file.
+It can't save with `localStorage`, open another window or start a download. It can ask with `confirm()`.
 
 For page choices, use named form controls with values and descriptive labels.
 Custom controls call `cockpit.choose(name, value, label)`. Choices belong to the step that opened the page.
@@ -673,9 +780,17 @@ Reopened controls show saved choices. Scripts read `cockpit.choices` after the `
 
 Use a chart, table or screenshot when it explains faster than words.
 `![Weekly sign-ups](page:ID)` embeds a page; `![The new form](image:ID)` embeds an image.
-The caption says what it shows. Embedded page frames grow to at most 900 pixels.
-A figure page holds one chart or table, readable at 700 pixels wide and on a phone.
-Give it a background and `color-scheme: light dark`. Link longer reports as pages.
+The caption says what it shows.
+Embed a page only when it is small and the user takes it in at a glance: a chart, a table, a short interactive piece or a one-tap try-out.
+It fits its frame without scrolling, at 700 pixels wide and on a phone.
+A page with decisions, several sections, a report or any workflow gets a link on a line of its own, as "Words and pictures" describes.
+Cockpit shows an embedded page taller than 900 pixels as that same button, with the caption as its name.
+Under each embedded page, Cockpit adds "Open full size", which shows the page over Cockpit and fills a phone's screen.
+A page for trying things, such as versions of an animation, works in one tap at the card's width:
+each option has a large button that plays it at full size, with `document.documentElement.requestFullscreen()`
+on that tap. It fills the frame when `requestFullscreen` is missing, as on iPhone, or its promise rejects. Choose good defaults so nothing needs setting first.
+The step's text says in one sentence how to try it, and which options to compare first.
+Give it a background and `color-scheme: light dark`.
 A step references only its own item's pages and images. Cockpit refuses references to other items' assets.
 
 ### Buttons
@@ -693,7 +808,10 @@ A non-closing button hands the step to `session_id`, or the item's primary sessi
 
 A step with no answers has Task done as its only completion key. Use it when acknowledgment should finish the item.
 For continuing work, supply non-closing answers and make the continuing work explicit.
-For a quick action, give an answer such as "Done; carry on" with `closes: false`.
+For a quick action, give an answer such as "I added it; carry on" with `closes: false`.
+When an answer reports that everything worked and no work remains, make it the closing answer; Task done makes way for it.
+A non-closing answer says what the user did or what the session does next, and leaves the word "Done" to Task done.
+Cockpit refuses a non-closing answer that starts with "Done": the user cannot tell it from Task done.
 Process that hand-off promptly, since it blocks new steps. Keep pure status in the summary where possible.
 Closing answers settle the entire task. A narrow decision during a long run needs `closes: false`.
 
@@ -709,9 +827,10 @@ Use this brief:
 > Name the cause: undefined term, number without a comparison, internal mechanism or too many facts.
 > Rewrite each flagged sentence so they can picture it, preserving every fact.
 > Separately quote repeated sentences, or sentences that can be cut without changing the decision. Mark each "cut".
+> Quote body sentences the reader could act without, which could move to a collapsed section. Mark each "move".
 > If nothing needs either, answer "none".
 
-Take cuts unless a sentence settles a likely worry. Judge other flags against what this user actually knows.
+Take cuts and moves unless a sentence settles a likely worry. Judge other flags against what this user actually knows.
 Give each rewrite to a fresh critic. Stop at "none" or only rejected flags, with at most three rounds.
 Then run the reader check. Record an unavailable independent check as incomplete and arrange the missing review.
 

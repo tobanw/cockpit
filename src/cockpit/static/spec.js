@@ -60,6 +60,10 @@ const ui = {
   // The block tapped last; on touch screens it shows that block's actions.
   selected: null,
   drafts: new Map(),
+  // Unsent writing brought back over Reload (UI-13), until the first spec it can be placed on.
+  held: window.PageReload?.take() ?? null,
+  // Writing brought back for a part that changed meanwhile. It shows in a banner and never opens over the newer text.
+  orphans: [],
   // The version the whole-spec editor opened on, and the newest version seen while something is open.
   allVersion: null,
   latestVersion: null,
@@ -167,17 +171,7 @@ async function api(method, path, body) {
     credentials: "same-origin",
   };
   // A read waits through a restart of Cockpit; an action is sent again until Cockpit has it (CODE-5).
-  const { response, data } = method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS, null);
-  if (response.status === 401) {
-    location.href = "/auth/google";
-    throw Object.assign(new Error("Signed out"), { status: 401 });
-  }
-  if (!response.ok) {
-    const error = new Error(data.detail || `Cockpit answered ${response.status}`);
-    error.status = response.status;
-    throw error;
-  }
-  return data;
+  return replyData(method === "GET" ? await readThroughRestart(path, options) : await sendAction(path, options, TRY_MS, null));
 }
 
 function anyOpen() {
@@ -202,9 +196,12 @@ async function load() {
     ui.spec = spec;
     ui.fingerprint = fingerprint;
     ui.moved = false;
+    if (ui.held) placeHeld(spec);
     render();
   } catch (error) {
     logError(`loading ${DOC.name}`, error);
+    // The next good read draws the page again, banners and all, also when the file did not change.
+    ui.fingerprint = "";
     fill("banner", h("div", { class: "banner fail", text: `Could not load ${DOC.name}: ${error.message}` }));
     LOADING.remove();
   }
@@ -220,6 +217,7 @@ async function loadList() {
     renderList(listed);
   } catch (error) {
     logError("loading the skills", error);
+    ui.fingerprint = "";
     fill("banner", h("div", { class: "banner fail", text: `Could not load the skills: ${error.message}` }));
     LOADING.remove();
   }
@@ -259,6 +257,7 @@ async function loadWriting() {
     renderWriting();
   } catch (error) {
     logError("loading the writing examples", error);
+    ui.fingerprint = "";
     fill("banner", h("div", { class: "banner fail", text: `Could not load the writing examples: ${error.message}` }));
     LOADING.remove();
   }
@@ -509,7 +508,7 @@ function sendComment(block) {
   ui.busy = true;
   holdEditors();
   const seconds = Math.round((Date.now() - ui.commentSince) / 1000);
-  api("POST", "/api/feedback", { text, target: block.key, quote: block.text.slice(0, 4000), step_id: null, item_id: null, seconds })
+  api("POST", "/api/feedback", { text, target: block.key, quote: block.text.slice(0, 4000), detail: "", step_id: null, item_id: null, seconds })
     .then(() => {
       ui.drafts.delete(`comment:${block.key}`);
       ui.commenting = null;
@@ -886,10 +885,12 @@ function showSection(follow) {
   }
 }
 
-// How much of the window's top the sticky header (and on narrow screens the chip row) covers.
+// How much of the window's top the sticky header (and on narrow screens the chip row) covers; the rail a wide
+// window holds the header in (page-rail.css) sits at the left and covers none of it.
 // The CSS reads it for the chip row's place and for where a jump to a section lands.
 function measureCover() {
-  const header = document.querySelector(".top").offsetHeight;
+  const top = document.querySelector(".top");
+  const header = getComputedStyle(top).position === "fixed" ? 0 : top.offsetHeight;
   const strip = narrow.matches ? toc.nav.offsetHeight : 0;
   document.documentElement.style.setProperty("--spec-top", `${header}px`);
   document.documentElement.style.setProperty("--spec-cover", `${header + strip}px`);
@@ -927,8 +928,94 @@ function tuckToc() {
   toc.lastY = y;
 }
 
+// What Reload carries over (UI-13). An editor opened and left untouched comes back open, with the newest text.
+function writingToKeep() {
+  if (ui.held) return ui.held;
+  if (!ui.spec) return null;
+  const blocks = new Map(ui.spec.blocks.map((block) => [block.key, block]));
+  const drafts = [];
+  const bases = {};
+  for (const [key, value] of ui.drafts) {
+    if (key === "edit:all") {
+      if (value !== ui.spec.text) drafts.push([key, value]);
+      continue;
+    }
+    const [kind, blockKey] = draftParts(key);
+    const block = blocks.get(blockKey);
+    if (kind === "comment") {
+      if (value.trim()) drafts.push([key, value]);
+      continue;
+    }
+    const changed = !block || (kind === "row" ? rowText(value) !== rowText(block.cells) : value !== block.text);
+    if (!changed) continue;
+    drafts.push([key, value]);
+    // While something is open ui.spec stays the version it opened on, so this is the text the writing started from.
+    if (block) bases[blockKey] = block.text;
+  }
+  if (!drafts.length && !ui.orphans.length && !ui.editing && !ui.commenting) return null;
+  return {
+    drafts,
+    bases,
+    editing: ui.editing,
+    commenting: ui.commenting,
+    commentSince: ui.commentSince,
+    allVersion: ui.allVersion,
+    orphans: ui.orphans,
+  };
+}
+
+function draftParts(key) {
+  const colon = key.indexOf(":");
+  return [key.slice(0, colon), key.slice(colon + 1)];
+}
+
+// Saving a part replaces the text it opened on, so writing started on older text must not reopen on newer text.
+function placeHeld(spec) {
+  const { drafts, bases, editing, commenting, commentSince, allVersion, orphans } = ui.held;
+  ui.held = null;
+  ui.orphans = [...orphans];
+  const blocks = new Map(spec.blocks.map((block) => [block.key, block]));
+  const lost = new Set();
+  for (const [key, value] of drafts) {
+    if (key === "edit:all") {
+      if (editing === "all" || spec.version === allVersion) ui.drafts.set(key, value);
+      else ui.orphans.push(value);
+      continue;
+    }
+    const [kind, blockKey] = draftParts(key);
+    const block = blocks.get(blockKey);
+    if (block && (kind === "comment" || block.text === bases[blockKey])) {
+      ui.drafts.set(key, value);
+    } else {
+      ui.orphans.push(kind === "row" ? rowText(value) : value);
+      lost.add(blockKey);
+    }
+  }
+  if (editing === "all") {
+    ui.editing = "all";
+    ui.allVersion = ui.drafts.has("edit:all") ? allVersion : spec.version;
+    if (ui.allVersion !== spec.version) {
+      ui.moved = true;
+      ui.latestVersion = spec.version;
+    }
+  } else if (editing && blocks.has(editing) && !lost.has(editing)) {
+    ui.editing = editing;
+  }
+  if (commenting && blocks.has(commenting)) {
+    ui.commenting = commenting;
+    ui.commentSince = commentSince;
+  }
+}
+
 function renderBanner() {
   const banners = [];
+  if (ui.orphans.length) {
+    banners.push(h("div", { class: "banner neutral" },
+      h("div", { class: "banner-head", text: "Your writing on parts that changed" }),
+      h("ul", { class: "unplaced-list" }, ui.orphans.map((text, index) => h("li", {},
+        h("span", { class: "unplaced-text kept-writing", text }),
+        iconButton("x", "Drop this text", () => { ui.orphans.splice(index, 1); renderBanner(); }, null))))));
+  }
   if (ui.moved) {
     banners.push(h("div", { class: "banner banner-line" },
       h("span", { title: "Your edit still saves if its part did not change", text: `${DOC.name[0].toUpperCase()}${DOC.name.slice(1)} changed since you opened it.` }),
@@ -1034,7 +1121,7 @@ function render() {
 }
 
 document.title = `Cockpit ${DOC.title}`;
-for (const link of document.querySelectorAll(".page-tabs a, .brand-menu a")) {
+for (const link of document.querySelectorAll(".brand-menu a")) {
   if (link.getAttribute("href") === DOC.tab) link.setAttribute("aria-current", "page");
   else link.removeAttribute("aria-current");
 }
@@ -1121,6 +1208,7 @@ async function loadBriefingLight() {
 
 load();
 loadBriefingLight();
+window.PageReload?.hold(writingToKeep);
 setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
 // A connection that comes back shows the latest spec at once, rather than at the next poll (CODE-5).
 addEventListener("online", () => load());

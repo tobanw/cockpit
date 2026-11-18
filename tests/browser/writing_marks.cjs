@@ -53,8 +53,8 @@ async function main() {
       body === undefined ? undefined : JSON.stringify(body));
 
     // The fixture database's open steps are snoozed, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const key = `note:writing-marks-${run}`;
     await agent("PUT", "/api/items", { key, title: "Rate this step's writing", project: "cockpit", priority: "urgent" });

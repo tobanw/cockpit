@@ -5,8 +5,8 @@
 // - presses made offline (pause one step, play another) show at once and reach Cockpit in the order made, each counted
 //   from when it was made;
 // - play, pause and play made offline leave the step running; pause, play and pause leave none running;
-// - a play still offline a minute after it was made is given up unsent once online, shows "Timer not started", and goes
-//   back;
+// - a play still offline a minute after it was made is given up unsent once online, shows "Timer not started" with how
+//   long the page was away and Start now, goes back, is not logged as a page error, and Start now starts it;
 // - a play Cockpit never receives shows "Timer not started" after about 30 s of tries, and the play goes back;
 // - a pause still offline a minute after it was made shows as waiting, reaches Cockpit once online, and stops the timer
 //   when it was pressed;
@@ -14,7 +14,7 @@
 // - a pause held offline while another page paused and started the step again moves the other page's pause back to its
 //   press and leaves the new timer running.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about three minutes.
 //
@@ -68,8 +68,8 @@ async function main() {
     };
 
     // The fixture database's open steps are snoozed, so this run's two steps take the user's places.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
     for (const name of ["one", "two"]) {
@@ -159,7 +159,9 @@ async function main() {
     check("step two still runs on the page", await runningOn(steps.two), "the page lost the running timer");
 
     // 3. Offline: play, pause and play step one; once all reached Cockpit, it runs. Opening step one's ⋯ menu for
-    // its first play is a press outside step two, which pauses step two first: four presses in all.
+    // its first play is a press outside step two, which leaves step two's timer running (TRACK-6): the page sends no
+    // pause for it, and Cockpit ends step two's span itself when step one's first play arrives. Three presses in all.
+    const twoSpans = spans(work, steps.two).length;
     await context.setOffline(true);
     await play(steps.one);
     await sleep(300);
@@ -169,11 +171,14 @@ async function main() {
     await sleep(300);
     before = answered;
     await context.setOffline(false);
-    await answersReach(before + 4, 15e3);
+    await answersReach(before + 3, 15e3);
     await sleep(1500);
     check("play, pause and play made offline leave step one running", await serverTimer() === steps.one && await runningOn(steps.one),
       `Cockpit's timer is on ${await serverTimer()}`);
-    check("each of the four reached Cockpit", answered === before + 4, `${answered - before} answers`);
+    check("each of the three reached Cockpit", answered === before + 3, `${answered - before} answers`);
+    const twoEnded = spans(work, steps.two).slice(twoSpans - 1).map((span) => span.ended_by);
+    check("step one's first play ended step two's span as a switch", JSON.stringify(twoEnded) === '["switch"]',
+      `step two's spans since ended by ${JSON.stringify(twoEnded)}`);
 
     // 4. Offline: pause, then play and pause step one; once all three reached Cockpit, no timer runs.
     await context.setOffline(true);
@@ -192,7 +197,9 @@ async function main() {
       `Cockpit's timer is on ${await serverTimer()}`);
     check("the last play counted until the last pause", JSON.stringify(lastTwo) === '["pause","pause"]', `step one's last spans ended by ${lastTwo}`);
 
-    // 5. Offline for over a minute after a play: once online the play is given up, unsent, and shows as failed.
+    // 5. Offline for over a minute after a play: once online the play is given up, unsent, and shows as failed, with how
+    // long the page was away and Start now; it is the device's doing, not Cockpit's, so it is not logged.
+    const reportsAway = reports.length;
     await context.setOffline(true);
     await play(steps.one);
     await sleep(62e3);
@@ -203,6 +210,15 @@ async function main() {
       `${answered - before} answers; Cockpit's timer is on ${await serverTimer()}`);
     check("the given-up play shows as failed", (await failed()).length === 1, (await failed()).join(" | ") || "no failure");
     check("the given-up play goes back", !(await runningOn(steps.one)), "step one still shows a running timer");
+    check("the given-up play says how long the page was away", /^Timer not started: offline 1m/.test((await failed())[0] || ""),
+      (await failed()).join(" | "));
+    check("the given-up play is not logged as a page error", !reports.slice(reportsAway).some((message) => /Timer not started/.test(message)), JSON.stringify(reports));
+    // Start now, on the toast, starts the timer afresh.
+    await page.locator("#toast .toast-action", { hasText: "Start now" }).click();
+    const startedNow = await timerBecomes(steps.one, 10e3);
+    check("Start now starts the timer", startedNow === steps.one && await runningOn(steps.one), `Cockpit's timer is on ${startedNow}`);
+    await pause(steps.one);
+    await timerBecomes(null, 10e3);
     await sleep(1500);
 
     // 6. Cockpit never receives the play: after about 30 s of tries the failure shows and the play goes back.
@@ -222,13 +238,18 @@ async function main() {
     check("the failure reaches the error log", reports.slice(reportsBefore).some((message) => /Timer not started: Failed to fetch/.test(message)), JSON.stringify(reports));
     await page.unroute("**/timer/start");
 
-    // 7. Offline for over a minute after a pause: it waits, then reaches Cockpit and stops the timer at the press.
+    // 7. Offline for over a minute after a pause: it waits, then reaches Cockpit and stops the timer at the press. A play
+    // of step two made just after it waits behind the pause; once the pause lands that play is over a minute old, so it
+    // is given up without a try. The page was offline all that time, so it says so and does not log it.
     await play(steps.one);
     check("step one runs again", await timerBecomes(steps.one, 15e3) === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
     const failedBefore = (await failed()).length;
+    const reportsQueued = reports.length;
     await context.setOffline(true);
     await pause(steps.one);
     const pausedAt = Date.now();
+    await sleep(300);
+    await play(steps.two);
     await sleep(65e3);
     const waiting = await page.locator("#unsent").evaluate((el) => el.hidden ? "" : el.textContent).catch(() => "");
     check("the pause shows as waiting to send", waiting === "1 waiting to send", `the header shows "${waiting}"`);
@@ -240,7 +261,14 @@ async function main() {
     const late = Math.abs(Date.parse(pausedSpan.ended_at) - pausedAt) / 1000;
     check("the timer stopped when the pause was pressed", pausedSpan.ended_by === "pause" && late <= 3,
       `the span ended by ${pausedSpan.ended_by} at ${pausedSpan.ended_at}, ${late} s from the press`);
-    check("the late pause shows no failure", (await failed()).length === failedBefore, (await failed()).join(" | "));
+    await sleep(2000);
+    const queuedFailed = (await failed()).slice(failedBefore);
+    check("the late pause shows no failure, and the play behind it says the page was offline", queuedFailed.length === 1
+      && /^Timer not started: offline 1m/.test(queuedFailed[0]), queuedFailed.join(" | ") || "no failure");
+    check("the play behind the pause is not sent", await serverTimer() === null && !(await runningOn(steps.two)),
+      `Cockpit's timer is on ${await serverTimer()}`);
+    check("the play behind the pause is not logged as a page error",
+      !reports.slice(reportsQueued).some((message) => /Timer not started/.test(message)), JSON.stringify(reports));
     check("the page shows step one paused", !(await runningOn(steps.one)), "step one still shows a running timer");
 
     // 8. Cockpit refuses a pause: the failure offers Pause, which pauses the timer.

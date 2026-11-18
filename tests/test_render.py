@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from cockpit.render import (
     NO_REFS,
     Refs,
@@ -11,6 +13,53 @@ from cockpit.render import (
 )
 
 PLAN = "-> Export: all lists\n    -> Include: completed tasks"
+
+
+@pytest.mark.parametrize("text", ["", " ", "\t\r\n", "\u00a0\u2003", " " * 32769])
+def test_empty_and_whitespace_markdown_renders_empty_in_every_mode(text):
+    refs = Refs({10: ("Title", "project")}, {20: 10})
+    assert markdown_html(text, refs) == ""
+    assert markdown_inline_html(text, refs) == ""
+    assert step_markdown_html(text, {12: 1}, refs) == ""
+
+
+def test_reused_html_tracks_renames_projects_moves_and_new_mentions():
+    refs = Refs({10: ("First title", "one"), 11: ("Second title", "two")}, {20: 10})
+    text = "See item 10 and step 20. Also item 12."
+    first = markdown_html(text, refs)
+    assert markdown_html(text, refs) == first
+    refs.items[10] = ("Renamed title", "updated")
+    refs.items[12] = ("Newly added", "three")
+    refs.steps[20] = 11
+    after = markdown_html(text, refs)
+    assert 'title="Renamed title" data-project="updated"' in after
+    assert 'href="/#item/11"' in after
+    assert 'href="/#item/12"' in after
+    assert "First title" not in after
+    assert '<p>' not in markdown_inline_html(text, refs)
+
+
+def test_reused_figures_track_page_edits_and_removals_and_stay_out_of_drafts():
+    text = "![Report](page:12)"
+    revisions = {12: 1}
+    assert "/figure?v=1" in step_markdown_html(text, revisions, NO_REFS)
+    revisions[12] = 2
+    assert "/figure?v=2" in step_markdown_html(text, revisions, NO_REFS)
+    revisions.clear()
+    assert "/figure?v=gone" in step_markdown_html(text, revisions, NO_REFS)
+    assert "<iframe" not in markdown_html(text, NO_REFS)
+    assert step_figures(text) == {("page", 12)}
+
+
+def test_cached_references_include_markdown_entities_and_escaped_figure_targets():
+    refs = Refs({10: ("Before", "one")}, {20: 10})
+    text = r"&#105;tem&#32;10 and step&nbsp;20 and item \#10"
+    assert 'title="Before"' in markdown_html(text, refs)
+    refs.items[10] = ("After", "two")
+    assert 'title="After"' in markdown_html(text, refs)
+    figure = r"![Report](page\:12)"
+    assert "/figure?v=1" in step_markdown_html(figure, {12: 1}, NO_REFS)
+    assert "/figure?v=2" in step_markdown_html(figure, {12: 2}, NO_REFS)
 
 
 def test_a_collapsible_block_renders_as_details_with_markdown_inside() -> None:
@@ -73,7 +122,7 @@ def test_a_step_shows_its_item_s_pages_and_images_as_figures_and_no_other_image(
     text = "![Weekly <b>tasks</b>](page:12)\n\n![The \"old\" page](image:7) ![x](https://example.com/x.png) [open](page:12)"
     html = step_markdown_html(text, {12: 3}, NO_REFS)
     assert ('<span class="figure"><iframe class="figure-frame" src="/pages/12/figure?v=3" sandbox="allow-scripts allow-popups '
-            'allow-popups-to-escape-sandbox" loading="lazy" title="Weekly &lt;b&gt;tasks&lt;/b&gt;"></iframe>'
+            'allow-popups-to-escape-sandbox" allow="fullscreen" loading="lazy" title="Weekly &lt;b&gt;tasks&lt;/b&gt;"></iframe>'
             '<span class="figure-caption">Weekly &lt;b&gt;tasks&lt;/b&gt;</span></span>') in html
     assert '<img class="figure-image" src="/item-images/7" alt="The &quot;old&quot; page" loading="lazy">' in html
     # An image from anywhere else is not loaded: its words open it. A link to a page opens it.
@@ -141,6 +190,13 @@ def test_a_mention_of_another_item_links_to_it_with_its_title_and_project() -> N
     assert '>items 20</a>, <a href="/#item/30" class="item-ref" title="Shared lists">30</a> and <a href="/#item/40"' in html
     assert '>todo-40</a>.' in html
     assert 'target="_blank"' not in html
+
+
+@pytest.mark.parametrize("text", ["_item 10_", "__item 10__", "_step 1000_", "___items 20 and 30___"])
+def test_a_mention_in_underscore_emphasis_links(text) -> None:
+    for html in (markdown_html(text, REFS), markdown_inline_html(text, REFS), step_markdown_html(text, {}, REFS)):
+        assert "<em>" in html or "<strong>" in html
+        assert 'class="item-ref"' in html
 
 
 def test_unknown_numbers_ordinals_code_and_links_stay_as_they_are() -> None:

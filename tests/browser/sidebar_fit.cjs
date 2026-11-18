@@ -1,3 +1,6 @@
+// Checks, at laptop and phone width: a step's reply box with no session (no checkout or start picks, Send starts a
+// session in the project's checkout, Take back), the Cockpit tag on the item's sidebar row, the rail's keys and foot,
+// the group headings' bands, the phone's list screen, and the card's menu of the task's sessions.
 
 "use strict";
 
@@ -34,21 +37,21 @@ async function main() {
   };
   try {
     const info = await harnessUp(work, server);
-    // A second checkout, so the checkout picked under To is not the box's default.
-    fs.mkdirSync(path.join(work, "checkouts", "other-repo", ".git"), { recursive: true });
+    // Two checkouts, the project's own second: a step's reply box starts a new session there, and not in the first.
+    for (const name of ["alpha-repo", "cockpit"]) fs.mkdirSync(path.join(work, "checkouts", name, ".git"), { recursive: true });
     const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
     // The fixture database's open steps are snoozed and its timer paused, so this run's steps lead.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
       const stamp = `${width}-${Date.now()}`;
-      // A step with no session: its reply box picks where a new session starts.
+      // A step with no session: its reply box starts a new session in the project's checkout, at the defaults.
       const key = `note:sidebar-fit-${stamp}`;
       await agent("PUT", "/api/items", { key, title: "Sidebar fit test", priority: "urgent", project: "cockpit" });
       const answer = await agent("POST", "/api/steps", { item_key: key, need: `decide:fit-${stamp}`, ask: "Sidebar fit test", score: 100 });
@@ -63,26 +66,44 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
 
-      // Take back keeps the picked checkout and start picks (on the classic page, where Next up shows the step):
-      // from the notice after Send; from You handed these after a reload, where the page holds nothing of the send;
-      // and a Take back the page left on its way at a reload, which the next page sends (errors.js).
+      // The box offers no checkout and no start picks (SPEC SESSION-22), and Take back puts the words back into it
+      // (on the classic page, where Next up shows the step): from the notice after Send; from You handed these
+      // after a reload, where the page holds nothing of the send; and a Take back the page left on its way at a
+      // reload, which the next page sends (errors.js).
       await page.goto(`${info.origin}/classic`, { timeout: 90000 });
-      for (const [round, how] of ["notice", "reload", "left"].entries()) {
+      for (const how of ["notice", "reload", "left"]) {
         const card = page.locator(`#next article[data-step="${id}"]`).first();
         await card.waitFor({ timeout: 90000 });
         const box = card.locator(`textarea[data-key="${draftKey}"]`);
+        // A checkout and picks the page kept for this box from before give way to the defaults.
+        if (how === "notice") {
+          await page.evaluate(([key, cwd]) => {
+            ui.choices.set(key, `new:${cwd}`);
+            ui.starts.set(key, { provider: null, model: null, effort: "low", account: null });
+            saveDrafts();
+            render(false);
+          }, [draftKey, path.join(work, "checkouts", "alpha-repo")]);
+        }
         await box.fill(`Start on it ${width}`);
-        const to = card.locator(`select[data-key="${draftKey}:to"]`);
-        const options = await to.locator("option").evaluateAll((all) => all.map((option) => option.value));
-        // Another checkout than the box's default, and another effort than the last round's.
-        const picked = options[options.length - 1];
-        await to.selectOption(picked);
-        const effort = card.locator(`.start-pick:has(> .start-button[data-key="${draftKey}:effort"])`);
-        await effort.locator(".start-button").click();
-        const efforts = await effort.locator(".menu-list button").evaluateAll((all) => all.map((button) => button.dataset.value));
-        const pickedEffort = efforts[round % efforts.length];
-        await effort.locator(`.menu-list button[data-value="${pickedEffort}"]`).click();
+        const shown = await card.evaluate((el) => {
+          const reply = el.querySelector(".composer:not(.feedback-box)");
+          return {
+            pickers: reply.querySelectorAll("select, .composer-target, .start-button").length,
+            // motion.js moves a title to data-tip.
+            send: reply.querySelector("button.send").dataset.tip || reply.querySelector("button.send").title,
+            done: el.querySelector("[data-done-step] .label")?.textContent || null,
+          };
+        });
+        check(`${width}, ${how}: a step's reply box without a session shows no checkout and no start picks`,
+          shown.pickers === 0 && shown.send === "Send: a new session takes the step until it needs you", JSON.stringify(shown));
+        check(`${width}, ${how}: with words typed and no session to send them to, the key stays Task done`,
+          shown.done === "Task done", JSON.stringify(shown));
+        const handed = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith(`/api/steps/${id}/hand-off`));
         await card.locator(".composer:not(.feedback-box) button.send").first().click();
+        const sentTo = JSON.parse((await handed).postData());
+        check(`${width}, ${how}: Send starts the new session in the project's checkout, at the defaults`,
+          sentTo.new_cwd === path.join(work, "checkouts", "cockpit") && sentTo.model == null && sentTo.effort == null && sentTo.account == null,
+          JSON.stringify(sentTo));
         const notice = page.locator("#toast button", { hasText: "Take back" });
         await notice.waitFor();
         if (how === "notice") {
@@ -108,58 +129,26 @@ async function main() {
         }
         await page.waitForFunction((key) => document.querySelector(`#next textarea[data-key="${key}"]`)?.value, draftKey, { timeout: 20000 }).catch(() => {});
         const back = await page.evaluate((key) => ({
-          to: document.querySelector(`#next select[data-key="${key}:to"]`)?.value || null,
+          words: document.querySelector(`#next textarea[data-key="${key}"]`)?.value || "",
+          pickers: document.querySelectorAll(`#next [data-key="${key}:to"], #next .start-button[data-key^="${key}:"]`).length,
           choice: ui.choices.get(key) || null,
           starts: ui.starts.get(key) || null,
-          line: document.querySelector(`#next .start-button[data-key="${key}:effort"]`)?.textContent.trim() || "",
         }), draftKey);
-        check(`${width}, Take back from the ${how}: puts back the checkout picked under To`,
-          options.length > 1 && picked.endsWith("other-repo") && back.to === picked && back.choice === picked, JSON.stringify({ options, ...back }));
-        check(`${width}, Take back from the ${how}: puts back the start line's picks`,
-          back.starts && back.starts.effort === pickedEffort && back.line === pickedEffort, JSON.stringify({ pickedEffort, ...back }));
+        check(`${width}, Take back from the ${how}: puts the words back into a box that still offers no picks`,
+          back.words.includes(`Start on it ${width}`) && back.pickers === 0 && !back.starts && String(back.choice).endsWith("/cockpit"),
+          JSON.stringify(back));
         const toastText = await page.locator("#toast .toast-text").textContent();
         const said = how === "left" ? "Taken back from the page you left" : "Taken back. Your message was not sent";
         check(`${width}, Take back from the ${how}: the message was not sent`, toastText.startsWith(said), toastText);
       }
 
-      // A box the user sets to another To while Take back is on its way keeps it; the words stay in the notice.
-      {
-        const card = page.locator(`#next article[data-step="${id}"]`).first();
-        const to = card.locator(`select[data-key="${draftKey}:to"]`);
-        const options = await to.locator("option").evaluateAll((all) => all.map((option) => option.value));
-        await card.locator(`textarea[data-key="${draftKey}"]`).fill(`Meant for other-repo ${width}`);
-        await to.selectOption(options[options.length - 1]);
-        await card.locator(".composer:not(.feedback-box) button.send").first().click();
-        const notice = page.locator("#toast button", { hasText: "Take back" });
-        await notice.waitFor();
-        const held = `**/api/steps/${id}/return`;
-        let caught = null;
-        const sent = new Promise((resolve) => { caught = resolve; });
-        await page.route(held, (route) => caught(route));
-        await notice.click();
-        const route = await sent;
-        // The card is under You handed these meanwhile, so the box's To changes as another view of the box sets it.
-        await page.evaluate(([key, choice]) => { ui.choices.set(key, choice); }, [draftKey, options[0]]);
-        await route.continue();
-        await page.waitForFunction(() => (document.querySelector("#toast .toast-text")?.textContent || "").includes("writes to another"), null, { timeout: 20000 }).catch(() => {});
-        await page.unroute(held);
-        const kept = await page.evaluate((key) => ({
-          choice: ui.choices.get(key) || null, draft: ui.drafts.get(key) || "", starts: ui.starts.get(key) || null,
-          toast: document.querySelector("#toast .toast-text")?.textContent || "",
-        }), draftKey);
-        check(`${width}: a box set to another To while Take back waits keeps that To, and not the words or picks`,
-          kept.choice === options[0] && !kept.draft.includes("Meant for other-repo") && !kept.starts && kept.toast.includes("writes to another"),
-          JSON.stringify(kept));
-      }
-
-      // The same, with the Take back left on its way and answered on Usage, which has no reply boxes (errors.js).
+      // A Take back left on its way and answered on Usage, which has no reply boxes (errors.js): a box that holds
+      // another To by then keeps it, and the words stay in the notice.
+      const elsewhere = `session:${SESSION_A}`;
       {
         const card = page.locator(`#next article[data-step="${id}"]`).first();
         await card.waitFor({ timeout: 90000 });
-        const to = card.locator(`select[data-key="${draftKey}:to"]`);
-        const options = await to.locator("option").evaluateAll((all) => all.map((option) => option.value));
-        await card.locator(`textarea[data-key="${draftKey}"]`).fill(`Meant for other-repo on Usage ${width}`);
-        await to.selectOption(options[options.length - 1]);
+        await card.locator(`textarea[data-key="${draftKey}"]`).fill(`Meant for a new session on Usage ${width}`);
         await card.locator(".composer:not(.feedback-box) button.send").first().click();
         const notice = page.locator("#toast button", { hasText: "Take back" });
         await notice.waitFor();
@@ -170,12 +159,12 @@ async function main() {
         await page.route(held, () => pressed(), { times: 1 });
         await notice.click();
         await sent;
-        // Meanwhile the box writes to the default checkout and holds other words.
+        // Meanwhile the box writes to a session and holds other words.
         await page.evaluate(([key, choice]) => {
           ui.choices.set(key, choice);
-          ui.drafts.set(key, "Words for the default checkout");
+          ui.drafts.set(key, "Words for the session");
           saveDrafts();
-        }, [draftKey, options[0]]);
+        }, [draftKey, elsewhere]);
         await page.goto(`${info.origin}/usage`, { timeout: 90000 });
         await page.unroute(held);
         await page.waitForFunction(() => (document.querySelector("#toast")?.textContent || "").includes("writes to another"), null, { timeout: 20000 }).catch(() => {});
@@ -187,8 +176,8 @@ async function main() {
           };
         }, draftKey);
         check(`${width}: a Take back answered on Usage leaves a box set to another To as it is, and says so`,
-          stored.draft === "Words for the default checkout" && stored.choice === options[0] && !stored.starts
-            && stored.toast.includes("writes to another") && stored.toast.includes(`Meant for other-repo on Usage ${width}`),
+          stored.draft === "Words for the session" && stored.choice === elsewhere && !stored.starts
+            && stored.toast.includes("writes to another") && stored.toast.includes(`Meant for a new session on Usage ${width}`),
           JSON.stringify(stored));
         // The next part starts from an empty box.
         await page.evaluate((key) => {
@@ -227,7 +216,7 @@ async function main() {
         return {
           words: getComputedStyle(chip.querySelector(".chip-words")).display,
           inside: key.left >= box.left && key.right <= box.right + 0.5 && age.right <= box.right + 0.5,
-          // A phone's row is 44 px tall, its tap height; one line of words still.
+          // A row on the phone's list screen is 40 px tall; one line of words still.
           oneLine: Math.abs(key.top - age.top) < 12 && box.height < (innerWidth <= 640 ? 52 : 40),
         };
       });
@@ -239,18 +228,19 @@ async function main() {
         const keys = await page.evaluate(() => {
           const reload = document.getElementById("reload");
           reload.hidden = false;
-          const holder = document.querySelector(".rail-keys");
           const bounds = document.querySelector(".rail").getBoundingClientRect();
-          const out = [...holder.children].filter((el) => el.getClientRects().length)
+          const out = [...document.querySelectorAll(".rail-actions > *, .rail-keys > *")].filter((el) => el.getClientRects().length)
             .filter((el) => { const r = el.getBoundingClientRect(); return r.right > bounds.right + 0.5 || r.left < bounds.left - 0.5; })
             .map((el) => el.id || el.className);
           const style = getComputedStyle(reload.querySelector(".label"));
           const labelHidden = style.display === "none" || (style.clipPath === "inset(50%)" && style.width === "1px" && style.height === "1px");
+          const top = Boolean(reload.closest(".rail-top"));
           reload.hidden = true;
-          return { out, labelHidden, name: reload.getAttribute("aria-label") };
+          return { out, labelHidden, top, name: reload.getAttribute("aria-label") };
         });
         check(`${width}: with Reload showing, the rail's keys stay inside the rail`, keys.out.length === 0, JSON.stringify(keys.out));
         check(`${width}: Reload shows as its icon in the rail, named Reload`, keys.labelHidden && keys.name === "Reload", JSON.stringify(keys));
+        check(`${width}: Reload sits at the rail's top, so the foot's usage keeps one line (UI-13)`, keys.top, JSON.stringify(keys));
         const foot = await page.evaluate(() => {
           const line = document.querySelector(".rail-line");
           const tops = [...line.querySelectorAll("#usage, .rail-keys > *")].filter((el) => el.getClientRects().length)
@@ -261,6 +251,100 @@ async function main() {
         });
         check(`${width}: the rail's foot is one line`, foot.height <= 48 && foot.spread < 12, JSON.stringify(foot));
         check(`${width}: Feedback sits beside Add at the rail's top`, foot.feedback === "rail-actions" && foot.shown, JSON.stringify(foot));
+
+        // At every width a group's heading is a band across the list in the band's colour, with its fold arrow at the
+        // band's right end (SPEC UI-86): 28 px tall in the rail, 36 px on the phone's list screen.
+        const bands = await page.evaluate(() => {
+          const list = document.getElementById("sidebar").getBoundingClientRect();
+          const probe = document.body.appendChild(document.createElement("i"));
+          probe.style.background = "var(--group-band)";
+          const colour = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return {
+            colour, left: list.left, right: list.right,
+            headings: [...document.querySelectorAll(".sidebar-group > summary:not(.holding)")].map((el) => {
+              const r = el.getBoundingClientRect();
+              const name = el.querySelector(".sidebar-group-name").getBoundingClientRect();
+              const arrow = getComputedStyle(el, "::before");
+              return { height: r.height, left: r.left, right: r.right, colour: getComputedStyle(el).backgroundColor,
+                position: getComputedStyle(el).position, nameRight: name.right, arrowOrder: arrow.order, arrowWidth: arrow.width };
+            }),
+          };
+        });
+        const bandHeight = width <= 1000 ? 36 : 28;
+        check(`${width}: a group's heading is a ${bandHeight} px band across the list that stays in view, its arrow at the right`,
+          bands.headings.length >= 2 && bands.colour !== "rgba(0, 0, 0, 0)" && bands.headings.every((r) => r.colour === bands.colour
+            && Math.abs(r.height - bandHeight) <= 0.5 && Math.abs(r.left - bands.left) <= 0.5 && Math.abs(r.right - bands.right) <= 0.5
+            && r.position === "sticky" && r.arrowOrder === "10" && r.arrowWidth === "6px"), JSON.stringify(bands));
+      }
+
+      // The phone's list screen (SPEC UI-86): the menu key, Search and the keys at the right on one line, Priorities
+      // and the list under it, rows 40 px tall that touch, and each group's heading a 36 px band across the screen.
+      if (width === 390) {
+        await page.waitForFunction(() => document.body.classList.contains("phone-list"));
+        const screen = await page.evaluate(() => {
+          const box = (el) => el.getBoundingClientRect();
+          const brand = box(document.querySelector(".rail .brand-menu"));
+          const search = box(document.querySelector(".rail-search"));
+          const actions = box(document.querySelector(".rail-actions"));
+          // Every group opens while the rows are measured, as the groups open by default hold one row here; each goes
+          // back to how it was after.
+          const groups = [...document.querySelectorAll(".sidebar-group")].map((el) => [el, el.open]);
+          for (const [el] of groups) el.open = true;
+          const rows = [...document.querySelectorAll(".sidebar-list > li.side-item > .side-row")];
+          const seen = {
+            middles: [brand, search, actions].map((r) => r.top + r.height / 2),
+            order: [brand.left, brand.right, search.left, search.right, actions.left, actions.right],
+            lineBottom: Math.max(brand.bottom, search.bottom, actions.bottom),
+            goals: document.getElementById("goals").getClientRects().length ? box(document.getElementById("goals")).top : null,
+            list: box(document.getElementById("sidebar")).top,
+            rows: rows.map((el) => box(el).height),
+            // The gap from each row to the next row in its list.
+            gaps: rows.filter((el) => el.parentElement.nextElementSibling?.matches("li.side-item"))
+              .map((el) => box(el.parentElement.nextElementSibling.querySelector(":scope > .side-row")).top - box(el).bottom),
+            headings: [...document.querySelectorAll(".sidebar-group > summary")].map((el) => box(el))
+              .map((r) => ({ height: r.height, left: r.left, right: r.right })),
+            width: innerWidth,
+            scrollWidth: document.documentElement.scrollWidth,
+          };
+          for (const [el, open] of groups) el.open = open;
+          return seen;
+        });
+        const [brandLeft, brandRight, searchLeft, searchRight, actionsLeft, actionsRight] = screen.order;
+        check(`${width}: on the list screen the menu key, Search and the keys at the right share one line, Search between`,
+          Math.max(...screen.middles) - Math.min(...screen.middles) <= 2 && brandRight <= searchLeft && searchRight <= actionsLeft
+            && brandLeft >= 0 && actionsRight <= screen.width, JSON.stringify(screen));
+        check(`${width}: on the list screen Priorities and the list start below that line`,
+          screen.goals !== null && screen.goals >= screen.lineBottom - 0.5 && screen.list >= screen.lineBottom - 0.5, JSON.stringify(screen));
+        check(`${width}: on the list screen a row is 40 px tall and the next row starts where it ends`,
+          screen.rows.length >= 2 && screen.rows.every((height) => Math.abs(height - 40) <= 0.5)
+            && screen.gaps.length >= 1 && screen.gaps.every((gap) => Math.abs(gap) <= 0.5), JSON.stringify({ rows: screen.rows, gaps: screen.gaps }));
+        check(`${width}: on the list screen a group's heading is 36 px tall and spans the screen`,
+          screen.headings.length >= 1 && screen.headings.every((r) => Math.abs(r.height - 36) <= 0.5 && Math.abs(r.left) <= 0.5
+            && Math.abs(r.right - screen.width) <= 0.5), JSON.stringify(screen.headings));
+        check(`${width}: the list screen does not scroll sideways`, screen.scrollWidth <= screen.width,
+          JSON.stringify({ scrollWidth: screen.scrollWidth, width: screen.width }));
+
+        const scrolled = await page.evaluate(() => {
+          // The fixture's groups are too short to scroll the screen, so the first open group gets 40 copies of its
+          // first row, and the page scrolls 400 px past that group's heading; the copies go and the page scrolls back
+          // to its top before the page draws again.
+          const group = document.querySelector(".sidebar-group[open]");
+          const first = group.querySelector(".sidebar-list > li.side-item");
+          const copies = Array.from({ length: 40 }, () => first.cloneNode(true));
+          first.parentElement.append(...copies);
+          const heading = group.querySelector(":scope > summary");
+          const to = scrollY + heading.getBoundingClientRect().top + 400;
+          window.scrollTo({ top: to, behavior: "instant" });
+          const seen = { to, at: scrollY, heading: heading.getBoundingClientRect().top,
+            foot: document.querySelector(".rail-foot").getBoundingClientRect().bottom, height: innerHeight };
+          for (const copy of copies) copy.remove();
+          window.scrollTo({ top: 0, behavior: "instant" });
+          return seen;
+        });
+        check(`${width}: scrolled down a long open group, its heading stays at the screen's top and the foot at its bottom`,
+          Math.abs(scrolled.at - scrolled.to) <= 1 && Math.abs(scrolled.heading) <= 1 && Math.abs(scrolled.foot - scrolled.height) <= 1,
+          JSON.stringify(scrolled));
       }
 
       // The card's ⋯ menu lists the step's session first, then the task's other sessions, each opening its

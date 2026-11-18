@@ -5,7 +5,7 @@
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 
 // Browser dependencies can be selected through the environment (README.md).
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
@@ -58,16 +58,16 @@ async function main() {
       page.on("pageerror", (error) => { errors.push(error.message); console.error(`page error: ${error.message}`); });
       await page.route("**/api/state*", async (route) => {
         // A poll still under way when the context closes has nothing left to answer.
-        const response = await route.fetch().catch(() => null);
-        if (!response) return;
-        const body = await response.json();
+        const full = await fullState(route).catch(() => null);
+        if (!full) return;
+        const body = await full.response.json();
         for (const item of body.items) {
           if (item.id === high.id) Object.assign(item, { priority: "high", stalled_since: since });
           else if (item.id === normal.id) Object.assign(item, { priority: "normal", stalled_since: since });
           else item.stalled_since = null;
         }
         body.counts.stalled = 2;
-        await route.fulfill({ response, json: body }).catch(() => {});
+        await route.fulfill({ ...full, json: body }).catch(() => {});
       });
 
       await page.goto(`${info.origin}/classic`);

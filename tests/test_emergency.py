@@ -591,7 +591,7 @@ def test_a_codex_session_starts_a_thread_and_resumes_it(world: World, fake_claud
     ]
     args = Path(f"{fake_claude}.codex-args").read_text()
     assert args.startswith("exec --json") and "-m gpt-6-luna" in args and 'model_reasoning_effort="medium"' in args
-    assert 'sandbox_mode="workspace-write"' in args
+    assert 'sandbox_mode="workspace-write"' in args and "sandbox_workspace_write.network_access=true" in args
     # The thread's first message carries the note about this page, as Codex takes no system prompt.
     prompt = Path(f"{fake_claude}.codex-prompt").read_text()
     assert "emergency page" in prompt and prompt.endswith("first")
@@ -605,6 +605,32 @@ def test_a_codex_session_starts_a_thread_and_resumes_it(world: World, fake_claud
     assert switched.status_code == 409 and "runs on codex" in switched.json()["detail"]
     summary = emergency.summary()
     assert summary is not None and (summary["provider"], summary["account"]) == ("codex", None)
+
+
+@pytest.mark.parametrize("speed", ["standard", "fast", "ultrafast"])
+def test_codex_emergency_turns_pass_speed_on_start_and_resume(world, fake_claude, codex_on, speed):
+    codex = {"account": None, "provider": "codex", "model": "gpt-6.1-sol", "effort": "high", "speed": speed}
+    for text in ("first", "second"):
+        sent = world.client.post("/api/emergency/send", json={**seen(world), "text": text, **codex}, headers=world.user())
+        assert sent.status_code == 200, sent.text
+        view = wait_until_answered(world)
+        assert view["turns"][-1]["speed"] == speed
+        args = Path(f"{fake_claude}.codex-args").read_text()
+        tier = "default" if speed == "standard" else speed
+        assert f'service_tier="{tier}"' in args
+        assert '-m gpt-6.1-sol' in args
+        assert view["turns"][-1]["model"] == "gpt-6.1-sol"
+        if speed != "standard":
+            assert "features.fast_mode=true" in args
+        if speed == "ultrafast":
+            assert "features.ultrafast_mode=true" in args
+    assert args.startswith("exec resume --json")
+
+
+def test_emergency_rejects_an_unsupported_model_speed(world, fake_claude, codex_on):
+    sent = world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": None,
+        "provider": "codex", "model": "gpt-6-luna", "effort": "high", "speed": "ultrafast"}, headers=world.user())
+    assert sent.status_code == 400 and "offers no speed ultrafast" in sent.json()["detail"]
 
 
 def test_a_codex_turn_names_no_account_and_a_claude_turn_one(world: World, fake_claude: Path, codex_on: None) -> None:

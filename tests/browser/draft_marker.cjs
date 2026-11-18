@@ -16,7 +16,7 @@
 // - no page errors.
 // Saves a screenshot of the Next up card per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about half a minute.
 //
@@ -60,8 +60,8 @@ async function main() {
       body === undefined ? undefined : JSON.stringify(body));
 
     // The fixture database's open steps are snoozed, so this run's steps are Next up and the queue's first.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const put = async (slug, title, score) => {
       const key = `note:${slug}-${run}`;

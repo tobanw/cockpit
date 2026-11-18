@@ -95,7 +95,7 @@ async function main() {
     await call(AGENT, "POST", "/api/steps", { item_key: highKey, need: "decide", score: 100 });  // the sweep's score
     seen = await shown();
     console.error(`  after the sweep's score: ${seen.map((s) => `${s.id}${s.taken ? "T" : ""}:${s.score}`).join(" ")}`);
-    check("the live queue had a movable place under 90 to test with", movable, JSON.stringify(seen));
+    check("the queue had a movable place under 90 to test with", movable, JSON.stringify(seen));
     check("scored 100, it takes a place", seen.some((s) => s.id === highStep.id), JSON.stringify(seen));
     check("only steps the user took or scored 100 stand before it",
       seen.slice(0, seen.findIndex((s) => s.id === highStep.id)).every((s) => s.taken || s.score >= 100), JSON.stringify(seen));

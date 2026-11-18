@@ -1,4 +1,4 @@
-// After a Send or a close on the card, the next step shows from its top (SPEC UI-64). On a synthetic data, on
+// After a Send or a close on the card, the next step shows from its top (SPEC UI-64). On synthetic data, on
 // the page with the list at its left (1440 x 560 px) and on a phone (390 x 700 px):
 // - the user scrolls down a long step to its reply box, writes and presses Send; the page is at the next step's top
 //   at once (within one frame of the step changing) and stays there;
@@ -27,7 +27,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const AGENT_TOKEN = "t".repeat(40);
 const SESSION = "11111111-1111-4111-8111-111111111111";
-const LONG = Array.from({ length: 22 }, (_, i) => `Paragraph ${i + 1}: the step runs long so the reply box is far below its top.`).join("\n\n");
+// 22 short paragraphs: a tall card within the 900 characters a step's body may hold.
+const LONG = Array.from({ length: 22 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
 
 async function main() {
   const work = workFolder("cockpit-scroll-next-");
@@ -64,10 +65,13 @@ async function main() {
 
     // The synthetic data may hold the user's running timer, or its "Back after …" question; the page shows
     // that timer's step instead of the queue's first. Return answers the question, and the timer stops.
-    const copied = await call("GET", "/api/state", user);
-    if (copied.away) await call("POST", `/api/steps/${copied.away.step_id}/timer/answer`, user, { question: copied.away.id, add: false });
+    const initial = await call("GET", "/api/state", user);
+    if (initial.away) await call("POST", `/api/steps/${initial.away.step_id}/timer/answer`, user, { question: initial.away.id, add: false });
     const timer = (await call("GET", "/api/state", user)).timer;
     if (timer) await call("POST", `/api/steps/${timer.step_id}/timer/pause`, user);
+    // The user has answered the first-use question about their team (here with Skip), so no banner stands over the
+    // card: with one, the page goes to its own top and the card's top shows below the banner.
+    await call("PUT", "/api/team", user, { team: "" });
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const errors = [];

@@ -1,4 +1,4 @@
-// Answers come back first on the step the user asked on, finish steps too (SPEC NEXT-37). On a copy of the live data,
+// Answers come back first on the step the user asked on, finish steps too (SPEC NEXT-37). On a synthetic database,
 // per width (1440 and 390 px), on a new item:
 // - the user hands its finish step to the agent with a message, and the agent's done with a note returns it;
 // - the returned card leads the queue, its ask is the reply's first sentence, and its text shows the user's message and
@@ -7,7 +7,7 @@
 // - no page errors.
 // Saves a screenshot of the returned card per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/finish_answer.cjs
@@ -77,8 +77,11 @@ async function main() {
       // The returned step takes a place by its score (SPEC RANK-18): the sweep's score for it.
       await must("POST", "/api/steps", agent, { item_key: key, need: returned.need, score: 100 });
 
-      // Another handed step, left as it was: its return without a note is refused with what to do.
-      const memo = (await must("POST", "/api/steps", agent, { item_key: key, need: "decide:memo", ask: "Send version B?" })).step;
+      // Another handed step, on its own task (a task shows one card), left as it was: its return without a note is
+      // refused with what to do.
+      const memoKey = `note:finish-answer-memo-${width}`;
+      await must("PUT", "/api/items", agent, { key: memoKey, title: `Reminder memo on ${width}`, stage: "review", sessions: [SESSION] });
+      const memo = (await must("POST", "/api/steps", agent, { item_key: memoKey, need: "decide:memo", ask: "Send version B?" })).step;
       await must("POST", `/api/steps/${memo.id}/hand-off`, user, { text: "Which version preserves reminder dates?" });
       const refused = await call("POST", `/api/steps/${memo.id}/return`, agent, {});
       check(`${width} px: a handed step left as it was comes back only with an answer`,

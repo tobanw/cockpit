@@ -14,6 +14,7 @@
 .pages-head { margin-bottom: 8px; }
 .pages-head h1 { margin: 0 0 4px; font: 700 30px/1.2 var(--sans); letter-spacing: -.022em; }
 .pages-head .note { margin: 0 0 12px; }
+.pages-public-filter { margin-left: 8px; }
 .pages-head .field { height: 32px; }
 
 /* The days, newest first; each day's pages in the order they last changed. */
@@ -38,9 +39,11 @@
 .pages-row-title { font-weight: 600; overflow-wrap: anywhere; }
 .pages-row-item { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: var(--fs-meta); color: var(--text-2); }
 .pages-row-item { align-items: center; }
-.pages-row-item > span:not(.chip, .pages-closed) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-row-item > span:not(.chip, .pages-closed, .pages-public) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-row-time { font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
-.pages-closed { flex-shrink: 0; padding: 0 5px; border-radius: var(--radius-xs); background: var(--chip); color: var(--text-3); }
+/* A phone's row carries the sharing buttons, since it opens the page itself and never shows the page's heading. */
+.pages-row-share { display: none; }
+.pages-closed, .pages-public { flex-shrink: 0; padding: 0 5px; border-radius: var(--radius-xs); background: var(--chip); color: var(--text-3); }
 
 .pages-empty { margin: 16px 0; color: var(--text-2); }
 
@@ -101,10 +104,15 @@
   .pages-reader .pages-frame { height: 80vh; }
   .pc-column { overflow: visible; }
   .pages-preview-head { flex-wrap: wrap; }
+  .pages-preview-buttons { flex-wrap: wrap; flex-shrink: 1; }
   .pages-preview-words { flex-basis: 100%; order: 3; gap: 0; }
   .pages-preview-head .note { white-space: normal; }
   .pages-head h1 { font-size: 24px; }
   .pages-row { min-height: 44px; padding: 8px 6px; }
+  .pages-day li { display: flex; align-items: center; gap: 4px; }
+  .pages-day li > .pages-row { flex: 1; min-width: 0; }
+  .pages-row-share { display: flex; flex-shrink: 0; gap: 4px; }
+  .pages-row-share .button.small.icon-only { width: 40px; height: 40px; }
 }
 
 /* Inside the layer over Cockpit's page (SPEC NEXT-47): the page alone, edge to edge, and its buttons floating in the
@@ -139,3 +147,26 @@
 .pages-beside-mode .pages-reader { position: relative; }
 .pages-beside-mode .pc-column { position: absolute; z-index: 10; right: 16px; bottom: 16px; width: min(380px, calc(100% - 32px)); max-height: 60%; box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--margin-line); }
 .pages-beside-mode .pc-column[hidden] { display: none; }
+
+/* The Share menu on a page's heading (SPEC API-8): who can open the page, then the people it is shared with, then its
+   link. It is a step's ⋯ menu in look and keys; the people sit in a panel of their own between the groups. */
+.share-menu > summary { gap: 6px; }
+.share-menu > .menu-list { min-width: 300px; }
+.share-people { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; padding: 6px 12px 2px; box-shadow: inset 0 1px 0 var(--line); }
+.share-person { display: flex; align-items: center; gap: 8px; min-height: 30px; color: var(--text); }
+.share-person > .icon { flex: none; color: var(--text-3); }
+.share-email { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-list .share-remove { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; color: var(--text-3); }
+.menu-list .share-remove:hover, .menu-list .share-remove:focus-visible { background: var(--hover); color: var(--text); }
+.share-add { display: flex; gap: 6px; margin-top: 4px; }
+.share-add > .field { flex: 1; min-width: 0; height: 30px; padding: 4px 10px; font-size: var(--fs-meta); }
+.menu-list .share-add > .button { flex: none; height: 30px; padding: 0 12px; justify-content: center; align-items: center; box-shadow: inset 0 0 0 1px var(--line); }
+.share-people > .menu-note { margin: 0; padding: 6px 0 4px; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+@media (max-width: 640px) {
+  .share-menu > .menu-list { min-width: 0; }
+  .share-people { padding: 8px 16px 4px; }
+  .share-person { min-height: 40px; }
+  .menu-list .share-remove { width: 40px; height: 40px; }
+  /* 16 px, so a phone's browser doesn't zoom into the box. */
+  .share-add > .field, .menu-list .share-add > .button { height: 40px; font-size: 16px; }
+}

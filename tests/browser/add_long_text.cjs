@@ -5,7 +5,7 @@
 // - the item's open row, opened as a search result opens it, shows the cut line and the page.
 // Saves a screenshot of the open row per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database, fake sessions; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/add_long_text.cjs

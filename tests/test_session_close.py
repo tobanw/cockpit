@@ -1,4 +1,4 @@
-"""The sweeper closes a live session it judged done ."""
+"""The sweeper closes a live session it judged done."""
 
 from __future__ import annotations
 
@@ -27,6 +27,21 @@ def idle(cwd: Path, **changes) -> Session:
         status="idle", tempo="idle", job_state="done", updated_at="2026-01-06T10:00:00.000Z",
     )
     return replace(session, **changes)
+
+
+def sweeps_in(world: World, session_id: str) -> None:
+    """The last sweeper launch reached `session_id`, so it is the current sweeper (store.sweeper_session)."""
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            cursor = conn.execute(
+                "INSERT INTO messages (author, text, session_id, state, created_at)"
+                " VALUES (?, 'Cockpit sweep', ?, 'sent', '2026-01-06T09:00:00Z')",
+                (store.AGENT_SWEEP, session_id),
+            )
+            db.kv_set(conn, "sweep_launch", {"message_id": cursor.lastrowid, "kind": "sweep", "step_ids": []})
+    finally:
+        conn.close()
 
 
 def close(world: World, as_: str = "sweep", session_id: str = SESSION_A):
@@ -111,6 +126,7 @@ def test_a_stopped_session_with_an_open_step_keeps_its_wake_up(world: World, tmp
 
 
 def test_cockpit_keeps_a_session_running_while_something_in_it_runs_or_waits(world: World, tmp_path: Path) -> None:
+    sweeps_in(world, SESSION_A)
     for changes, why in (
         ({"name": "Cockpit sweep"}, "the sweeper closes other sessions, not itself"),
         ({"job_state": ""}, "it is not a background session"),
@@ -218,6 +234,7 @@ def test_an_idle_session_stops_after_an_hour(world: World, tmp_path: Path) -> No
 
 
 def test_an_idle_stop_leaves_alone_what_the_sweepers_close_would(world: World, tmp_path: Path) -> None:
+    sweeps_in(world, SESSION_A)
     old = idle(tmp_path)
     for changes in (
         {"name": "Cockpit sweep"},

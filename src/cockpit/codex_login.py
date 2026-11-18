@@ -1,7 +1,8 @@
 """Signing a Codex account in from the page (SPEC UI-77).
 
 Each Codex account has a folder of its own (config.CODEX_HOMES), which holds the account's sign-in in auth.json. Cockpit
-reads the address in that file (codex.email) and nothing else in it; Codex itself writes the file.
+reads the address in that file (codex.email) and nothing else in it; Codex itself writes the file. A folder whose Codex
+runs on a provider of its own, as detected by codex.on_own_provider, signs in with that provider.
 
 Pressing Start runs `codex login --device-auth` with CODEX_HOME set to the folder. Per Codex 0.166.0's source
 (codex-rs/cli/src/login.rs, run_login_with_device_code calling clear_existing_auth_before_login), it first revokes the
@@ -29,7 +30,6 @@ import subprocess
 import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from cockpit import codex, db, store
@@ -69,17 +69,16 @@ class SignIn:
     """Per folder, the one sign-in waiting for the user, and how the last one ended. A second press while one waits
     gets the same link and code: that one is already signed out and nothing is lost by waiting on it."""
 
-    def __init__(self, command: str) -> None:
-        self._command = command
+    def __init__(self) -> None:
         self._lock = threading.Lock()
         self._starting: set[str] = set()
         self._logins: dict[str, _Login] = {}
         self._failures: dict[str, str] = {}
         self._finished: dict[str, dict[str, str]] = {}
 
-    def start(self, home: Path, before: str, now: datetime) -> None:
-        """Start the folder's sign-in, which ends its present one at once, and wait for Codex's link and code."""
-        folder = home.name
+    def start(self, folder: str, command: list[str], env: dict[str, str], before: str, now: datetime) -> None:
+        """Start the folder's sign-in, which ends its present one at once, and wait for Codex's link and code.
+        `command` runs `codex login --device-auth` for the folder, with `env` added to Cockpit's environment."""
         with self._lock:
             if folder in self._logins:
                 return
@@ -87,18 +86,16 @@ class SignIn:
                 raise store.Conflict(f"the sign-in of {folder} is starting: wait for its link")
             self._starting.add(folder)
         try:
-            self._run(home, before, now)
+            self._run(folder, command, env, before, now)
         finally:
             with self._lock:
                 self._starting.discard(folder)
 
-    def _run(self, home: Path, before: str, now: datetime) -> None:
-        folder = home.name
+    def _run(self, folder: str, command: list[str], env: dict[str, str], before: str, now: datetime) -> None:
         try:
             process = subprocess.Popen(
-                [self._command, "login", "--device-auth"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, errors="replace", env=os.environ | {"CODEX_HOME": str(home)},
-                start_new_session=True,
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                errors="replace", env=os.environ | env, start_new_session=True,
             )
         except OSError as exc:
             raise store.Invalid(f"Codex's sign-in of {folder} did not start: {exc}") from exc
@@ -153,19 +150,13 @@ class SignIn:
         except ProcessLookupError:
             pass
 
-    def waiting(self, folder: str) -> dict[str, str] | None:
-        """The folder's sign-in that waits for the user: OpenAI's link, the code and when the code ends."""
+    def state(self, folder: str) -> tuple[dict[str, str] | None, str, dict[str, str] | None]:
+        """The folder's sign-in at one moment: the one that waits for the user (OpenAI's link, the code and when the
+        code ends), the last failed one's words, and the last finished one."""
         with self._lock:
             login = self._logins.get(folder)
-        return {"url": login.url, "code": login.code, "ends_at": login.ends_at} if login is not None else None
-
-    def failure(self, folder: str) -> str:
-        with self._lock:
-            return self._failures.get(folder, "")
-
-    def finished(self, folder: str) -> dict[str, str] | None:
-        with self._lock:
-            return self._finished.get(folder)
+            waiting = {"url": login.url, "code": login.code, "ends_at": login.ends_at} if login is not None else None
+            return waiting, self._failures.get(folder, ""), self._finished.get(folder)
 
 
 def _said(login: _Login, returncode: int | None) -> str:
@@ -204,16 +195,20 @@ def status(conn: sqlite3.Connection, index: codex.CodexIndex, sign_in: SignIn, s
     """For each folder: the address it holds and should hold, its problem ("signed_out", "other_account" or None), and
     the sign-in under way or finished. Only the user's page gets the code and Codex's error text. A folder with no
     address counts as signed out once it held an account or Codex ran on it (it has sessions), so an account that
-    lost its sign-in before Cockpit first noted it still shows; any other such folder is unused here and left out."""
+    lost its sign-in before Cockpit first noted it still shows; any other such folder is unused here and left out.
+    A folder whose Codex runs on a provider of its own, has no sign-in here and is left out too."""
     known = held(conn)
-    emails = {account.home.name: codex.email(account.home) for account in index.accounts}
+    accounts = [account for account in index.accounts if not codex.on_own_provider(account.home)]
+    # Each sign-in is read before the addresses: one read as finished then comes with the address it ended on.
+    states = {account.home.name: sign_in.state(account.home.name) for account in accounts}
+    emails = {account.home.name: codex.email(account.home) for account in accounts}
     found = []
-    for account in index.accounts:
+    for account in accounts:
         folder = account.home.name
         address = emails[folder]
         should = known.get(folder, "")
         others = [email for name, email in emails.items() if name != folder]
-        waiting = sign_in.waiting(folder)
+        waiting, failure, finished = states[folder]
         if waiting and not show_code:
             waiting = {"ends_at": waiting["ends_at"]}
         problem = None
@@ -222,13 +217,12 @@ def status(conn: sqlite3.Connection, index: codex.CodexIndex, sign_in: SignIn, s
                 problem = "signed_out"
             elif address and (address != (should or address) or address in others):
                 problem = "other_account"
-        if not (address or should or problem or waiting or sign_in.failure(folder)):
+        if not (address or should or problem or waiting or failure):
             continue
-        finished = sign_in.finished(folder)
         found.append({
             "folder": folder, "email": address, "held": should, "problem": problem, "doubled": address in others,
             "signing_in": waiting,
-            "error": sign_in.failure(folder) if show_code else "",
+            "error": failure if show_code else "",
             "finished": finished and finished | {"after": address},
         })
     return found

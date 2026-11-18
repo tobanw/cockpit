@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import accounts, config, machine, resets, usage
+from cockpit import accounts, config, machine, parts, resets, usage
 from tests.conftest import World
 
 NOW = datetime(2026, 1, 5, 8, 30, tzinfo=UTC)
@@ -63,15 +63,16 @@ def test_pace_follows_the_status_line_thresholds(used: float, elapsed_share: flo
 
 def test_windows_show_used_and_elapsed_share(tmp_path: Path) -> None:
     path = tmp_path / "rate-limits.json"
-    limits = {"five_hour": window_ending(70, 0.16, FIVE_HOURS), "seven_day": window_ending(33.4, 0.26, SEVEN_DAYS)}
+    # 30.4 is shown as a whole percentage.
+    limits = {"five_hour": window_ending(60, 0.2, FIVE_HOURS), "seven_day": window_ending(30.4, 0.25, SEVEN_DAYS)}
     save(path, {"sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60)})
     [account] = usage.read(path, NOW, [], None, {})["accounts"]
     assert account["email"] == "sam@example.com"
     assert account["plan"] == "Max 20x"
     assert account["captured_at"] == "2026-01-05T08:29:00Z"
     five, seven = account["windows"]
-    assert (five["label"], five["used"], five["elapsed"], five["pace"]) == ("5h", 70, 16, "over")
-    assert (seven["label"], seven["used"], seven["elapsed"], seven["pace"]) == ("7d", 33, 26, "near")
+    assert (five["label"], five["used"], five["elapsed"], five["pace"]) == ("5h", 60, 20, "over")
+    assert (seven["label"], seven["used"], seven["elapsed"], seven["pace"]) == ("7d", 30, 25, "near")
     assert seven["resets_at"].endswith("Z")
 
 
@@ -108,12 +109,13 @@ def test_the_week_counts_its_own_seven_days_while_another_account_is_used_up(tmp
     path = tmp_path / "rate-limits.json"
     save(path, {
         "sam@example.com": record(ACCOUNT, {"seven_day": week_resetting(100, 3)}, NOW.timestamp() - 60),
-        "sam.home@example.com": record(OTHER, {"seven_day": week_resetting(84, 33)}, NOW.timestamp()),
+        "sam.home@example.com": record(OTHER, {"seven_day": week_resetting(75, 42)}, NOW.timestamp()),
     })
     listed = {entry["email"]: entry for entry in usage.read(path, NOW, [], None, {})["accounts"]}
     seven = listed["sam.home@example.com"]["windows"][1]
-    assert (seven["used"], seven["elapsed"], seven["pace"]) == (84, 80, "near")
-    assert seven["resets_at"] == usage._iso(NOW.timestamp() + 33 * HOUR)
+    # 42 of the week's 168 hours are left: three quarters of it have passed.
+    assert (seven["used"], seven["elapsed"], seven["pace"]) == (75, 75, "near")
+    assert seven["resets_at"] == usage._iso(NOW.timestamp() + 42 * HOUR)
     assert listed["sam@example.com"]["windows"][1]["elapsed"] == 98
 
 
@@ -149,13 +151,22 @@ def test_a_broken_file_is_reported(tmp_path: Path, text: str) -> None:
 
 def test_the_state_carries_the_usage(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(machine, "read", lambda: {"level": "under"})
-    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": "", "codex": [], "machine": {"level": "under"}}
+    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": "", "codex": [], "machine": {"level": "under", "tasks_now": None}}
     now = datetime.now(UTC).timestamp()
-    limits = {"five_hour": {"used_percentage": 12, "resets_at": now + 3600}}
+    limits = {"five_hour": {"used_percentage": 10, "resets_at": now + 3600}}
     save(world.claude_rate_limits, {"sam@example.com": record(ACCOUNT, limits, now)})
     [account] = world.client.get("/api/state").json()["usage"]["accounts"]
     assert account["email"] == "sam@example.com"
-    assert (account["windows"][0]["used"], account["windows"][0]["elapsed"]) == (12, 80)
+    assert (account["windows"][0]["used"], account["windows"][0]["elapsed"]) == (10, 80)
+
+
+def test_sessions_sent_to_a_custom_api_server_leave_out_the_folders_usage(world: World) -> None:
+    now = datetime.now(UTC).timestamp()
+    save(world.claude_rate_limits, {"sam@example.com": record(ACCOUNT, {"five_hour": {"used_percentage": 10, "resets_at": now + 3600}}, now)})
+    settings = json.loads(world.claude_settings.read_text())
+    world.claude_settings.write_text(json.dumps(settings | {"env": {"ANTHROPIC_BASE_URL": "https://models.example.test"}}))
+    found = world.client.get("/api/state").json()["usage"]
+    assert (found["accounts"], found["error"]) == ([], "")
 
 
 def test_a_record_carries_its_folder_sign_in_end_and_banked_resets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,9 +225,11 @@ def test_banked_resets_and_windows_are_kept_by_address_so_a_folder_signed_in_ane
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "x", "expiresAt": 9e12}}))
     work = config.Account(name="work", letter="W", folder=folder, state=tmp_path / "claude-work.json", default=False)
     body = {"cedar_ember": {"eligible": True, "grants": [GRANT], "cooldown_until": None},
-            "five_hour": None, "seven_day": {"utilization": 1.0, "resets_at": "2026-01-24T12:00:00.500000+00:00"}}
+            "five_hour": None, "seven_day": {"utilization": 1.0, "resets_at": "2026-01-24T12:00:00.500000+00:00"},
+            "limits": LIMITS}
     monkeypatch.setattr(resets, "_known", {})
     monkeypatch.setattr(resets, "_readings", {})
+    monkeypatch.setattr(resets, "_model_limits", {})
     monkeypatch.setattr(resets, "fetch", lambda account, now: body)
 
     def stop(seconds: float) -> None:
@@ -230,12 +243,68 @@ def test_banked_resets_and_windows_are_kept_by_address_so_a_folder_signed_in_ane
     assert reading is not None and reading["rate_limits"] == {
         "seven_day": {"used_percentage": 1.0, "resets_at": datetime(2026, 1, 24, 12, 0, 0, 500000, tzinfo=UTC).timestamp()},
     }
-    assert (resets.known("ana@example.com"), resets.reading("ana@example.com")) == (None, None)
+    assert resets.model_limits_of("sam@example.com") == [{"model": "Fable", "reported": {"used_percentage": 40.0, "resets_at": FABLE_RESET}}]
+    assert (resets.known("ana@example.com"), resets.reading("ana@example.com"), resets.model_limits_of("ana@example.com")) == (None, None, [])
 
 
 def test_an_unreadable_window_is_logged_and_keeps_the_last_reading(caplog: pytest.LogCaptureFixture) -> None:
     assert resets.windows({"seven_day": {"utilization": 3, "resets_at": "Friday"}}, NOW) is None
     assert "unexpected shape" in caplog.text
+
+
+# The usage endpoint's `limits` list: the week all models share, then Fable's own.
+LIMITS = [
+    {"kind": "weekly_all", "group": "weekly", "percent": 60, "severity": "normal", "resets_at": "2026-01-08T20:30:00.500000+00:00",
+     "scope": None, "is_active": True},
+    {"kind": "weekly_scoped", "group": "weekly", "percent": 40, "severity": "normal", "resets_at": "2026-01-08T20:30:00+00:00",
+     "scope": {"model": {"id": None, "display_name": "Fable"}, "surface": None}, "is_active": False},
+]
+FABLE_RESET = datetime(2026, 1, 8, 20, 30, tzinfo=UTC).timestamp()
+
+
+def test_the_limits_list_gives_each_weekly_limit_for_one_model_alone() -> None:
+    assert resets.model_limits({"limits": LIMITS}) == [{"model": "Fable", "reported": {"used_percentage": 40.0, "resets_at": FABLE_RESET}}]
+    # An answer without the list, or with the shared week alone, has none.
+    assert resets.model_limits({"seven_day": None}) == []
+    assert resets.model_limits({"limits": LIMITS[:1]}) == []
+    # A limit named without numbers is kept, its use unknown.
+    unread = LIMITS[1] | {"percent": None, "resets_at": None}
+    assert resets.model_limits({"limits": [unread]}) == [{"model": "Fable", "reported": None}]
+
+
+def test_an_unreadable_limits_list_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    assert resets.model_limits({"limits": [LIMITS[1] | {"resets_at": "Friday"}]}) is None
+    assert "one-model weekly limits have an unexpected shape" in caplog.text
+
+
+def test_a_model_s_week_is_drawn_like_the_shared_week_and_named_for_the_model() -> None:
+    # Half the week gone: 40 % of Fable's own allowance is under its pace, 70 % over.
+    [limit] = resets.model_limits({"limits": LIMITS})
+    week = usage.model_week(limit, NOW.timestamp(), "sam@example.com")
+    assert (week["key"], week["model"], week["label"], week["name"]) == ("model_week", "Fable", "Fable", "Fable weekly")
+    assert (week["used"], week["elapsed"], week["pace"]) == (40, 50, "under")
+    assert week["resets_at"] == "2026-01-08T20:30:00Z"
+    over = usage.model_week({"model": "Fable", "reported": {"used_percentage": 70.0, "resets_at": FABLE_RESET}}, NOW.timestamp(), "sam@example.com")
+    assert (over["used"], over["pace"]) == (70, "over")
+    # No numbers, or a reset since they were read: the limit is still named, its use unknown.
+    for reported in (None, {"used_percentage": 40.0, "resets_at": NOW.timestamp() - 60}):
+        unknown = usage.model_week({"model": "Fable", "reported": reported}, NOW.timestamp(), "sam@example.com")
+        assert (unknown["model"], unknown["used"], unknown["pace"], unknown["resets_at"]) == ("Fable", None, None, None)
+
+
+def test_an_account_carries_its_model_weeks_apart_from_its_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    work = _work_folder(tmp_path, "sam@example.com")
+    path = tmp_path / "rate-limits.json"
+    limits = {"seven_day": window_ending(60, 0.5, SEVEN_DAYS)}
+    save(path, {"sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60),
+                "ana@example.com": record(ACCOUNT | {"emailAddress": "ana@example.com"}, limits, NOW.timestamp() - 120)})
+    monkeypatch.setattr(resets, "_model_limits", {"sam@example.com": resets.model_limits({"limits": LIMITS})})
+    sam, ana = usage.read(path, NOW, [work], None, {})["accounts"]
+    assert [(week["model"], week["used"]) for week in sam["model_weeks"]] == [("Fable", 40)]
+    # The windows stay the two all models share, so the pick of the account for a new session reads the same numbers.
+    assert [(each["key"], each["used"]) for each in sam["windows"]] == [("five_hour", None), ("seven_day", 60)]
+    assert accounts_readings(work, path)["rate_limits"] == limits
+    assert ana["model_weeks"] == []
 
 
 def _work_folder(tmp_path: Path, address: str) -> config.Account:
@@ -439,8 +508,8 @@ def test_keychain_login_supplies_usage_meter_numbers(
     before = set(tmp_path.rglob("*"))
     body = {
         "cedar_ember": {"eligible": False},
-        "five_hour": {"utilization": 12, "resets_at": "2026-01-05T10:00:00Z"},
-        "seven_day": {"utilization": 34, "resets_at": "2026-01-10T08:30:00Z"},
+        "five_hour": {"utilization": 10, "resets_at": "2026-01-05T10:00:00Z"},
+        "seven_day": {"utilization": 30, "resets_at": "2026-01-10T08:30:00Z"},
     }
 
     def response(request: Any, timeout: int) -> io.BytesIO:
@@ -454,11 +523,12 @@ def test_keychain_login_supplies_usage_meter_numbers(
     monkeypatch.setattr(resets.urllib.request, "urlopen", response)
     monkeypatch.setattr(resets, "_known", {})
     monkeypatch.setattr(resets, "_readings", {})
+    monkeypatch.setattr(resets, "_model_limits", {})
     monkeypatch.setattr(resets.time, "sleep", stop)
     with pytest.raises(SystemExit):
         resets.refresh_forever(lambda: [(account, "ana@example.com")])
     [meter] = usage.read(tmp_path / "rate-limits.json", NOW, [account], None, {})["accounts"]
-    assert [window["used"] for window in meter["windows"]] == [12, 34]
+    assert [window["used"] for window in meter["windows"]] == [10, 30]
     assert len(keychain) == 1
     assert set(tmp_path.rglob("*")) == before
     assert "invented-access-token" not in caplog.text
@@ -534,7 +604,7 @@ def test_keychain_serves_only_the_default_folder_s_login(tmp_path: Path, keychai
 
 def last_use(monkeypatch: pytest.MonkeyPatch, ends: dict[str, float]) -> None:
     """The setup with `ends` as its last_use."""
-    setup = dataclasses.replace(config.read_setup(config.SETUP_PATH), last_use=ends)
+    setup = dataclasses.replace(config.read_setup(config.SETUP_PATH, parts.setup_tables()), last_use=ends)
     monkeypatch.setattr(config, "setup", lambda: setup)
 
 
@@ -545,36 +615,38 @@ def test_a_week_counts_to_the_accounts_last_use_while_that_comes_before_its_rese
     day = 86400
     last_use(monkeypatch, {"sam@example.com": now + 3 * day})
     resets = now + 5 * day
-    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == {
-        "elapsed": 40, "pace": "under", "counted_until": "2026-01-08T08:30:00Z", "span": 71.43, "banked": 0, "room_used": 35,
+    assert usage.week_counted("sam@example.com", 35, resets, now) == {
+        "elapsed": 40, "pace": "under", "counted_until": "2026-01-08T08:30:00Z", "span": 71.43,
     }
     # Another account, an end after the reset and an end already gone all count to the reset.
-    plain = {"elapsed": 29, "pace": "near", "counted_until": None, "span": 100.0, "banked": 0, "room_used": 35}
-    assert usage.week_counted("other@example.com", 35, resets, now, 0) == plain
+    plain = {"elapsed": 29, "pace": "near", "counted_until": None, "span": 100.0}
+    assert usage.week_counted("other@example.com", 35, resets, now) == plain
     last_use(monkeypatch, {"sam@example.com": now + 6 * day})
-    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == plain
+    assert usage.week_counted("sam@example.com", 35, resets, now) == plain
     last_use(monkeypatch, {"sam@example.com": now - day})
-    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == plain
+    assert usage.week_counted("sam@example.com", 35, resets, now) == plain
 
 
 def test_only_the_seven_day_window_counts_to_the_last_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     last_use(monkeypatch, {"sam@example.com": NOW.timestamp() + 86400})
     path = tmp_path / "rate-limits.json"
-    limits = {"five_hour": window_ending(70, 0.16, FIVE_HOURS), "seven_day": window_ending(33, 0.26, SEVEN_DAYS)}
+    limits = {"five_hour": window_ending(60, 0.2, FIVE_HOURS), "seven_day": window_ending(30, 0.25, SEVEN_DAYS)}
     save(path, {"sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60)})
     [account] = usage.read(path, NOW, [], None, {})["accounts"]
     five, seven = account["windows"]
-    assert (five["elapsed"], five["counted_until"], five["span"]) == (16, None, 100)
+    assert (five["elapsed"], five["counted_until"], five["span"]) == (20, None, 100)
     assert seven["counted_until"] == "2026-01-06T08:30:00Z"
-    assert seven["elapsed"] > 26
-    assert seven["used"] == 33
+    assert seven["elapsed"] > 25
+    assert seven["used"] == 30
 
 
-def test_a_banked_reset_that_clears_the_week_adds_a_week_of_room(monkeypatch):
-    """A Claude account's banked resets count as Codex's do (SPEC UI-76); one that clears only 5 hours adds none."""
-    now = NOW.timestamp()
+def test_a_banked_reset_adds_no_room_so_the_week_is_paced_by_its_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """85 % used with 70 % of the week gone runs over its pace though the account holds a reset that clears the week:
+    spending one is the user's choice, so the week's bar and colour go by the share it used."""
     grant = {"label": "Free", "left": 1, "total": 1, "ends_at": None, "usable_now": True, "needs_limit": False, "paused": False, "clears": ["seven_day"]}
-    answer = {"read_at": "x", "grants": [grant, grant | {"clears": ["five_hour"]}, grant | {"paused": True}], "cooldown_until": None}
-    monkeypatch.setattr(usage.resets, "known", lambda address: answer)
-    window = usage._window("seven_day", {"used_percentage": 100, "resets_at": now + 86400}, now, "sam@example.com")
-    assert (window["used"], window["banked"], window["room_used"]) == (100, 1, 50)
+    monkeypatch.setattr(resets, "_known", {"sam@example.com": {"read_at": NOW.isoformat(), "grants": [grant], "cooldown_until": None}})
+    path = tmp_path / "rate-limits.json"
+    save(path, {"sam@example.com": record(ACCOUNT, {"seven_day": window_ending(85, 0.70, SEVEN_DAYS)}, NOW.timestamp() - 60)})
+    [account] = usage.read(path, NOW, [], None, {})["accounts"]
+    [_, week] = account["windows"]
+    assert (week["key"], week["used"], week["elapsed"], week["pace"]) == ("seven_day", 85, 70, "over")

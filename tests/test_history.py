@@ -9,6 +9,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -46,6 +47,15 @@ def test_a_put_that_changes_only_the_reply_hint_keeps_a_version(world: World) ->
     put_step(world, reply_hint="Say which PR to merge")
     kept = versions(connect(world), step["id"])
     assert [version["reply_hint"] for version in kept] == ["Say yes or no", "Say which PR to merge"]
+
+
+def test_a_put_that_changes_only_the_core_links_keeps_a_version(world: World) -> None:
+    put_item(world)
+    step = put_step(world)["step"]
+    core = [{"label": "Merge app#10", "url": "https://github.com/example-org/app/pull/10"}]
+    put_step(world, core_links=core)
+    kept = versions(connect(world), step["id"])
+    assert [version["core_links"] for version in kept] == [[], core]
 
 
 def backdate(conn: sqlite3.Connection, step_id: int, at: str) -> None:
@@ -150,6 +160,8 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     assert waiting == ["version:2"]
 
     def ask(kind: str, text: str) -> str:
+        if kind == "story":
+            return "Summary: Four tasks set up.\n2026-01-15 09:00: You asked for four tasks"
         return f"{kind}: {text[:20]}"
 
     while history.summarize_next(conn, ask) is not None:
@@ -202,12 +214,15 @@ def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(
     steps = {step["id"]: db.rows(conn.execute("SELECT * FROM steps WHERE id = ?", (step["id"],)).fetchall())[0]}
     told = history.story_text(conn, store.get_item(conn, item["id"]), None, found["entries"], steps)
     assert "2026-01-15 10:00 UTC: " in told and "ran the step's command, and the step closed as done" in told
-    # A step put up after the closure does not answer the press: the closure came back first.
+    # A step put up after the closure does not answer the press: the closure came back first. The pressed step is
+    # closed for that put, as the closure says, since a task shows one card at a time (SPEC NEXT-55).
+    conn.execute("UPDATE steps SET status = 'done', closed_at = '2026-01-15T10:05:00Z' WHERE id = ?", (step["id"],))
     later = put_step(world, need="complete", ask="Is this task done?")["step"]
     conn.execute("UPDATE step_versions SET at = '2026-01-15T11:00:00Z' WHERE step_id = ?", (later["id"],))
     (entry,) = history.item_history(conn, item["id"], NOW, set())["entries"]
     assert entry["notes"] == ["Then you ran the step's command, and the step closed as done: posted in the thread"]
     conn.execute("DELETE FROM steps WHERE id = ?", (later["id"],))
+    conn.execute("UPDATE steps SET status = 'open', closed_at = NULL WHERE id = ?", (step["id"],))
     # A new version of the pressed step itself after the closure (reopened and rewritten) is the press's answer.
     conn.execute(
         "INSERT INTO step_versions (step_id, at, actor, ask, why, body, details, draft, answers, command, permission)"
@@ -401,8 +416,9 @@ def test_a_story_without_a_time_on_each_line_is_not_kept(world: World) -> None:
     def paragraph(kind: str, text: str) -> str:
         return "15 Jan: You asked why it is needed.\n2026-01-15 10:00: You asked to merge it."
 
-    while history.summarize_next(conn, paragraph) is not None:
-        pass
+    with pytest.raises(history.SummaryError):
+        while history.summarize_next(conn, paragraph) is not None:
+            pass
     story = history.item_history(conn, item["id"], NOW, set())["story"]
     assert story["lines"] is None
     assert story["failed"].startswith("a line of the story has no time first: 15 Jan")
@@ -419,28 +435,61 @@ def test_a_story_without_its_summary_line_first_is_not_kept(world: World) -> Non
     def lines_only(kind: str, text: str) -> str:
         return "2026-01-15 09:00: You asked why it is needed.\n2026-01-15 10:00: You asked to merge it."
 
-    while history.summarize_next(conn, lines_only) is not None:
-        pass
+    with pytest.raises(history.SummaryError):
+        while history.summarize_next(conn, lines_only) is not None:
+            pass
     story = history.item_history(conn, item["id"], NOW, set())["story"]
     assert (story["summary"], story["lines"]) == (None, None)
     assert story["failed"].startswith("the story has no summary line first")
 
 
-def test_a_failed_summary_is_kept_with_its_error_and_not_asked_again(world: World) -> None:
+def test_a_failed_summary_keeps_its_error_until_the_retry_wait_has_passed_since_its_last_try(
+    world: World, monkeypatch
+) -> None:
     item = put_item(world)
     step = put_step(world, body=LONG)["step"]
     conn = connect(world)
     backdate(conn, step["id"], "2026-01-15T09:30:00Z")
     message(conn, item["id"], step["id"], "Merge it", "2026-01-15T09:00:00Z")
     history.item_history(conn, item["id"], NOW, set())
+    now = NOW
+    monkeypatch.setattr(db, "now_iso", lambda: now.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
     def broken(kind: str, text: str) -> str:
         raise history.SummaryError("claude exited with 1")
 
-    assert history.summarize_next(conn, broken) is not None
-    assert history.summarize_next(conn, broken) is None
+    with pytest.raises(history.SummaryError, match="claude exited with 1"):
+        history.summarize_next(conn, broken)
     record = conn.execute("SELECT summary, failed FROM summaries").fetchone()
     assert (record["summary"], record["failed"]) == (None, "claude exited with 1")
+
+    now = NOW + history.RETRY - timedelta(seconds=1)
+    history.item_history(conn, item["id"], now, set())
+    assert history.summarize_next(conn, broken) is None
+
+    now = NOW + history.RETRY
+    history.item_history(conn, item["id"], now, set())
+    assert history.summarize_next(conn, lambda kind, text: "Plans a Weekend list in Tasks") is not None
+    record = conn.execute("SELECT summary, failed FROM summaries").fetchone()
+    assert (record["summary"], record["failed"]) == ("Plans a Weekend list in Tasks", None)
+
+
+def test_a_failed_summary_ends_the_pass_and_the_other_texts_wait_for_the_next(world: World) -> None:
+    # During an outage each pass spends its tries on one text, not on every text that waits.
+    conn = connect(world)
+    history.goals_summary(conn, ["finish list sharing and reminder settings"])
+    history.goals_summary(conn, ["finish list sharing", "reminder settings and reviews"])
+    asked: list[str] = []
+
+    def out_of_usage(kind: str, text: str) -> str:
+        asked.append(text)
+        raise history.SummaryError("both accounts are at their limit")
+
+    with pytest.raises(history.SummaryError, match="both accounts are at their limit"):
+        while history.summarize_next(conn, out_of_usage) is not None:
+            pass
+    assert len(asked) == history.ATTEMPTS
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE summary IS NULL AND failed IS NULL").fetchone()[0] == 1
 
 
 def test_the_time_between_counts_each_moment_once_strongest_first() -> None:
@@ -615,12 +664,25 @@ def test_a_priorities_label_too_long_for_the_line_is_not_kept(world: World) -> N
         asked.append(text)
         return "finish list sharing and reminder settings"
 
-    while history.summarize_next(conn, ask) is not None:
-        pass
+    with pytest.raises(history.SummaryError):
+        while history.summarize_next(conn, ask) is not None:
+            pass
     assert len(asked) == history.ATTEMPTS
     assert history.goals_summary(conn, texts) is None
     failed = conn.execute("SELECT failed FROM summaries").fetchone()["failed"]
     assert "over 26 characters" in failed
+
+
+def test_a_priorities_label_too_long_keeps_the_leading_subjects_that_fit(world: World) -> None:
+    """A label over the limit is cut to its leading subjects, so the summaries go on."""
+    conn = connect(world)
+    texts = ["billing backend for the shop", "onboarding emails", "invoices"]
+    history.goals_summary(conn, texts)
+    while history.summarize_next(conn, lambda kind, text: "billing backend, onboarding emails") is not None:
+        pass
+    assert history.goals_summary(conn, texts) == "billing backend"
+    assert history.goals_label("lists, exports, reviews") == "lists, exports, reviews"
+    assert history.goals_label("lists, exports, reviews, plans") == "lists, exports, reviews"
 
 
 def test_a_failed_priorities_summary_is_asked_for_again_at_the_retry_interval(world: World, monkeypatch) -> None:
@@ -633,16 +695,16 @@ def test_a_failed_priorities_summary_is_asked_for_again_at_the_retry_interval(wo
     def out_of_usage(kind: str, text: str) -> str:
         raise history.SummaryError("both accounts are at their limit")
 
-    while history.summarize_next(conn, out_of_usage) is not None:
-        pass
+    with pytest.raises(history.SummaryError):
+        history.summarize_next(conn, out_of_usage)
     history.goals_summary(conn, texts)
     assert history.summarize_next(conn, lambda kind, text: "Sharing and reminders") is None
 
-    now = NOW + history.GOALS_RETRY - timedelta(seconds=1)
+    now = NOW + history.RETRY - timedelta(seconds=1)
     assert history.goals_summary(conn, texts) is None
     assert history.summarize_next(conn, lambda kind, text: "Sharing and reminders") is None
 
-    now = NOW + history.GOALS_RETRY
+    now = NOW + history.RETRY
     assert history.goals_summary(conn, texts) is None
     while history.summarize_next(conn, lambda kind, text: "Sharing and reminders") is not None:
         pass
@@ -655,3 +717,164 @@ def test_an_install_without_claude_asks_for_no_priorities_summary(world: World, 
     conn = connect(world)
     assert history.goals_summary(conn, ["finish list sharing and reminder settings"]) is None
     assert conn.execute("SELECT COUNT(*) FROM summaries").fetchone()[0] == 0
+
+
+# What `claude -p --output-format json` prints, exiting 1, when the account is at its weekly limit.
+LIMIT_ANSWER = {
+    "type": "result", "subtype": "success", "is_error": True, "num_turns": 1, "api_error_status": 429,
+    "api_error_origin": "first_party", "api_error": "usage_limit_reached",
+    "result": "You've hit your weekly limit · resets 7am (America/New_York)",
+}
+
+
+def test_a_run_refused_at_the_limit_says_when_the_limit_ends(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(history, "WORK_DIR", tmp_path / "summaries")
+    monkeypatch.setattr(
+        history.subprocess, "run",
+        lambda args, **kwargs: history.subprocess.CompletedProcess(args, 1, stdout=json.dumps(LIMIT_ANSWER), stderr=""),
+    )
+    before = datetime.now(UTC)
+    with pytest.raises(history.Limited, match="usage_limit_reached") as raised:
+        history.ask_claude(config.ACCOUNTS[0], "version", LONG)
+    resets = raised.value.resets
+    assert resets is not None and before < resets <= before + timedelta(days=1)
+    assert (resets.astimezone(ZoneInfo("America/New_York")).hour, resets.minute) == (7, 0)
+
+
+def test_a_run_stopped_with_cockpit_keeps_its_text_waiting_with_a_warning(
+    world: World, monkeypatch, tmp_path: Path, caplog
+) -> None:
+    monkeypatch.setattr(history, "WORK_DIR", tmp_path / "summaries")
+    runs: list[list[str]] = []
+
+    def stopped(args, **kwargs):
+        runs.append(args)
+        return history.subprocess.CompletedProcess(args, -15, stdout="", stderr="")
+
+    monkeypatch.setattr(history.subprocess, "run", stopped)
+    conn = connect(world)
+    history.goals_summary(conn, ["finish list sharing and reminder settings"])
+    with caplog.at_level("WARNING", logger="cockpit.history"):
+        assert history.summarize_waiting(conn, lambda: config.ACCOUNTS[0], history.ask_claude, None, lambda: NOW) is None
+    # One run, no second try, and the text is not marked failed.
+    assert len(runs) == 1
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE summary IS NULL AND failed IS NULL").fetchone()[0] == 1
+
+
+def test_a_one_shot_run_goes_to_the_api_server_sessions_use(monkeypatch, tmp_path: Path) -> None:
+    # The run loads no settings file, so the API server's address and key helper are passed to it by themselves.
+    monkeypatch.setattr(history, "WORK_DIR", tmp_path / "summaries")
+    config.CLAUDE_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    config.CLAUDE_SETTINGS.write_text(json.dumps({
+        "env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"}, "apiKeyHelper": "print-example-key",
+        "hooks": {"Stop": []},
+    }))
+    ran: list[list[str]] = []
+
+    def run(args: list[str], **kwargs: Any) -> Any:
+        ran.append(args)
+        answer = json.dumps({"is_error": False, "result": "Ok"})
+        return history.subprocess.CompletedProcess(args, 0, stdout=answer, stderr="")
+
+    monkeypatch.setattr(history.subprocess, "run", run)
+    history.ask_claude(config.ACCOUNTS[0], "version", LONG)
+    args = ran[0]
+    assert args[args.index("--setting-sources") + 1] == ""
+    assert json.loads(args[args.index("--settings") + 1]) == {
+        "env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"}, "apiKeyHelper": "print-example-key",
+    }
+
+    config.CLAUDE_SETTINGS.write_text(json.dumps({"model": "opus"}))
+    history.ask_claude(config.ACCOUNTS[0], "version", LONG)
+    assert "--settings" not in ran[1]
+
+
+def test_a_one_shot_run_gets_the_api_servers_key_through_its_environment(monkeypatch, tmp_path: Path) -> None:
+    # A key the settings hold in `env` reaches the run in its environment and stays off its command line.
+    monkeypatch.setattr(history, "WORK_DIR", tmp_path / "summaries")
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    config.CLAUDE_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    config.CLAUDE_SETTINGS.write_text(json.dumps({
+        "env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8080", "ANTHROPIC_AUTH_TOKEN": "example-token"},
+    }))
+    ran: list[tuple[list[str], dict[str, str]]] = []
+
+    def run(args: list[str], **kwargs: Any) -> Any:
+        ran.append((args, kwargs["env"]))
+        answer = json.dumps({"is_error": False, "result": "Ok"})
+        return history.subprocess.CompletedProcess(args, 0, stdout=answer, stderr="")
+
+    monkeypatch.setattr(history.subprocess, "run", run)
+    history.ask_claude(config.ACCOUNTS[0], "version", LONG)
+    args, env = ran[0]
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "example-token"
+    assert "PATH" in env
+    assert not any("example-token" in word for word in args)
+
+    # With no API server named, a key in the settings stays out of the run.
+    config.CLAUDE_SETTINGS.write_text(json.dumps({"env": {"ANTHROPIC_API_KEY": "example-key"}}))
+    history.ask_claude(config.ACCOUNTS[0], "version", LONG)
+    assert "ANTHROPIC_API_KEY" not in ran[1][1]
+
+
+def test_a_limit_pauses_every_summary_until_it_ends_or_another_account_has_room(world: World, caplog) -> None:
+    conn = connect(world)
+    history.goals_summary(conn, ["finish list sharing and reminder settings"])
+    history.goals_summary(conn, ["finish list sharing", "reminder settings and reviews"])
+    personal, work = config.ACCOUNTS[0], config.ACCOUNTS[1]
+    resets = NOW + timedelta(hours=18)
+    asked: list[str] = []
+
+    def at_limit(account: config.Account, kind: str, text: str) -> str:
+        asked.append(account.name)
+        if account is personal:
+            raise history.Limited("personal: usage_limit_reached", resets)
+        return "Sharing and reminders"
+
+    def waiting() -> int:
+        return conn.execute("SELECT COUNT(*) FROM summaries WHERE summary IS NULL AND failed IS NULL").fetchone()[0]
+
+    # One run, no second try, one warning; the text is not marked failed, so it waits for the limit's end.
+    with caplog.at_level("WARNING", logger="cockpit.history"):
+        pause = history.summarize_waiting(conn, lambda: personal, at_limit, None, lambda: NOW)
+    assert pause == history.Pause("personal", resets)
+    assert asked == ["personal"]
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert waiting() == 2
+
+    # Passes on the same account while the limit holds ask nothing.
+    assert history.summarize_waiting(conn, lambda: personal, at_limit, pause, lambda: NOW + timedelta(hours=1)) == pause
+    assert asked == ["personal"]
+
+    # New work going to another account resumes them there.
+    assert history.summarize_waiting(conn, lambda: work, at_limit, pause, lambda: NOW + timedelta(hours=1)) is None
+    assert asked == ["personal", "work", "work"]
+    assert waiting() == 0
+
+
+def test_summaries_resume_on_their_own_once_the_limit_ends(world: World) -> None:
+    conn = connect(world)
+    history.goals_summary(conn, ["finish list sharing and reminder settings"])
+    pause = history.Pause("personal", NOW)
+    answer = history.summarize_waiting(conn, lambda: config.ACCOUNTS[0], lambda account, kind, text: "Sharing", pause, lambda: NOW)
+    assert answer is None
+    assert conn.execute("SELECT summary FROM summaries").fetchone()["summary"] == "Sharing"
+
+
+def test_a_limit_that_names_no_end_pauses_for_the_fallback_time_from_the_refusal(world: World) -> None:
+    conn = connect(world)
+    history.goals_summary(conn, ["finish list sharing and reminder settings"])
+    history.goals_summary(conn, ["finish list sharing", "reminder settings and reviews"])
+    clock = [NOW]
+
+    # The pass summarizes for 40 minutes before the API server refuses, so the pause counts from the refusal.
+    def cooling(account: config.Account, kind: str, text: str) -> str:
+        if clock[0] == NOW:
+            clock[0] = NOW + timedelta(minutes=40)
+            return "Sharing and reminders"
+        raise history.Limited("personal: All credentials for model haiku are cooling down", None)
+
+    pause = history.summarize_waiting(conn, lambda: config.ACCOUNTS[0], cooling, None, lambda: clock[0])
+    assert pause == history.Pause("personal", NOW + timedelta(minutes=40) + history.LIMIT_PAUSE)

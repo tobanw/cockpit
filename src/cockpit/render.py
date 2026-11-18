@@ -24,11 +24,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from html import escape
 from typing import Any
 from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import unescapeAll
 from markdown_it.rules_core import StateCore
 from markdown_it.token import Token
 
@@ -46,7 +48,7 @@ FIGURE_PATHS = {"page": "/pages/{}/figure?v={}", "image": "/item-images/{}"}
 LINK_PATHS = {"page": "/pages/{}", "image": "/item-images/{}"}
 # The figure's page runs scripts in a sandbox of its own, as when opened on its own (app.PAGE_CSP).
 FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
-# A mention of other items: the word, then one number ("item 10", "
+# A mention of other items: the word, then one number ("item 10", "to-do #10") or a list of them ("items 10, 12 and 14").
 _ONE_NUMBER = r"#?\d{1,9}(?!\d|[.,]\d)"
 _LIST_GAP = r"(?:\s*,\s*(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+|\s*[–-]\s*)"
 MENTION = re.compile(
@@ -198,7 +200,7 @@ def _figure(renderer, tokens, index, options, env):  # type: ignore[no-untyped-d
     # A page's address names its revision, so the page's frame loads again once it is updated or removed.
     path = FIGURE_PATHS[kind].format(number, env["revisions"].get(int(number), "gone"))
     if kind == "page":
-        media = f'<iframe class="figure-frame" src="{path}" sandbox="{FRAME_SANDBOX}" loading="lazy" title="{words}"></iframe>'
+        media = f'<iframe class="figure-frame" src="{path}" sandbox="{FRAME_SANDBOX}" allow="fullscreen" loading="lazy" title="{words}"></iframe>'
     else:
         media = f'<img class="figure-image" src="{path}" alt="{words}" loading="lazy">'
     caption = f'<span class="figure-caption">{words}</span>' if words else ""
@@ -229,7 +231,7 @@ for _renderer in (_md, _step_md):
 
 def fence_after(fence: str | None, line: str) -> str | None:
     """The code fence open after `line` (its marker), given the one open before it: CommonMark's rule, under which
-    only a marker of the same character, at least as long and with nothing after it, closes a fence ."""
+    only a marker of the same character, at least as long and with nothing after it, closes a fence."""
     marker = FENCE.match(line)
     if not marker:
         return fence
@@ -260,12 +262,51 @@ def _details_end(lines: list[str], start: int) -> int | None:
 
 def markdown_html(text: str, refs: Refs) -> str:
     """Markdown as HTML; `refs` names the items its mentions link to (NO_REFS for none)."""
-    return _render(text, _md, {"refs": refs})
+    return _html(text, "block", refs, {})
 
 
 def step_markdown_html(text: str, revisions: dict[int, int], refs: Refs) -> str:
     """A step's body or details section: Markdown that may show figures. `revisions`: each page's revision by id."""
-    return _render(text, _step_md, {"figures": set(), "revisions": revisions, "refs": refs})
+    return _html(text, "step", refs, revisions)
+
+
+def _html(text: str, kind: str, refs: Refs, revisions: dict[int, int]) -> str:
+    if not text.strip():
+        return ""
+    # Retain only this text's references. Copying a whole workspace into every key makes short asks expensive.
+    # Markdown decodes entities before matching mentions and accepts an escaped colon in figure targets. Mentions are
+    # matched with `_` read as a space, since underscore emphasis ("_item 10_") renders to text that mentions an item.
+    decoded = unescapeAll(text)
+    items: dict[int, tuple[str, str]] = {}
+    steps: dict[int, int] = {}
+    for mention in MENTION.finditer(decoded.replace("_", " ")):
+        is_step = (mention.group("one") or mention.group("many")).lower().startswith("step")
+        numbers = mention.group("single") or mention.group("numbers")
+        for number in NUMBER.findall(numbers):
+            identifier = int(number)
+            item = _mentioned(identifier, is_step, refs)
+            if item is not None:
+                items[item] = refs.items[item]
+                if is_step:
+                    steps[identifier] = item
+    pages = {int(number) for target, number in FIGURE.findall(decoded) if target == "page"}
+    figures = tuple((page, revisions[page]) for page in sorted(pages) if page in revisions) if kind == "step" else ()
+    # Large documents render directly so a few reports cannot fill the cache with large strings.
+    render = _cached_html if len(text) <= 32768 else _cached_html.__wrapped__
+    return render(text, kind, tuple(sorted(items.items())), tuple(sorted(steps.items())), figures)
+
+
+@lru_cache(maxsize=512)
+def _cached_html(
+    text: str, kind: str, items: tuple[tuple[int, tuple[str, str]], ...], steps: tuple[tuple[int, int], ...],
+    revisions: tuple[tuple[int, int], ...],
+) -> str:
+    refs = Refs(dict(items), dict(steps))
+    if kind == "inline":
+        return _md.renderInline(text, {"refs": refs}) if text.strip() else ""
+    if kind == "step":
+        return _render(text, _step_md, {"figures": set(), "revisions": dict(revisions), "refs": refs})
+    return _render(text, _md, {"refs": refs})
 
 
 def step_figures(text: str) -> set[tuple[str, int]]:
@@ -317,7 +358,7 @@ def _render(text: str, md: MarkdownIt, env: dict) -> str:
 
 def markdown_inline_html(text: str, refs: Refs) -> str:
     """One line (a step's ask): links and emphasis, no paragraph wrapper."""
-    return _md.renderInline(text, {"refs": refs}) if text.strip() else ""
+    return _html(text, "inline", refs, {})
 
 
 def mentions_html(text: str, refs: Refs) -> str:

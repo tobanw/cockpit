@@ -5,7 +5,7 @@
 //   scroll;
 // - the page draws without errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //

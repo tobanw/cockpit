@@ -1,16 +1,17 @@
-// Only the user closes a task (SPEC CONTROL-17). On a copy of the live data, per width (1440 and 390 px), on a new
+// Only the user closes a task (SPEC CONTROL-17). On a synthetic database, per width (1440 and 390 px), on a new
 // item:
 // - an agent's put of stage done is refused while the item has no finish step open (CONTROL-19); with the finish step
 //   its session wrote, the put leaves the item open and points at that step;
-// - the user hands another step of the item to the agent, whose done closes it: the closed steps folded in Finished
-//   this week (VIEW-20) show that close as handled, in grey, not with the user's plum check;
+// - before the finish step is put, the user hands another step of the item to the agent, whose done closes it: the
+//   closed steps folded in Finished this week (VIEW-20) show that close as handled, in grey, not with the user's plum
+//   check;
 // - an agent's done on the handed finish step returns it to the user's queue instead of closing it;
-// - the user's Done on the finish step opens the finish panel, also while another step of the item is open, and Task
-//   done closes the task (stage done);
+// - the user's Done on the finish step opens the finish panel, also while a permission ask on the item is open, and
+//   Task done closes the task (stage done);
 // - no page errors.
 // Saves a screenshot of the closed steps per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/only_user_closes.cjs
@@ -63,22 +64,28 @@ async function main() {
       const item = await call("PUT", "/api/items", agent, { key, title: `Check closes ${width}`, stage: "review", sessions: [SESSION] });
       const bare = await call("PUT", "/api/items", agent, { key, stage: "done", note: "merged and released" }).then(() => "taken", (error) => error.message);
       check(`${width} px: an agent's stage done without a finish step is refused`, bare.includes("HTTP 400") && bare.includes("finish step"), bare);
+      // An item shows one card at a time (SPEC NEXT-55), so the memo step is handed off and closed before the finish
+      // step is put.
+      const memo = (await call("POST", "/api/steps", agent, { item_key: key, need: "decide:memo", ask: "Write the memo?" })).step;
+      await call("POST", `/api/steps/${memo.id}/hand-off`, user, { text: "I will write it myself tomorrow" });
+      await call("POST", `/api/steps/${memo.id}/done`, agent, { note: "the user writes it" });
       const own = (await call("POST", "/api/steps", agent, { item_key: key, need: "complete", ask: "Merged and released: close it?", session_id: SESSION })).step;
       const asked = await call("PUT", "/api/items", agent, { key, stage: "done", note: "merged and released" });
       check(`${width} px: an agent's stage done leaves the item open`, asked.stage === "review" && !asked.archived, JSON.stringify(asked.stage));
       const finish = (await call("GET", `/api/items?key=${encodeURIComponent(key)}`, agent)).steps.find((step) => step.id === asked.finish_step);
       check(`${width} px: and asks on the finish step its session wrote`, finish && finish.id === own.id && finish.status === "open", JSON.stringify(finish));
 
-      const memo = (await call("POST", "/api/steps", agent, { item_key: key, need: "decide:memo", ask: "Write the memo?" })).step;
-      await call("POST", `/api/steps/${memo.id}/hand-off`, user, { text: "I will write it myself tomorrow" });
-      await call("POST", `/api/steps/${memo.id}/done`, agent, { note: "the user writes it" });
       await call("POST", `/api/steps/${finish.id}/hand-off`, user, { text: "Looks good" });
       const returned = await call("POST", `/api/steps/${finish.id}/done`, agent, { note: "the user confirmed it" });
       check(`${width} px: an agent's done on the handed finish step returns it`, returned.status === "open" && Boolean(returned.returned), JSON.stringify(returned.status));
       // The returned step takes a place by its score (SPEC RANK-18): the sweep's score for it.
       await call("POST", "/api/steps", agent, { item_key: key, need: "complete", score: 100 });
-      // Another open step on the item: the finish step still has Task done, which closes both.
-      await call("POST", "/api/steps", agent, { item_key: key, need: "review", ask: "Review the follow-up?" });
+      // Another open step on the item, a permission ask, which is not a card of its own (SPEC NEXT-55): the finish step
+      // still has Task done, which closes both.
+      await call("POST", "/api/steps", agent, {
+        item_key: key, need: "allow:git-log", ask: "Let the session read the git log", session_id: SESSION,
+        permission: { list: "allow", rule: "Bash(git log *)" },
+      });
 
       const context = await browser.newContext({ viewport: { width, height: 1000 } });
       await context.setExtraHTTPHeaders({ cookie: user.cookie });

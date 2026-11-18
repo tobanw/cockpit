@@ -174,7 +174,10 @@ def test_user_and_agents_dismiss_a_failed_message_and_user_restores_it(world: Wo
     run_sql(world, "UPDATE messages SET state = 'sent' WHERE id = ?", (launch["id"],))
     sent = dismiss(launch["id"], "fine")
     assert sent.status_code == 409
-    assert "Only a failed message, or one that waits for its session's turn, can be dismissed." in sent.json()["detail"]
+    assert (
+        "Only a failed message, or one that waits for its session's turn or for a place, can be dismissed."
+        in sent.json()["detail"]
+    )
 
     conn = db.connect(world.db_path)
     try:

@@ -11,7 +11,7 @@ from tests.test_delivery import message
 
 
 def add_more(world: World, item_id: int, text: str):
-    return world.client.post(f"/api/items/{item_id}/add-more", json={"text": text}, headers=world.user())
+    return world.client.post(f"/api/items/{item_id}/add-more", json={"text": text, "images": []}, headers=world.user())
 
 
 def first_message(world: World, item_id: int, cwd: str) -> dict:
@@ -54,7 +54,7 @@ def test_more_words_with_no_session_yet_stay_on_the_item_for_the_sweeper(world: 
 def test_more_words_need_words_the_user_and_an_item_the_user_added(world: World) -> None:
     item = add_item(world, "Test list sharing")
     assert add_more(world, item["id"], "  \n ").status_code == 400
-    agent = agent_client(world).post(f"/api/items/{item['id']}/add-more", json={"text": "x"}, headers=world.agent())
+    agent = agent_client(world).post(f"/api/items/{item['id']}/add-more", json={"text": "x", "images": []}, headers=world.agent())
     assert agent.status_code == 403
     other = put_item(world)
     refused = add_more(world, other["id"], "and more")
@@ -73,10 +73,10 @@ def test_more_words_after_a_failed_first_message_stay_on_the_item(world: World) 
 
 
 def test_the_page_gets_the_ended_items_of_the_sessions_it_lists(world: World) -> None:
-    """A session of a closed task, or one done long ago, on no open item, goes by the task's title . Items the list of work shows are in `items` already."""
+    """A session of a closed task, or one done long ago, on no open item, goes by the task's title. Items the list of work shows are in `items` already."""
     closed = add_item(world, "Test list sharing")
     done = add_item(world, "Renew the passport")
-    unlisted = add_item(world, "Book the dentist")
+    unlisted = add_item(world, "Book the venue")
     shown = add_item(world, "Draft the reminder guide")
     run_sql(world, "UPDATE items SET sessions = ?, archived = 1 WHERE id = ?", (f'["{SESSION_A}"]', closed["id"]))
     run_sql(world, "UPDATE items SET sessions = ?, stage = 'done', updated_at = '2026-01-01T00:00:00Z' WHERE id = ?",
@@ -103,10 +103,6 @@ def test_a_finished_session_leaves_the_list_and_each_listed_one_says_who_started
     listed = world.client.get("/api/state", headers=world.user()).json()["sessions"]
     assert [session["session_id"] for session in listed] == [SESSION_A]
     assert {key: listed[0]["started"][key] for key in ("author", "item_id")} == {"author": "user", "item_id": item["id"]}
-    assert (listed[0]["is_sweep"], listed[0]["is_briefing"]) == (False, False)
-    run_sql(world, "UPDATE messages SET author = 'cockpit', new_name = ? WHERE id = ?",
-            (store.BRIEFING_SESSION_NAME, started["id"]))
-    listed = world.client.get("/api/state", headers=world.user()).json()["sessions"]
-    assert (listed[0]["is_sweep"], listed[0]["is_briefing"]) == (False, True)
+    assert listed[0]["is_sweep"] is False
     run_sql(world, "UPDATE messages SET new_name = ? WHERE id = ?", (store.SWEEP_SESSION_NAME, started["id"]))
     assert world.client.get("/api/state", headers=world.user()).json()["sessions"][0]["is_sweep"] is True

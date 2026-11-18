@@ -5,6 +5,10 @@ page, place and message (numbers aside) add to its count, so a loop of errors gr
 one number and costs the sweep one line. A session takes the open errors to fix
 them; an error that comes back from a page loaded after it was taken opens again,
 because the fix did not hold.
+
+An error from Cockpit being away (a 502, 503 or 504, or no connection) that a restart explains is not logged: the
+page says how long ago it first met Cockpit away, and when Cockpit started or began to stop within RESTART_WINDOW
+after that, the error was the restart's.
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ import hashlib
 import logging
 import re
 import sqlite3
+from datetime import datetime, timedelta
 from typing import Any
 
 from cockpit import db, store
@@ -25,6 +30,9 @@ KEEP = 200
 SHOWN = 10
 # The journal gets an error's first sighting, its reopening, and its count at each of these.
 LOGGED_COUNTS = (10, 100, 1000, 10000, 100000)
+# How long after a page first met Cockpit away a restart still explains it: a restart can take minutes to stop
+# and start, and a page can meet Cockpit slow before it stops.
+RESTART_WINDOW = timedelta(minutes=5)
 
 
 def fingerprint(page: str, place: str, message: str) -> str:
@@ -34,9 +42,22 @@ def fingerprint(page: str, place: str, message: str) -> str:
     return hashlib.sha1(f"{page}\n{words}".encode()).hexdigest()
 
 
+def met_restart(away_since: datetime, started_at: datetime, stopping_at: datetime | None) -> bool:
+    """Whether this server process starting at `started_at`, or stopping since `stopping_at`, explains a page
+    meeting Cockpit away from `away_since` on."""
+    if away_since <= started_at <= away_since + RESTART_WINDOW:
+        return True
+    return stopping_at is not None and away_since >= stopping_at - RESTART_WINDOW
+
+
 def record(
-    conn: sqlite3.Connection, page: str, place: str, message: str, stack: str, count: int, loaded_at: str
-) -> dict[str, Any]:
+    conn: sqlite3.Connection, page: str, place: str, message: str, stack: str, count: int, loaded_at: str,
+    restart: bool,
+) -> dict[str, Any] | None:
+    """Adds the sightings to their error and returns its row; None for a `restart`'s, which are only noted."""
+    if restart:
+        log.info("page error on %s (%s) met Cockpit restarting, so it is not logged: %s", page, place, message)
+        return None
     key = fingerprint(page, place, message)
     now = db.now_iso()
     with db.transaction(conn):

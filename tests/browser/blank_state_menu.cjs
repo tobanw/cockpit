@@ -2,7 +2,7 @@
 // not known, and no error. A Next up menu that a redraw takes off the page before its toggle event arrives throws
 // nothing.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/blank_state_menu.cjs
@@ -12,7 +12,7 @@
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
 const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
@@ -44,10 +44,13 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/api/state*", async (route) => {
-      const response = await route.fetch();
-      const state = await response.json();
+      const full = await fullState(route);
+      const state = await full.response.json();
       for (const session of state.sessions) session.state = "";
-      await route.fulfill({ response, json: state });
+      // One session on no task, so All work has a loose session to show whatever the synthetic database holds.
+      state.sessions.push({ ...state.sessions[0], session_id: "33333333-3333-4333-8333-333333333333", id: "33333333",
+        name: "Loose session fixture", state: "" });
+      await route.fulfill({ ...full, json: state });
     });
     await page.goto(`${info.origin}/classic`);
     await page.waitForLoadState("networkidle");

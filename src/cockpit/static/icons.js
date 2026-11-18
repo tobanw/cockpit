@@ -12,13 +12,16 @@
 //   colour through --glyph. This script loads in <head> without defer, so the masks are there at the
 //   first paint.
 //
-// Concepts (UI-25): a session is a dot in its state's colour; agents are the bot, Claude the spark and Codex the
+// Concepts (UI-25): a session is the bot in the session grey, with a dot in its state's colour beside it, and a
+// button that starts a new session carries the bot too; agents are the bot, Claude the spark and Codex the
 // terminal prompt; a step is the stairs; an
 // item is the page with a folded corner; a goal is the target; a message is the envelope; feedback is the
 // speech bubble; good writing is lines of text with a check, in green, and writing that is hard to understand lines
 // ending in a scribble, in red (style.css colours them);
 // picking a part of the page is the crosshair; the sweep is the
-// radar. Who has the next move: the person (the user), two people (another person), the bug (a bot), the
+// radar; two tasks becoming one is two lines joining into one arrow. A link to a pull request draws its state as GitHub
+// does (NEXT-66): open is a branch with an arrow back into the base, a draft its branch dotted, merged the merge, closed
+// its branch ending in a cross; "pr" is the open drawing for a PR whose state is not known yet. Who has the next move: the person (the user), two people (another person), the bug (a bot), the
 // merge (a merge to the next stage), the bot (agents), a dashed circle (no one). A stage is a ring that
 // fills as the work moves on.
 
@@ -36,6 +39,10 @@
   const softRect = (x, y, w, hgt, rx) => `<rect x="${x}" y="${y}" width="${w}" height="${hgt}" rx="${rx}" ${TINT}/>`;
   const BUBBLE = "M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 14v-2.5h-1A1.5 1.5 0 0 1 2 10V4a1.5 1.5 0 0 1 1.5-1.5z";
   const RING = `<circle cx="8" cy="8" r="6"/>`;
+  const MERGE = `${softRing(4.5, 3.5, 1.75)}${softRing(4.5, 12.5, 1.75)}${softRing(11.5, 8.5, 1.75)}<path d="M4.5 5.25v5.5M4.5 5.25c0 2.25 1.75 3.25 5.25 3.25"/>`;
+  // A pull request: the base branch on the left, the PR's branch ending at the bottom right.
+  const PULL_BASE = `${softRing(4.5, 3.5, 1.75)}${softRing(4.5, 12.5, 1.75)}${softRing(11.5, 12.5, 1.75)}<path d="M4.5 5.25v5.5"/>`;
+  const PULL_OPEN = `<path d="M11.5 10.75V6.5a2.5 2.5 0 0 0-2.5-2.5H7M8.75 2.25L7 4l1.75 1.75"/>`;
   const SOFT_RING = softRing(8, 8, 6);
   // A stage's ring with the share of the work done filled in its middle, clockwise from the top.
   const pie = (share) => {
@@ -78,8 +85,10 @@
     target: `${SOFT_RING}<circle cx="8" cy="8" r="2.75"/>`,
     chevron: `<path d="M4.5 6.25L8 9.75l3.5-3.5"/>`,
     "chevron-right": `<path d="M6.25 4.5L9.75 8l-3.5 3.5"/>`,
+    "chevron-left": `<path d="M9.75 4.5L6.25 8l3.5 3.5"/>`,
     wider: `<path d="M9.5 2.5h4v4M13.5 2.5L9.5 6.5M6.5 13.5h-4v-4M2.5 13.5l4-4"/>`,
     narrower: `<path d="M13.5 2.5l-4 4M9.5 3v3.5H13M2.5 13.5l4-4M3 9.5h3.5V13"/>`,
+    sideways: `<path d="M2.5 8h11M5 5.5L2.5 8 5 10.5M11 5.5l2.5 2.5-2.5 2.5"/>`,
     info: `${SOFT_RING}<path d="M8 7.5V11"/>${dot(8, 5.25, 0.85)}`,
     error: `${SOFT_RING}<path d="M8 4.8v3.7"/>${dot(8, 11, 0.85)}`,
     arrow: `<path d="M3 8h10M9 4l4 4-4 4"/>`,
@@ -127,13 +136,21 @@
     mail: `${softRect(1.75, 3.25, 12.5, 9.5, 1.5)}<path d="M2.5 4.5L8 8.75l5.5-4.25"/>`,
     chart: `<path d="M2 13.5h12M4.5 11V8M8 11V3.5M11.5 11V6"/>`,
     hourglass: `<path d="M4 2h8M4 14h8M5.25 2v1.75L8 8l2.75-4.25V2M5.25 14v-1.75L8 8l2.75 4.25V14"/>`,
+    // A step useful only until a time (SPEC NEXT-60): a stopwatch with its crown and side button.
+    timer: `${softRing(8, 9, 5.25)}<path d="M6.5 1.75h3M8 1.75v2M12.1 4.9l1.05-1.05M8 9V6.25"/>`,
     key: `${softRing(5.25, 10.75, 3.25)}<path d="M7.6 8.4L13.5 2.5M10.8 5.2l1.8 1.8M12.4 3.6l1.6 1.6"/>`,
     person: `${softRing(8, 5, 2.75)}<path d="M2.75 14c.5-2.75 2.6-4.5 5.25-4.5s4.75 1.75 5.25 4.5"/>`,
     bot: `${softRect(2.25, 5, 11.5, 8.5, 2.25)}<path d="M8 5V2.75M6 8.5v1.5M10 8.5v1.5"/>${dot(8, 2.25, 0.9)}`,
     bug: `${softRect(5, 5, 6, 9, 3)}<path d="M6.25 5.2v-.7a1.75 1.75 0 0 1 3.5 0v.7M2.5 9.5H5M11 9.5h2.5M3 5.5l2 1.5M13 5.5L11 7M3 13.5l2-1.5M13 13.5L11 12"/>`,
     people: `${softRing(6, 5.25, 2.5)}<path d="M1.5 13.75c.4-2.5 2.2-4.25 4.5-4.25s4.1 1.75 4.5 4.25"/><path d="M10.25 2.9a2.5 2.5 0 0 1 0 4.7M12 10c1.3.6 2.2 1.9 2.5 3.75"/>`,
     box: `${soft("M8 1.75l5.75 3.1v6.3L8 14.25l-5.75-3.1v-6.3z")}<path d="M2.5 5L8 8l5.5-3M8 8v6"/>`,
-    merge: `${softRing(4.5, 3.5, 1.75)}${softRing(4.5, 12.5, 1.75)}${softRing(11.5, 8.5, 1.75)}<path d="M4.5 5.25v5.5M4.5 5.25c0 2.25 1.75 3.25 5.25 3.25"/>`,
+    merge: MERGE,
+    pr: PULL_BASE + PULL_OPEN,
+    "pr-open": PULL_BASE + PULL_OPEN,
+    "pr-draft": `${PULL_BASE}${dot(11.5, 3.5, 1)}${dot(11.5, 7.25, 1)}`,
+    "pr-merged": MERGE,
+    "pr-closed": `${PULL_BASE}<path d="M11.5 10.75V8.5M9.75 2.25l3.5 3.5M13.25 2.25l-3.5 3.5"/>`,
+    joined: `<path d="M3.5 2.5c0 3.5 4.5 3.5 4.5 7M12.5 2.5c0 3.5-4.5 3.5-4.5 7v4M5.75 11.25L8 13.5l2.25-2.25"/>`,
     fork: `${softRing(4.5, 12.5, 1.75)}${softRing(4.5, 3.5, 1.75)}${softRing(11.5, 3.5, 1.75)}<path d="M4.5 10.75v-5.5M4.5 10.75c0-2.25 1.75-3.25 5.25-3.25 1.25 0 1.75-.75 1.75-2.25"/>`,
     map: `${soft("M1.75 4l4.25-1.75 4 1.75 4.25-1.75v9.75L10 13.75 6 12l-4.25 1.75z")}<path d="M6 2.25V12M10 4v9.75"/>`,
     nobody: `<circle cx="8" cy="8" r="5.75" stroke-dasharray="2.26 2.26"/>`,
@@ -159,14 +176,19 @@
   }
 
   const template = document.createElement("template");
+  const prototypes = new Map();
   function icon(name) {
-    const markup = GLYPHS[name];
+    const prototype = prototypes.get(name);
+    if (prototype) return prototype.cloneNode(true);
+    const markup = Object.hasOwn(GLYPHS, name) ? GLYPHS[name] : undefined;
     // An unknown name draws an empty icon; the error names it.
     if (markup === undefined) logError("icons", new Error(`no icon named ${name}`));
     template.innerHTML = `<svg class="icon icon-${name}" ${ATTRS} aria-hidden="true">${markup || ""}</svg>`;
     const svg = template.content.firstChild;
     svg.remove();
-    return svg;
+    if (markup === undefined) return svg;
+    prototypes.set(name, svg);
+    return svg.cloneNode(true);
   }
 
   // The Cockpit tag (SPEC UI-43) on an item about Cockpit itself and on each of its steps is the same on every page:

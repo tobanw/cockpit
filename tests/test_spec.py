@@ -9,7 +9,27 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import spec, store
-from tests.conftest import ORIGIN, SPEC_TEXT, World
+from tests.conftest import GIT_REDIRECTS, ORIGIN, SPEC_TEXT, World, make_spec_template
+
+
+def test_the_spec_template_is_built_in_its_own_repos_under_an_inherited_git_dir(tmp_path, monkeypatch) -> None:
+    outer = tmp_path / "outer"
+    subprocess.run(["git", "init", "-q", "--template=", str(outer)], check=True, capture_output=True)
+    monkeypatch.setenv("GIT_DIR", str(outer / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(outer))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(outer / ".git" / "index"))
+    template = tmp_path / "template"
+    template.mkdir()
+    make_spec_template(template)
+    for name in GIT_REDIRECTS:
+        monkeypatch.delenv(name)
+    outer_log = subprocess.run(["git", "-C", str(outer), "log", "--oneline"], check=False, capture_output=True,
+                               text=True)
+    assert outer_log.returncode != 0 and "does not have any commits" in outer_log.stderr
+    pushed = subprocess.run(["git", "-C", str(template / "spec-remote.git"), "log", "--format=%s", "main"],
+                            check=True, capture_output=True, text=True)
+    assert pushed.stdout == "spec\n"
+    assert (template / "spec-repo" / ".git").is_dir()
 
 
 @pytest.mark.parametrize("clean", [True, False])
@@ -119,13 +139,13 @@ def test_numbered_steps_are_items_of_their_own_with_their_number() -> None:
 def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
     posted = world.client.post(
         "/api/feedback",
-        json={"text": "Should be Must", "target": "spec:ONE-1", "quote": "| ONE-1 | ...", "step_id": None, "item_id": None, "seconds": 40},
+        json={"text": "Should be Must", "target": "spec:ONE-1", "quote": "| ONE-1 | ...", "detail": "", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.user(),
     )
     assert posted.status_code == 200
     world.client.post(
         "/api/feedback",
-        json={"text": "gone", "target": "spec:OLD-9", "quote": "old row", "step_id": None, "item_id": None, "seconds": 40},
+        json={"text": "gone", "target": "spec:OLD-9", "quote": "old row", "detail": "", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.user(),
     )
     page = world.client.get("/api/spec").json()
@@ -140,7 +160,7 @@ def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
 def test_feedback_target_must_name_the_spec_or_the_page(world: World) -> None:
     response = world.client.post(
         "/api/feedback",
-        json={"text": "x", "target": "elsewhere", "quote": "", "step_id": None, "item_id": None, "seconds": 40},
+        json={"text": "x", "target": "elsewhere", "quote": "", "detail": "", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.user(),
     )
     assert response.status_code == 400
@@ -244,6 +264,16 @@ def test_part_edit_conflicts_when_the_text_moved(world: World) -> None:
     stale = "| ONE-1 | An older wording. | User | Should | Live | x | y |  |"
     response = world.client.post("/api/spec/part", json={"old": stale, "new": "anything"}, headers=world.user())
     assert response.status_code == 409
+    assert "changed since you opened it" in response.json()["detail"]
+    assert spec_text(world) == SPEC_TEXT
+
+
+def test_part_edit_of_several_parts_says_so_instead_of_claiming_a_change(world: World) -> None:
+    two_rows = block(world, "spec:ONE-1")["text"] + "\n" + block(world, "spec:ONE-2")["text"]
+    assert two_rows in spec_text(world)
+    response = world.client.post("/api/spec/part", json={"old": two_rows, "new": two_rows}, headers=world.user())
+    assert response.status_code == 409
+    assert "covers more than one part" in response.json()["detail"]
     assert spec_text(world) == SPEC_TEXT
 
 

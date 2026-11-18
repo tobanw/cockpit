@@ -49,7 +49,7 @@ function gate() {
     if (at > 600) throw new Error(`Fixture did not listen: ${serverLog}`);
     await delay(100);
   }
-  browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+  browser = await chromium.launch(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {});
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await context.setExtraHTTPHeaders({ cookie });
   const page = await context.newPage();

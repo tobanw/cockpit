@@ -7,7 +7,7 @@
 //   within two seconds);
 // - there is no sideways scroll, and there are no page errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
@@ -62,9 +62,9 @@ async function main() {
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
     // The fixture database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     const key = `note:fresh-ages-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Fresh ages test", priority: "urgent", sessions: [SESSION_B] });

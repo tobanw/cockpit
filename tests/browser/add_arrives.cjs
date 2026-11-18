@@ -20,7 +20,7 @@
 // - a click on it shows it on the card.
 // Watches every drawing of the list, so it holds when the machine is slow. Saves screenshots in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database, fake sessions; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/add_arrives.cjs
@@ -146,8 +146,10 @@ async function up(work, server) {
             name: name && name.getBoundingClientRect().width > 0 ? name.textContent : "", lit: getComputedStyle(summary).backgroundColor,
             was: was.textContent, now: now.textContent, nowWeight: nowStyle.fontWeight, nowAnim: nowStyle.animationName,
             wasOpacity: getComputedStyle(was).display === "none" ? 0 : Number(getComputedStyle(was).opacity),
-            // The Undo sits at the heading's right (inside its 18 px padding), after the count, with the bar inside it.
-            right: getComputedStyle(button).display !== "none" && box.right >= head.right - 20 && box.left > now.getBoundingClientRect().right,
+            // The Undo sits at the heading's right, after the count, with the bar inside it; only the fold arrow and the
+            // heading's padding follow it, in under 48 px.
+            right: getComputedStyle(button).display !== "none" && box.left > now.getBoundingClientRect().right
+              && box.right >= head.right - 48,
             // ...and visible there: opaque, in a tint other than the button's own.
             barInUndo: Boolean(fill) && fill.parentElement === button && !summary.querySelector(":scope > .undo-add-fill")
               && getComputedStyle(fill).opacity === "1"
@@ -217,12 +219,19 @@ async function up(work, server) {
       // Undo takes a to-do back into the Add box, with its words, and nothing reaches the server.
       const undone = `Undo me ${width}`;
       const before = posts.length;
-      // On a phone the click above showed the item screen, which hides the list: the notice offers Undo there.
+      // On a phone the click above showed the item screen, which hides the list: the bar's Your items lights up and
+      // offers the Undo at its right (UI-24), with no notice.
       await page.locator(width === 390 ? ".phone-add" : ".sidebar-add").click();
       await page.locator('#add-box textarea[data-key="add:new"]').fill(undone);
       await page.keyboard.press("Enter");
-      if (width === 390) await page.locator("#toast button", { hasText: "Undo" }).click();
-      else {
+      if (width === 390) {
+        const barUndo = page.locator(".phone-items.holding > .busy-undo");
+        await barUndo.waitFor();
+        const bar = await page.evaluate(() => ({ name: document.querySelector(".phone-items > .phone-back").innerText.trim(),
+          close: document.querySelector(".phone-items").classList.contains("close"), toast: !document.getElementById("toast").hidden }));
+        check(`${width}: Your items keeps its name and holds the Undo, with no notice`, /^Your items/.test(bar.name) && !bar.close && !bar.toast, JSON.stringify(bar));
+        await barUndo.click();
+      } else {
         // Busy is open now: the Undo is the row in the list, and the heading shows its name.
         await page.locator("#sidebar li.side-item.held", { hasText: undone }).waitFor();
         const shown = await page.evaluate(() => ({ open: document.querySelector("#sidebar .sidebar-group.busy").open,
@@ -251,48 +260,29 @@ async function up(work, server) {
         const into = await page.evaluate(() => {
           const other = ui.state.items.find((item) => /^todo-/.test(item.key) && typeof item.id === "number");
           openAddMore(other);
-          [...document.querySelectorAll("#toast button")].find((button) => button.textContent === "Undo").click();
+          document.querySelector(".phone-items.holding > .busy-undo").click();
           return { addTo: ui.addTo, words: document.querySelector('#add-box textarea[data-key="add:new"]')?.value };
         });
         check(`${width}: Undo during another to-do's Add more goes back to a new to-do`, into.addTo === null && into.words === moved, JSON.stringify(into));
         await page.keyboard.press("Escape");
         await page.evaluate(() => { ui.drafts.delete(ADD_KEY); ui.addImages = []; });
-        // The page goes to the background: the Add goes out at once, and the notice offers Open in place of Undo.
+        // The page goes to the background: the Add goes out at once, and Your items no longer offers its Undo.
         const hidden = `Sent on hiding ${width}`;
         const sentBefore = posts.length;
         await page.locator(".phone-add").click();
         await page.locator('#add-box textarea[data-key="add:new"]').fill(hidden);
         await page.keyboard.press("Enter");
+        await page.locator(".phone-items.holding > .busy-undo").waitFor();
         await page.evaluate(() => {
           Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
           document.dispatchEvent(new Event("visibilitychange"));
           delete document.hidden;
         });
         await sleep(1000);
-        const buttons = await page.locator("#toast button").allInnerTexts();
+        const held = await page.evaluate(() => ({ holding: document.querySelector(".phone-items").classList.contains("holding"),
+          undo: Boolean(document.querySelector(".phone-items > .busy-undo")) }));
         check(`${width}: hiding the page sends the Add at once`, posts.length === sentBefore + 1, posts.length - sentBefore);
-        check(`${width}: the notice then offers Open and Add more, no Undo`, buttons.includes("Open") && buttons.includes("Add more") && !buttons.includes("Undo"), JSON.stringify(buttons));
-        // The same while the notice waits behind another notice's open follow-up box: it shows with Open and Add more after.
-        const queued = `Sent while queued ${width}`;
-        await page.locator(".phone-add").click();
-        await page.locator('#add-box textarea[data-key="add:new"]').fill(queued);
-        await page.evaluate(() => {
-          const el = document.getElementById("toast");
-          el.hidden = false;
-          el.classList.add("following");
-        });
-        await page.keyboard.press("Enter");
-        const later = await page.evaluate(() => {
-          const waited = ui.toastWaiting && ui.toastWaiting.action && ui.toastWaiting.action.label;
-          Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-          document.dispatchEvent(new Event("visibilitychange"));
-          delete document.hidden;
-          document.getElementById("toast").classList.remove("following");
-          hideToast();
-          return { waited, buttons: [...document.querySelectorAll("#toast button")].map((button) => button.textContent) };
-        });
-        check(`${width}: a queued notice sent on hiding shows Open and Add more`,
-          later.waited === "Undo" && later.buttons.includes("Open") && later.buttons.includes("Add more") && !later.buttons.includes("Undo"), JSON.stringify(later));
+        check(`${width}: Your items then drops the Undo`, !held.holding && !held.undo, JSON.stringify(held));
       }
       if (width === 1280) {
         // Busy folded again: the heading's Undo takes the to-do back and Busy stays folded.
@@ -303,9 +293,9 @@ async function up(work, server) {
         await page.locator('#add-box textarea[data-key="add:new"]').fill(third);
         await page.keyboard.press("Enter");
         await page.locator(`#sidebar .busy-undo[aria-label*="${third}"]`).waitFor();
-        // The fold arrow beside the heading's Undo still opens Busy, and its row is the Undo there; folded again, the
-        // heading is the Undo again.
-        const arrow = await page.locator("#sidebar .sidebar-group.busy > summary").evaluate((el) => { const box = el.getBoundingClientRect(); return { x: box.left + 13, y: box.top + box.height / 2 }; });
+        // The fold arrow after the heading's Undo, at the heading's right end, still opens Busy, and its row is the Undo
+        // there; folded again, the heading is the Undo again.
+        const arrow = await page.locator("#sidebar .sidebar-group.busy > summary").evaluate((el) => { const box = el.getBoundingClientRect(); return { x: box.right - 23, y: box.top + box.height / 2 }; });
         await page.mouse.click(arrow.x, arrow.y);
         const opened = await page.evaluate((third) => ({ open: document.querySelector("#sidebar .sidebar-group.busy").open,
           row: [...document.querySelectorAll("#sidebar li.side-item.held button.undo-add")].some((b) => b.textContent.includes(third) && b.getBoundingClientRect().height > 0) }), third);
@@ -319,7 +309,7 @@ async function up(work, server) {
         await page.keyboard.press("Escape");
         await page.evaluate(() => { ui.drafts.delete(ADD_KEY); });
         // Two Adds of the same text: the first answers at once, the second's answer is held while polls bring both.
-        const twin = "Book dentist 1280";
+        const twin = "Book venue 1280";
         let adds = 0;
         await page.unroute("**/api/items/add");
         await page.route("**/api/items/add", async (route) => {

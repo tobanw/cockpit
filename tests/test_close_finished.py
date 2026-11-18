@@ -61,7 +61,10 @@ def _steps(world: World, item_id: int) -> list[dict[str, Any]]:
 def test_one_press_completes_the_listed_tasks_and_undo_reopens_them(world: World) -> None:
     first, second = _item(world, "note:a"), _item(world, "note:b")
     finish = _step(world, "note:a", "complete")
-    _step(world, "note:a", "decide:animation")
+    # A second open step: a permission ask, which the one-card rule leaves out (SPEC NEXT-55).
+    allow = {"item_key": "note:a", "need": "allow:ls", "ask": "Let the session list build files",
+             "permission": {"list": "allow", "rule": "Bash(ls build *)"}}
+    assert _agent(world).post("/api/steps", json=allow, headers=world.agent()).status_code == 200
     listing = _list(world, [first, second]).json()["step"]
     response = _press(world, listing["id"], [first, second], world.user())
     assert response.status_code == 200, response.text
@@ -251,3 +254,68 @@ def test_a_rewrite_of_only_a_tasks_why_is_new_text_with_its_own_writing_mark(wor
     state = world.client.get("/api/state", headers=world.user()).json()
     shown = next(step for step in state["queue"] + state["ready_next"] if step["id"] == listing["id"])
     assert shown["writing_verdict"] is None
+
+
+def _finish_list(world: World, item_ids: list[int], answers: list[dict[str, Any]]):
+    """The cleanup session's own finish step, which also lists the tasks to close."""
+    _item(world, "note:cleanup")
+    closes = [{"item_id": item_id, "why": f"merged, item {item_id}"} for item_id in item_ids]
+    body = {"item_key": "note:cleanup", "need": "complete", "ask": "Is this done, and these with it?",
+            "closes": closes, "answers": answers}
+    return _agent(world).post("/api/steps", json=body, headers=world.agent())
+
+
+def _step_status(world: World, step_id: int) -> str:
+    conn = db.connect(world.db_path)
+    try:
+        return store.get_step(conn, step_id)["status"]
+    finally:
+        conn.close()
+
+
+def test_on_a_finish_step_the_press_also_completes_its_own_task(world: World) -> None:
+    first, second = _item(world, "note:a"), _item(world, "note:b")
+    listing = _finish_list(world, [first, second], []).json()["step"]
+    own = listing["item_id"]
+    response = _press(world, listing["id"], [first], world.user())
+    assert response.status_code == 200, response.text
+    assert response.json()["finished"] == [first, own]
+    assert response.json()["step"]["status"] == "done"
+    assert _item_state(world, own)["stage"] == "done"
+    assert _item_state(world, second)["stage"] == "building"
+    # Undo is each item's reopen; the own task's reopen brings the step back.
+    for item_id in (first, own):
+        assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+    assert _item_state(world, own)["stage"] == "building"
+    assert _step_status(world, listing["id"]) == "open"
+
+
+def test_on_a_finish_step_nothing_ticked_completes_its_own_task(world: World) -> None:
+    first = _item(world, "note:a")
+    listing = _finish_list(world, [first], []).json()["step"]
+    response = _press(world, listing["id"], [], world.user())
+    assert response.status_code == 200, response.text
+    assert response.json()["finished"] == [listing["item_id"]]
+    assert _item_state(world, first)["stage"] == "building"
+
+
+def test_elsewhere_the_press_needs_a_ticked_task(world: World) -> None:
+    first = _item(world, "note:a")
+    listing = _list(world, [first]).json()["step"]
+    assert _press(world, listing["id"], [], world.user()).status_code == 400
+    assert _step_status(world, listing["id"]) == "open"
+
+
+def test_a_step_with_a_list_offers_no_closing_answer(world: World) -> None:
+    first = _item(world, "note:a")
+    response = _finish_list(world, [first], [{"text": "Done, close it", "closes": True}])
+    assert response.status_code == 400
+    assert "one close key" in response.text
+    # A list added to a step that already offers a closing answer is refused the same way.
+    body = {"item_key": "note:a", "need": "complete", "ask": "Is this done?", "answers": [{"text": "Done, close it", "closes": True}]}
+    assert _agent(world).post("/api/steps", json=body, headers=world.agent()).status_code == 200
+    second = _item(world, "note:b")
+    added = {"item_key": "note:a", "need": "complete", "closes": [{"item_id": second, "why": "merged"}]}
+    assert _agent(world).post("/api/steps", json=added, headers=world.agent()).status_code == 400
+    # Answers that do not close stay allowed.
+    assert _finish_list(world, [first], [{"text": "Not yet", "closes": False}]).status_code == 200

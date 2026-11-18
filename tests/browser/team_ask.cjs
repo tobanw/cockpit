@@ -2,7 +2,7 @@
 // server whose database has no team yet: Cockpit asks, a poll keeps what the user typed and where they
 // were typing, Save stores it and the question goes away, and the Briefing page shows it and saves a change.
 //
-// Usage, from the checkout: node tests/browser/team_ask.cjs   (it starts serve_preview.py and clears the copy's team)
+// Usage, from the checkout: node tests/browser/team_ask.cjs   (it starts serve_preview.py and clears the fixture's team)
 
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");

@@ -17,7 +17,7 @@ Each window is shown as the share used and the share of the window that has pass
 coloured by pace exactly as the status line colours it.
 
 Each window's share passed counts over the window's own length, also while another account's week is
-used up (SPEC UI-21, dropped"""
+used up (SPEC UI-21, dropped)."""
 
 from __future__ import annotations
 
@@ -90,40 +90,38 @@ def pace(used: float, elapsed_share: float) -> str:
     return "near"
 
 
-def week_counted(email: str, used: float, resets_at: float, now: float, banked: int) -> dict[str, Any]:
+def week_counted(email: str, used: float, resets_at: float, now: float) -> dict[str, Any]:
     """A 7-day window's share passed (`elapsed`) and `pace` at `now`, counted to the account's `last_use` (config.Setup) when that falls
     before the reset and is still ahead, else to the reset. `counted_until` names that earlier end (None without one)
-    and `span` the counted length in percent of seven days, which the weekly lanes draw. Each of the `banked` usage-limit
-    resets adds a full week of room, so `room_used` is `used` as a share of all that room, and the pace goes by it."""
+    and `span` the counted length in percent of seven days, which the weekly lanes draw. The pace goes by `used`, the
+    share the account reports: a banked usage-limit reset adds no room, since spending one is the user's choice."""
     length = WINDOWS["seven_day"][2]
     start = resets_at - length
     last_use = config.setup().last_use.get(email)
     ends = last_use if last_use is not None and now < last_use and start < last_use < resets_at else resets_at
     elapsed_share = min(1.0, max(0.0, (now - start) / (ends - start)))
-    room_used = used / (1 + banked)
     return {
         "elapsed": round(elapsed_share * 100),
-        "pace": pace(room_used, elapsed_share),
+        "pace": pace(used, elapsed_share),
         "counted_until": _iso(ends) if ends != resets_at else None,
         "span": round((ends - start) / length * 100, 2),
-        "banked": banked,
-        "room_used": round(room_used),
     }
 
 
-def _window(key: str, reported: dict[str, Any] | None, now: float, email: str) -> dict[str, Any]:
+def window(key: str, reported: dict[str, Any] | None, now: float, email: str) -> dict[str, Any]:
+    """One limit window of `email`'s account at `now`, from its reported {used_percentage, resets_at} (None when not
+    reported): its use, share of the time gone and pace, as the usage bars draw them."""
     label, name, length = WINDOWS[key]
     window: dict[str, Any] = {
         "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None,
-        "counted_until": None, "span": 100, "banked": 0, "room_used": None,
+        "counted_until": None, "span": 100,
     }
     # A window that has reset since the numbers were saved has unknown use.
     if reported is None or reported["resets_at"] <= now:
         return window
     used = float(reported["used_percentage"])
     if key == "seven_day":
-        banked = resets.weeks_banked(resets.known(email), datetime.fromtimestamp(now, UTC))
-        return window | week_counted(email, used, reported["resets_at"], now, banked) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
+        return window | week_counted(email, used, reported["resets_at"], now) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
     elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
     return window | {
         "used": round(used),
@@ -133,9 +131,25 @@ def _window(key: str, reported: dict[str, Any] | None, now: float, email: str) -
     }
 
 
+def model_week(limit: dict[str, Any], now: float, email: str) -> dict[str, Any]:
+    """The weekly limit that counts one model's use alone on `email`'s account at `now`, from its entry in the shape
+    resets.model_limits gives, as the usage bars draw a week, with the model's name as `model` and `label`. `used` is
+    the share of this limit's own allowance. A limit without numbers, or one that has reset since they were read, has
+    unknown use."""
+    week: dict[str, Any] = {
+        "key": "model_week", "model": limit["model"], "label": limit["model"], "name": f"{limit['model']} weekly",
+        "used": None, "elapsed": None, "pace": None, "resets_at": None, "counted_until": None, "span": 100,
+    }
+    reported = limit["reported"]
+    if reported is None or reported["resets_at"] <= now:
+        return week
+    used = float(reported["used_percentage"])
+    return week | week_counted(email, used, reported["resets_at"], now) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
+
+
 def _week_start(week: dict[str, Any] | None, now: float) -> float | None:
     """When the account's current 7-day window started. An account's windows follow one another without a gap
-    (seen in October 2026: each reset at the same hour a week after the last, used or not), so a window that reset
+    (each resets at the same hour a week after the last, used or not), so a window that reset
     since its numbers were saved was followed by one that started at that reset. None without numbers."""
     if week is None:
         return None
@@ -361,7 +375,8 @@ def read(
                 "extra_usage": bool(account.get("hasExtraUsageEnabled")),
                 "captured_at": _iso(record["captured_at"]),
                 "session_id": record["session_id"],
-                "windows": [_window(key, limits.get(key), seconds, email) for key in WINDOWS],
+                "windows": [window(key, limits.get(key), seconds, email) for key in WINDOWS],
+                "model_weeks": [model_week(each, seconds, email) for each in resets.model_limits_of(email)],
                 "week_start": week_start and _iso(week_start),
             })
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
@@ -388,7 +403,8 @@ def read(
             "extra_usage": False,
             "captured_at": None,
             "session_id": "",
-            "windows": [_window(key, None, seconds, email) for key in WINDOWS],
+            "windows": [window(key, None, seconds, email) for key in WINDOWS],
+            "model_weeks": [],
             "week_start": None,
         })
     listed.sort(key=lambda entry: entry["captured_at"] or "", reverse=True)

@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect, Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cockpit import db
@@ -34,6 +35,10 @@ log = logging.getLogger(__name__)
 
 HEADER = b"x-cockpit-action"
 ACTION_ID = re.compile(rb"[A-Za-z0-9-]{8,64}")
+# Any spelling of the page's id, since the route also takes "+1" or " 1" as page 1.
+PUBLISH_PATH = re.compile(r"/api/item-pages/[^/]+/(public(/new-link)?|sharing)/?")
+# The Mac's new key and the Terminal line that carries it (SPEC TRACK-9).
+MAC_KEY_PATH = re.compile(r"/api/activity/key/?")
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # A page sends an action again for as long as it stays open; a month covers a page left open on a laptop
 # that slept through a holiday.
@@ -111,6 +116,8 @@ class Once:
 
     app: ASGIApp
     db_path: Path
+    # Extra routes whose responses an install keeps out of the action history.
+    unrecorded_paths: list[re.Pattern[str]]
     running: dict[str, Running] = field(default_factory=dict)
     # The app's runs of first tries, held until they end, background tasks and all.
     runs: set[asyncio.Task[None]] = field(default_factory=set)
@@ -121,12 +128,36 @@ class Once:
             await self.app(scope, receive, send)
             return
         method, path = scope["method"], scope["path"]
-        # Looked up and registered with no await between, so two tries of one id never both start it.
         entry = self.running.get(action_id)
         if entry is None:
-            entry = Running(method, path, asyncio.ensure_future(self._answer(scope, receive, action_id, method, path)))
-            self.running[action_id] = entry
-            entry.answer.add_done_callback(lambda _: self._forget(action_id, entry))
+            # Own the complete submission before waiting on the database or detaching work from this request.
+            # The browser's timeout can close its receive channel while the database still waits.
+            try:
+                body = await Request(scope, receive).body()
+            except ClientDisconnect:
+                await send({"type": "http.response.start", "status": UNANSWERED.status,
+                            "headers": [(b"content-type", UNANSWERED.content_type.encode())]})
+                await send({"type": "http.response.body", "body": UNANSWERED.body})
+                return
+
+            consumed = False
+
+            async def submission() -> Message:
+                nonlocal consumed
+                if not consumed:
+                    consumed = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                # A response may listen for disconnects. The detached action lives through the client's disconnect;
+                # its response cancels that listener when it finishes.
+                return await asyncio.Future()
+
+            # Another complete upload may have registered this id while this request read its body.
+            # Lookup and registration have no await between, so only one try starts the action.
+            entry = self.running.get(action_id)
+            if entry is None:
+                entry = Running(method, path, asyncio.ensure_future(self._answer(scope, submission, action_id, method, path)))
+                self.running[action_id] = entry
+                entry.answer.add_done_callback(lambda _: self._forget(action_id, entry))
         if (entry.method, entry.path) != (method, path):
             answer = ANOTHER_ACTION
         else:
@@ -140,6 +171,16 @@ class Once:
         if scope["type"] != "http" or scope["method"] in SAFE_METHODS:
             return None
         if scope.get("state", {}).get("me") != "user":
+            return None
+        # Making a page public, or giving it a new link, answers with its secret link, which this table would keep for
+        # KEEP. Making it public again is safe, because a public page keeps its link; a New link sent twice just
+        # replaces the link twice, and the second answer holds the one that works.
+        if PUBLISH_PATH.fullmatch(scope["path"]):
+            return None
+        if any(pattern.fullmatch(scope["path"]) for pattern in self.unrecorded_paths):
+            return None
+        # Sending a new Mac key twice replaces it twice; the second answer holds the one that works.
+        if MAC_KEY_PATH.fullmatch(scope["path"]):
             return None
         value = dict(scope["headers"]).get(HEADER)
         if value is None or not ACTION_ID.fullmatch(value):

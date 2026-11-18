@@ -17,7 +17,7 @@
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, fullState } = require("./work.cjs");
 
 // Browser dependencies can be selected through the environment (README.md).
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
@@ -66,13 +66,13 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/api/state*", async (route) => {
-        const response = await route.fetch().catch(() => null);
-        if (!response) return;
-        const body = await response.json();
+        const full = await fullState(route).catch(() => null);
+        if (!full) return;
+        const body = await full.response.json();
         const known = body.sessions.find((session) => session.session_id === SESSION_B);
         if (known) known.provider = "codex";
         else body.sessions.push({ session_id: SESSION_B, id: SESSION_B.slice(0, 8), name: "codex test", provider: "codex", state: "done" });
-        await route.fulfill({ response, json: body }).catch(() => {});
+        await route.fulfill({ ...full, json: body }).catch(() => {});
       });
       let asked = 0;
       await page.route(`**/api/sessions/${SESSION_B}/log`, (route) => {

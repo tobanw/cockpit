@@ -81,7 +81,11 @@ def _told(world: World, monkeypatch) -> dict:
 
 def test_done_on_a_step_that_is_not_the_last_closes_only_the_step(world: World) -> None:
     first = _step(world, "review")
-    _step(world, "decide")
+    # The session's other step is on a task of its own: a task shows one card at a time (SPEC NEXT-55).
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "gh:example-org/app#11", "title": "PR 11"}, headers=world.agent())
+    other = {"item_key": "gh:example-org/app#11", "need": "decide", "ask": "Review", "session_id": SESSION_A}
+    assert agent.post("/api/steps", json=other, headers=world.agent()).status_code == 200
     step = _done(world, first)
     assert step["status"] == "done"
     assert step["session_end"] == {"name": "session 1111", "how": "kept", "other_steps": 1}

@@ -5,7 +5,7 @@
 // page's refreshes; a wrong code is refused with what Claude said and the form goes; the right one signs the account
 // in, says so, and the banner goes. Nothing is wider than the window.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs), whose
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs), whose
 // `claude` is tests/fake_claude.py, clears the test account's sign-in the way Claude Code does, and drives a headless
 // Chromium. Prints one line per check, saves the banner at each width as claude-sign-in-<width>.png in the work folder,
 // the banner with its code field as claude-code-<width>.png, and exits 1 when one failed.

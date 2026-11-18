@@ -1,5 +1,5 @@
-// A step card lists its item's pages among the links of its ⋯ menu (VIEW-29), like its GitHub and Linear links (SPEC
-// API-3
+// A step card lists its item's pages under the "Other" chip beside its core links, with its GitHub and Linear links
+// (SPEC API-3). A page opens for the step; a link the step's text holds stays out, unless it is a page.
 
 "use strict";
 
@@ -39,8 +39,8 @@ async function main() {
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
     // The fixture database's open steps are snoozed, so this run's two steps take the user's places.
-    const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
     const pages = {};
@@ -74,15 +74,16 @@ async function main() {
       for (const name of ["next", "queued"]) {
         const folded = card(steps[name]).locator('.row-title[aria-expanded="false"]');
         if (await folded.count()) await folded.click();
-        // The links lie under the overlay until the step's timer runs; they are in the card either way.
-        const links = card(steps[name]).locator(".step-menu .menu-list a");
+        // The links lie under the overlay until the step's timer runs, and in a closed list; they are in the card
+        // either way.
+        const links = card(steps[name]).locator(".links-other .menu-list a");
         await links.first().waitFor({ state: "attached" });
         const hrefs = await links.evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
         // On a step a page opens in the Pages view for that step, where comments go with the answer (NEXT-38).
         const forStep = `${info.origin}/pages?id=${pages[name].id}&step=${steps[name]}`;
         check(`${width} px, ${name}: the item's page is listed once, for the step`, hrefs.filter((href) => href === forStep).length === 1 && !hrefs.includes(pages[name].url), JSON.stringify(hrefs));
         check(`${width} px, ${name}: the GitHub link the text holds stays out`, !hrefs.includes(GITHUB), JSON.stringify(hrefs));
-        const pageIcon = await card(steps[name]).locator(`.step-menu .menu-list a[href="${forStep}"] svg.icon-doc`).count();
+        const pageIcon = await card(steps[name]).locator(`.links-other .menu-list a[href="${forStep}"] svg.icon-doc`).count();
         check(`${width} px, ${name}: the page link has the page icon`, pageIcon === 1, `${pageIcon} page icons`);
       }
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));

@@ -11,7 +11,7 @@ A report in chat is still a report. Load these rules before drafting so the firs
 
 ## The model to copy
 
-Give each idea enough room and put the reader's questions first. These examples illustrate the difference:
+Put the reader's questions first and answer them in words the reader already knows. These examples illustrate the difference:
 
 | Compressed text | An explanation a reader can use |
 | --- | --- |
@@ -21,38 +21,44 @@ Give each idea enough room and put the reader's questions first. These examples 
 | Many numbers in one paragraph | A couple of numbers per point, each with a comparison. Put the rest in a table. |
 | A new internal name for familiar work | The reader's existing name, with any necessary distinction explained once. |
 
-Length follows the explanation the reader needs. A longer page with clear answers can be easier than a dense card.
+The more text there is, the more of it the reader skips and the more they miss. Keep this in mind.
+The same happens when text is unstructured, ambiguous or needs outside context.
+Keep the main text minimal: the fewest sentences that answer the reader's questions.
+Put further detail in collapsed sections or linked pages. When short and clear conflict, choose clear.
 When Cockpit is available, read nearby examples in `cockpit writing list`, including good and difficult examples and the user's notes.
 Use `cockpit writing get EXAMPLE_ID` for the whole text. Read an available example transcript when drafting long work.
 Copy what good examples do. Supply missing definitions, context and direct answers in difficult examples.
 
-## The shape: answers first, then the situation from scratch
+## The shape: the takeaway first, then the situation from scratch
 
 Use this order for short and long explanations. Include each part that has something useful to say.
 Name each section's subject again so it stands alone.
 
-1. **Answer the reader's questions.** Restate their question and use their words as its heading.
-   Start directly, then add two or three supporting sentences. If nobody asked, explain what this is and what changes for whom.
-   End the short answers with your recommendation. A reader who stops here should understand the decision.
-2. **Explain the situation from scratch.** State the question the system answers and who uses it.
+1. **Open with the main takeaway.** Give the result in one or two sentences, before any background.
+   When a decision is needed, give your recommendation there too. A reader who stops here should understand the decision.
+2. **Answer the reader's questions, when they asked any.** Give the answers their own clearly marked section.
+   Restate each question in the reader's words and answer it directly. A short answer can also sit in the takeaway.
+3. **Explain the situation from scratch.** State the question the system answers and who uses it.
    For example: "How many deliveries should the dispatcher plan for tomorrow?"
    Explain data through what people see or do: "Drivers record completed deliveries in the app."
    Define terms in a short list, including meaning, range, source and when data is missing.
    Compare current versions in a table when several do the same job. Say how each works and who uses it.
-3. **Say what the work does.** Use full sentences about what a person, page or system does differently.
+4. **Say what the work does.** Use full sentences about what a person, page or system does differently.
    Separate today's behavior from the change and its resulting effect.
-4. **Rank problems and risks.** Start each with a bold claim, then support it with evidence and a comparison.
-   For example: "The forecast struggles on new routes." Say how often, for whom, where and when it was measured.
-5. **List what follows, in order.** Explain why each action comes then, who acts and what follows it.
+5. **Rank problems and risks.** Start each with a bold claim, then support it with evidence and a comparison.
+   For example: "The export drops rows that have no date." Say how often, for whom, where and when it was measured.
+6. **List what follows, in order.** Explain why each action comes then, who acts and what follows it.
    If your recommendation changed, say what evidence changed it.
-6. **State the decision.** Put the recommendation first and use the same words as any answer buttons.
+7. **State the decision.** Repeat the recommendation where the reader acts, in the same words as any answer buttons.
 
-## Give each idea the room it needs
+## Layout
 
 Write full sentences and define their terms. Move a long explanation into its own section or linked page.
 Keep a one-line answer where the reader needs it. Expand shorthand that requires the session's context.
-Use headings in the reader's words, short paragraphs, lists for parallel points and tables for comparisons.
-On a page, give short answers their own boxes and the decision its own box.
+Use headings in the reader's words, short paragraphs and tables for comparisons.
+Use a paragraph of flowing prose where ideas connect, and keep bullets for lists of separate items.
+Open each paragraph with its point; the sentences after it support that point.
+In a heading that is not the reader's question, put the most informative words first.
 Put paths, code names, table names, commit hashes and session IDs in reviewer sections or appendices.
 Keep the main text about what the work means for people.
 
@@ -65,10 +71,11 @@ Introduce names before relying on them. Use these rules:
 - **Define terms before use.** Give each definition its own sentence or term-list entry. Replace invented session names with descriptions.
 - **Use people as subjects.** Say what a customer, dispatcher, teammate or page does or sees.
   Give mechanisms an explicit actor: "The database reads the newest orders first." Put internal mechanics in reviewer details.
-- **Use short sentences.** Aim for about 20 words and one idea each. Prefer active voice and present tense when accurate.
+- **Use short sentences.** Give each sentence one idea. Prefer active voice and present tense when accurate.
 - **Choose plain words.** Say "safe to run again", "creates" and "uses" when those convey the meaning.
   Explain the concrete effect: "This deletes saved results without recording what was removed."
-- **State facts directly.** Say "The forecast ignores holidays today." Give the reader the evidence needed to judge it.
+- **State facts directly.** Say what something is without negating an alternative: "The sign-up form accepts an empty email address today."
+  Give the reader the evidence needed to judge it.
 - **Restate context when needed.** Repeat a short definition where a reader may have forgotten it.
   Start from the user's picture of the system, then confirm or correct it in those words.
 
@@ -123,9 +130,11 @@ For example, use a read-only `codex exec` or `claude -p` call. Give the second e
 Ask for flags with locations. The writer judges and fixes them.
 
 > Read as an outside reader. Flag terms used before definition, numbers without a baseline or case,
-> sentences needing session context, and places that could be simpler. Give flags and locations only.
+> sentences needing session context, and places that could be simpler. Give flags with their locations.
+> Then say in two plain sentences what the text tells the reader and what it asks of them.
 
 Weigh both editors' flags against the source and fix the ones that hold.
+Compare each editor's two sentences with what you meant. Where they differ, revise the passage that caused the difference.
 Record unavailable independent checks as incomplete and arrange the missing review before treating the text as checked.
 Give any model rewriting text these rules:
 

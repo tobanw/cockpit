@@ -1,7 +1,7 @@
 "use strict";
 
-// How Cockpit's pages move, for the board and the spec page. Loaded before
-// app.js and spec.js. It gives every `title` one custom tooltip (with the exact
+// How Cockpit's pages move: the board, Briefing, Pages, Spec and Usage load it
+// before their own script. It gives every `title` one custom tooltip (with the exact
 // local time for elements that carry `data-time`, and keycaps for a control's
 // `data-key` shortcut), presses buttons, opens menus, toasts, the Add box and the
 // lightbox with a short entrance, fades images in as they load, animates steps and
@@ -96,7 +96,7 @@
   function exactTime(iso) {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return "";
-    const options = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+    const options = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
     if (date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
     return date.toLocaleString([], options);
   }
@@ -562,13 +562,17 @@
     }).observe(toastEl, { attributes: true, attributeFilter: ["hidden", "class"], childList: true });
   }
 
+  // A toast moves away from the screen's edge it sits at: one at the foot lifts up as it comes and sinks as it
+  // goes, one at the top (a phone's item screen) drops down and rises. 1 for the foot, -1 for the top.
+  const edgeSign = (el) => (el.getBoundingClientRect().top < innerHeight / 2 ? -1 : 1);
+
   // A new toast is opaque within the first third of its entrance, so the page under it does not
   // show through for long; its lift and scale run the whole time. A toast that replaces a shown
   // one stays opaque and only settles.
   function enterToast(again) {
     for (const animation of toastEl.getAnimations()) animation.cancel();
     if (reduced()) { if (!again) toastEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: POP_MS }); return; }
-    const [from, to] = lifted(toastEl, again ? 0 : 8);
+    const [from, to] = lifted(toastEl, again ? 0 : 8 * edgeSign(toastEl));
     toastEl.animate(again
       ? [{ scale: ".985" }, { scale: "1" }]
       : [{ opacity: 0, scale: ".97", translate: from }, { opacity: 1, offset: 0.3 }, { opacity: 1, scale: "1", translate: to }],
@@ -587,7 +591,7 @@
     const [at, to] = lifted(ghost, 0);
     const fade = ghost.animate(reduced()
       ? [{ opacity: 1 }, { opacity: 0 }]
-      : [{ opacity: 1, translate: at }, { opacity: 0, translate: to.replace(/\S+$/, (y) => `calc(${y} + 6px)`) }],
+      : [{ opacity: 1, translate: at }, { opacity: 0, translate: to.replace(/\S+$/, (y) => `calc(${y} + ${6 * edgeSign(ghost)}px)`) }],
     { duration: EXIT_MS, easing: EASE_OUT, fill: "forwards" });
     fade.finished.catch(() => {}).then(() => ghost.remove());
   }
@@ -1041,10 +1045,10 @@
   // where they appear.
   const PARTS = [".thumb"];
 
-  // A draft that unfolds or folds, or a step's detail that opens, changes height inside a step
-  // that stays: it goes from the height it had to its new one, clipping its text, and what is
-  // below it follows. One that was not there grows open like a row's body.
-  const RESIZED = [".draft", ".detail-body"];
+  // A draft that unfolds or folds changes height inside a step that stays: it goes from the
+  // height it had to its new one, clipping its text, and what is below it follows. One that was
+  // not there grows open like a row's body.
+  const RESIZED = [".draft"];
 
   function resize(el, from, to) {
     const style = getComputedStyle(el);
@@ -1355,12 +1359,10 @@
     return header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
   }
 
-  const COLUMNS = ".layout > .primary, .layout > .side";
-
   // The board's column under the pointer, the element right under it, and the innermost keyed element there.
   function pointed() {
     const under = pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
-    const column = under && under.closest(COLUMNS);
+    const column = under && under.closest(COLUMN_ROOM);
     if (!column || under.closest(".motion-ghost")) return { column, at: null, el: null };
     return { column, at: under, el: under.closest(KEYED) };
   }

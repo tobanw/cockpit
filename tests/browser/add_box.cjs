@@ -8,10 +8,11 @@
 // - Add's arrow menu offers Leave feedback instead, which moves the words after any draft in the feedback box for the
 //   part picked next;
 // - focus stays in the dialog and goes back to Add when it closes;
-// - Enter adds the item and closes the dialog.
+// - Enter adds the item and closes the dialog;
+// - on a phone (touch, no hover), Enter starts a new line and the Add key adds the item with both lines.
 // Saves a screenshot of the open dialog per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database, fake sessions; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about a minute.
 //
@@ -158,6 +159,35 @@ async function main() {
       const made = await waitFor(() => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.some((item) => item.title === title), `Dialog add ${width}`), Boolean, 10000);
       check(`${width} px: the item exists`, made, "no item");
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
+      await context.close();
+    }
+
+    // A phone's keyboard has no Shift+Enter: there Enter starts a new line, and the Add key adds the item.
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 900 }, isMobile: true, hasTouch: true });
+      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const page = await context.newPage();
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
+      page.setDefaultTimeout(5000);
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.goto(`${info.origin}/classic`);
+      const dialog = page.locator("#add-box");
+      const area = page.locator('#add-box textarea[data-key="add:new"]');
+      await page.locator("#add, .sidebar-add").first().tap();
+      await area.fill("Phone add");
+      await area.press("Enter");
+      await area.pressSequentially("second line");
+      check("touch: Enter starts a new line", (await area.inputValue()) === "Phone add\nsecond line", await area.inputValue());
+      check("touch: the dialog stays open", await dialog.isVisible(), "closed");
+      check("touch: the keyboard shows its return key", (await area.getAttribute("enterkeyhint")) === "enter", await area.getAttribute("enterkeyhint"));
+      await page.locator("#add-box .add-split button.send").tap();
+      check("touch: the Add key adds it and closes the dialog", await dialog.isHidden(), "still open");
+      const summary = await waitFor(() => page.evaluate(async () => (await (await fetch("/api/state")).json()).items
+        .find((item) => item.title === "Phone add")?.summary), Boolean, 10000);
+      check("touch: the item keeps both lines", summary === "Phone add\nsecond line", summary);
+      check("touch: no page errors", errors.length === 0, errors.join(" | "));
       await context.close();
     }
   } finally {

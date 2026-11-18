@@ -2,9 +2,10 @@
 
 Every non-GET /api/ request waits SLOW_SECONDS. All databases, settings, account records and
 transcripts live under the temporary work folder. FakeRunner handles delivery; fake_copy answers Ask.
-Checks can supply dialog.json, sessions.json, account-problems.json, providers.json and codex-homes.json
-before startup, then edit the generated rate-limits.json or banked-resets.json. The spec is copied from
-this checkout into an isolated git repository. cookie.json holds the test cookie and loopback origin.
+Checks can supply dialog.json, sessions.json, account-problems.json, providers.json, codex-homes.json and
+extra-setup.toml (added to the setup as it is) before startup, then edit the generated rate-limits.json,
+banked-resets.json or model-limits.json (each address's weekly limits for one model alone, in the shape
+resets.model_limits gives). The spec is copied from this checkout into an isolated git repository. cookie.json holds the test cookie and loopback origin.
 The server stops with its parent and removes its database on exit.
 
 Usage: .venv/bin/python tests/browser/serve_slow.py <temporary-work-folder>
@@ -34,7 +35,22 @@ sys.path.insert(0, str(ROOT))
 
 from parent_watch import stop_with_parent, stopped
 
-from cockpit import auth, codex, config, db, delivery, emergency, projects, resets, sessions, sidechat, spend, store
+from cockpit import (
+    auth,
+    briefing,
+    codex,
+    config,
+    db,
+    delivery,
+    emergency,
+    projects,
+    resets,
+    sessions,
+    sidechat,
+    snooze_words,
+    spend,
+    store,
+)
 from cockpit.accounts import Problem
 from cockpit.app import Settings, create_app
 from tests.conftest import (
@@ -51,6 +67,8 @@ from tests.conftest import (
 
 SLOW_SECONDS = 2.0
 FAKE_COPY_SECONDS = 2.0
+# Long enough that a check sees the page while Cockpit is still reading, past a 5 s poll.
+FAKE_READ_SECONDS = 6.0
 
 
 class SlowWrites:
@@ -69,20 +87,30 @@ def fake_copy(session: sessions.Session, text: str) -> tuple[str, dict]:
     """Stands in for Ask's copy of a session (sidechat.ask_copy): it answers with the question it got."""
     time.sleep(FAKE_COPY_SECONDS)
     question = text.rsplit("question:\n", 1)[-1]
-    return f"A fake copy of **{session.name}** got: {question}", {"output_tokens": 12}
+    return f"A fake copy of **{session.name}** got: {question}", {"output_tokens": 10}
+
+
+def fake_snooze_read(text: str, zone, now: datetime, events: list) -> datetime:
+    """Stands in for Claude reading a typed snooze time (snooze_words.read): "in N minutes" is read after
+    FAKE_READ_SECONDS; other words name no time."""
+    time.sleep(FAKE_READ_SECONDS)
+    words = text.split()
+    if len(words) == 3 and words[0] == "in" and words[1].isdigit() and words[2] == "minutes":
+        return now + timedelta(minutes=int(words[1]))
+    raise snooze_words.Unread("no such event in the calendar")
 
 
 def preview_accounts(work: Path) -> tuple[config.Account, ...]:
-    """An account folder per address in <work>/rate-limits.json: personal (the default) first, then work, lab."""
+    """An account folder per address in <work>/rate-limits.json: personal (the default) first, then work, spare."""
     addresses = list(json.loads((work / "rate-limits.json").read_text())["accounts"])
     accounts = []
-    for name, address in zip(("personal", "work", "lab"), addresses, strict=False):
+    for name, address in zip(("personal", "work", "spare"), addresses, strict=False):
         folder = work / "accounts" / name
         folder.mkdir(parents=True)
         oauth = {"emailAddress": address, "refreshTokenExpiresAt": (time.time() + 30 * 86400) * 1000}
         (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
         (work / "accounts" / f"{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
-        accounts.append(config.Account(name=name, letter={"personal": "P", "work": "W", "lab": "L"}[name], folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
+        accounts.append(config.Account(name=name, letter={"personal": "P", "work": "W", "spare": "S"}[name], folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
     return tuple(accounts)
 
 
@@ -124,7 +152,7 @@ def seed_board(path: Path) -> None:
     """Invent Tasks work for the queue, Busy, Waiting, messages and finished-work views."""
     with db.connect(path) as conn:
         db.migrate(conn)
-        projects.put(conn, "agent:fixture", "tasks", "Tasks", None)
+        projects.put(conn, "agent:fixture", "tasks", "Tasks", None, False, None, Path("/"))
         for at, title in enumerate(("Review reminder settings", "Approve the CSV export", "Check list sharing",
                                     "Choose the weekly reminder", "Check completed task exports")):
             item = store.upsert_item(conn, {
@@ -164,6 +192,21 @@ def seed_board(path: Path) -> None:
             )
 
 
+def ask_for_briefing(path: Path, day: str) -> None:
+    """Record that Cockpit asked a session for the briefing for `day` (YYYY-MM-DD), as briefing.launch_once does
+    each morning, with the message already sent, so an agent may post that day's briefing."""
+    with db.connect(path) as conn, db.transaction(conn):
+        created = db.now_iso()
+        cursor = conn.execute(
+            "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at, as_prompt)"
+            " VALUES ('cockpit', ?, 'Briefing', ?, 'sent', ?, 0)",
+            (str(path.parent / "checkouts"), "Write the morning briefing.", created),
+        )
+        db.kv_set(conn, "briefing_launch", {
+            "day": day, "since": f"{day}T00:00:00Z", "until": f"{day}T07:00:00Z", "message_id": cursor.lastrowid,
+        })
+
+
 def main(work: Path) -> None:
     # The server's own git, such as a spec edit's commit, stays in the harness's repos too.
     for name in OUTER_GIT:
@@ -176,6 +219,11 @@ def main(work: Path) -> None:
         remove_copy(work)
 
 
+def parts_fixture(work: Path):
+    """Read installation fixtures before the scratch folder is emptied; build them after the database is seeded."""
+    return list
+
+
 def serve(work: Path) -> None:
     codex_usage = json.loads((work / "codex-usage.json").read_text()) if (work / "codex-usage.json").exists() else []
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
@@ -183,8 +231,13 @@ def serve(work: Path) -> None:
     problems = json.loads(problems_file.read_text()) if problems_file.exists() else []
     listed = json.loads((work / "sessions.json").read_text()) if (work / "sessions.json").exists() else []
     providers = tuple(json.loads((work / "providers.json").read_text())) if (work / "providers.json").exists() else ("claude",)
+    extra_setup = (work / "extra-setup.toml").read_text() if (work / "extra-setup.toml").exists() else ""
+    # A check that posts a briefing names its day: Cockpit then has asked for that day's briefing (briefing.put).
+    # It may also give earlier days' briefings, by day, which the database then holds.
+    briefings = json.loads((work / "briefing.json").read_text()) if (work / "briefing.json").exists() else None
     # Sign-in checks supply scratch account folders and use a stand-in executable.
     scratch_codex = json.loads((work / "codex-homes.json").read_text()) if (work / "codex-homes.json").exists() else None
+    build_parts = parts_fixture(work)
     # Emptied, not removed and made again: a folder its test removed meanwhile stays gone (parent_watch.py).
     for entry in work.iterdir():
         if entry.is_dir() and not entry.is_symlink():
@@ -197,6 +250,7 @@ def serve(work: Path) -> None:
     setup_copy.write_text(
         (ROOT / "tests" / "setup.toml").read_text()
         + f"providers = {json.dumps(list(providers))}\n"
+        + extra_setup
     )
     config.SETUP_PATH = setup_copy
     config.setup.cache_clear()
@@ -215,10 +269,18 @@ def serve(work: Path) -> None:
     } for address in ("sam@example.test", "alex@example.test")}
     config.CLAUDE_RATE_LIMITS.write_text(json.dumps({"accounts": rates}))
     seed_board(config.DB_PATH)
+    if briefings:
+        for day, body in sorted(briefings.get("earlier", {}).items()):
+            ask_for_briefing(config.DB_PATH, day)
+            with db.connect(config.DB_PATH) as conn:
+                briefing.put(conn, "agent:briefing", day, body)
+        ask_for_briefing(config.DB_PATH, briefings["day"])
     accounts = preview_accounts(work)
     config.ACCOUNTS = accounts
     banked = work / "banked-resets.json"
     resets.known = lambda address: json.loads(banked.read_text()).get(address) if banked.exists() else None
+    by_model = work / "model-limits.json"
+    resets.model_limits_of = lambda address: json.loads(by_model.read_text()).get(address, []) if by_model.exists() else []
     sessions.PROJECTS_DIR = work / "projects"
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
     config.CODEX_HOMES = tuple(Path(home) for home in scratch_codex) if scratch_codex else (work / "codex", work / "codex-2")
@@ -246,6 +308,7 @@ def serve(work: Path) -> None:
         google=auth.GoogleClient(client_id="client-id", client_secret="s" * 24),
         email=EMAIL,
         origin=origin,
+        public_origin=f"http://localhost:{sock.getsockname()[1]}",
         checkouts_dir=work / "checkouts",
         sweep_cwd=work,
         sweep_prompt="run a sweep",
@@ -264,6 +327,7 @@ def serve(work: Path) -> None:
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
         secrets_dir=work / "secrets",
+        signins_dir=work / "signins",
         providers=providers,
     )
     working = replace(make_session(SESSION_B, pid=102, state="working", cwd=str(work)), name="instant test, working")
@@ -282,13 +346,20 @@ def serve(work: Path) -> None:
         lookup=lambda session_id: next((s for s in cache.sessions if s.session_id == session_id), None),
         short_id_to_uuid=lambda account, short_id: SESSION_A if short_id == SESSION_A[:8] else SESSION_B,
         pick=lambda: (config.ACCOUNTS[0], "the only account in use"),
+        listed=cache.get,
     )
     sidechat.ask_copy = fake_copy
+    snooze_words.read = fake_snooze_read
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), daemon=True).start()
-    app = SlowWrites(create_app(settings, deliverer, cache, spend_index, codex_index))
+    app = SlowWrites(create_app(settings, deliverer, cache, spend_index, codex_index, build_parts()))
     cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 86400)
     # Written whole and then renamed, so a test that polls for the file never reads it half written.
-    (work / "cookie.json.part").write_text(json.dumps({"name": auth.SESSION_COOKIE, "value": cookie, "origin": origin}))
+    # And a visitor cookie for someone a page isn't shared with, as Google sign-in on the public address would set it.
+    stranger = auth.visitor_cookie_value(auth.visitor_key(COOKIE_KEY), "stranger@example.net", int(time.time()) + 86400)
+    (work / "cookie.json.part").write_text(json.dumps({
+        "name": auth.SESSION_COOKIE, "value": cookie, "origin": origin, "public_origin": settings.public_origin,
+        "visitor": {"name": auth.VISITOR_COOKIE, "value": stranger, "email": "stranger@example.net"},
+    }))
     (work / "cookie.json.part").replace(work / "cookie.json")
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     server.run(sockets=[sock])

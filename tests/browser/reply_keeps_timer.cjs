@@ -8,7 +8,7 @@
 //   in the new reply box, so typing on keeps the timer running;
 // - focus in a field outside the step, or a click outside it, leaves the timer running too, with no toast.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
@@ -56,9 +56,9 @@ async function main() {
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
     // The fixture database's open steps are snoozed and its timer paused, so this run's step is Next up.
-    const copied = await user("GET", "/api/state");
-    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await user("GET", "/api/state");
+    if (initial.timer) await user("POST", `/api/steps/${initial.timer.step_id}/timer/pause`);
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     const key = `note:reply-timer-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Reply timer test", priority: "urgent" });
@@ -78,10 +78,11 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-    await page.goto(`${info.origin}/classic`);
+    // The first load gets a minute: on a loaded machine it can take longer than the waits that follow.
+    await page.goto(`${info.origin}/classic`, { timeout: 60000 });
 
     const card = page.locator(`#next [data-step="${id}"]`);
-    await card.locator('.step-menu [data-timer="running"]').waitFor({ state: "attached" });
+    await card.locator('.step-menu [data-timer="running"]').waitFor({ state: "attached", timeout: 60000 });
     const toastShown = () => page.locator("#toast").evaluate((el, text) => !el.hidden && el.textContent.includes(text), PAUSED_TOAST);
 
     // Typing in the reply box.
@@ -96,7 +97,7 @@ async function main() {
     if (shots) await page.screenshot({ path: path.join(shots, "typing.png") });
 
     // Selecting words in the step and pressing Comment, then typing on at once.
-    await card.getByText(PHRASE).click({ clickCount: 3 });
+    await card.getByRole("paragraph").filter({ hasText: PHRASE }).click({ clickCount: 3 });
     const comment = page.locator(".quote-button");
     await comment.waitFor({ state: "visible" });
     check("the Comment button sits outside the step's card", !(await comment.evaluate((el, step) => Boolean(el.closest(`[data-step="${step}"]`)), id)), "it is inside the card");
@@ -120,7 +121,9 @@ async function main() {
     await page.evaluate((box) => { window.replyBefore = document.querySelector(`textarea[data-key="${box}"]`); }, `msg:step:${id}`);
     await page.keyboard.press("Control+k");
     await page.locator("dialog[open]").waitFor();
-    await agent("POST", "/api/steps", { item_key: key, need: "decide:reply-timer", why: `Redrawn at ${Date.now()}.` });
+    // An agent's change to the task reaches the page at once and draws the card again; its change to the step
+    // itself would wait while the user's timer runs on the step.
+    await agent("PUT", "/api/items", { key, summary: `Redrawn at ${Date.now()}.` });
     await page.waitForFunction(() => !window.replyBefore.isConnected, null, { timeout: 15000 });
     await page.keyboard.press("Escape");
     await sleep(300);
@@ -132,7 +135,7 @@ async function main() {
     check("the command menu toasts no pause", !(await toastShown()), "the pause toast showed");
 
     // Focus in a field outside the step, here the Add box's from the keyboard, leaves the timer running.
-    await card.getByText(PHRASE).click();
+    await card.getByRole("paragraph").filter({ hasText: PHRASE }).click();
     await page.keyboard.press("a");
     await sleep(800);
     check("the Add box's field outside the step has the cursor", !(await page.evaluate((step) => Boolean(document.activeElement.closest(`[data-step="${step}"]`)), id)), await focusedKey());
@@ -141,7 +144,14 @@ async function main() {
     await page.keyboard.press("Escape");
 
     // A click outside the step leaves the timer running.
-    await page.locator("#goals").click({ position: { x: 10, y: 10 } });
+    // The spot is in the page's bottom-left corner, checked to hold no step and nothing to press.
+    const spot = { x: 5, y: 895 };
+    const under = await page.evaluate(({ x, y }) => {
+      const element = document.elementFromPoint(x, y);
+      return element && (element.closest("[data-step], a, button, input, textarea, select, summary, [role=button], [onclick]") ? element.outerHTML.slice(0, 120) : "");
+    }, spot);
+    check("the click outside the step lands on nothing to press", under === "", JSON.stringify(under));
+    await page.mouse.click(spot.x, spot.y);
     await sleep(800);
     check("a click outside the step keeps the timer running", await running(), "the server's timer stopped");
     check("a click outside the step toasts no pause", !(await toastShown()), "the pause toast showed");

@@ -40,6 +40,9 @@ const check = (name, body) => tests.push([name, body]);
 
 check("P1: refused settings and priorities survive replay and another reload", async () => {
   for (const [url, body, words] of [
+    ["/api/goals", { goals: [{ text: "Finish tasks", paused: false }, { text: "Review reminders", paused: true }] },
+      ["Finish tasks", "(paused) Review reminders"]],
+    // A save queued by a page from before priorities could pause.
     ["/api/goals", { texts: ["Finish tasks", "Review reminders"] }, ["Finish tasks", "Review reminders"]],
     ["/api/inbox-settings", { rules: ["Help Ana first", "Review tasks"], sources: "Check the tasks list" },
       ["Help Ana first", "Review tasks", "Check the tasks list"]],
@@ -58,8 +61,8 @@ check("P1: refused settings and priorities survive replay and another reload", a
 check("P1: an edited retry clears its recovered draft and keeps a later refused edit", async () => {
   for (const laterFailure of [false, true]) {
     const key = "cockpit.unsaved:/api/goals";
-    const original = JSON.stringify({texts:["Finish tasks"]});
-    const later = JSON.stringify({texts:["Review reminders"]});
+    const original = JSON.stringify({goals:[{text:"Finish tasks",paused:false}]});
+    const later = JSON.stringify({goals:[{text:"Review reminders",paused:false}]});
     const held = gate(), w = replayWorld(new Map([[key,original]]));
     w.context.crypto = {randomUUID: () => "retry"};
     w.context.sending = new Set();
@@ -68,7 +71,7 @@ check("P1: an edited retry clears its recovered draft and keeps a later refused 
     w.context.withJson = async (response) => ({response,data:{}});
     w.context.throughRestart = async (_url, _options, read) => { await held.promise; return read({ok:true}); };
     w.run(part("errors.js", "  function sendAction(path, options, tryMs, words)", "  // An upload's body"));
-    const retry = w.run('sendAction("/api/goals", {method:"PUT",body:JSON.stringify({texts:["Finish tasks and reminders"]})}, 30000, null)');
+    const retry = w.run('sendAction("/api/goals", {method:"PUT",body:JSON.stringify({goals:[{text:"Finish tasks and reminders",paused:false}]})}, 30000, null)');
     await tick();
     if (laterFailure) w.storage.set(key,later);
     held.resolve();
@@ -168,6 +171,35 @@ check("P4: Take back expires during hover", async () => {
   for (const timer of [...timers.values()]) if (timer.at <= now) timer.fn();
   assert.equal(button.disabled, true, "hover leaves expired Take back enabled");
   assert.equal(toast.hidden, false, "expiry hides unsent follow-up text");
+});
+
+check("F7: an exact time reads on the 24-hour clock in a 12-hour locale", () => {
+  class USDate extends Date { toLocaleString(_locale, options) { return super.toLocaleString("en-US", options); } }
+  const w = world({ Date: USDate });
+  w.run(part("motion.js", "  function exactTime(iso)", "  // A control's shortcut"));
+  const year = new Date().getFullYear();
+  for (const [hour, clock] of [[14, "14:05"], [0, "00:05"]]) {
+    const shown = w.run(`exactTime(${JSON.stringify(new Date(year, 10, 11, hour, 5).toISOString())})`);
+    assert.ok(shown.includes(clock), `${shown} lacks ${clock}`);
+    assert.doesNotMatch(shown, /AM|PM/);
+  }
+});
+
+check("F8: words in a session view opened without an item mark no item and stay in that view", () => {
+  const drafts = new Map([["msg:view:S1", "Loose thought"]]);
+  const state = { items: [{ id: 5, sessions: ["S1"] }], queue: [], ready_next: [], with_agents: [], snoozed: [] };
+  const w = world({ ui: { navigations: 0, state, drafts, next: null, shownItem: 5 }, sessionView: { turn: 0, timer: null }, closeSettings: noop,
+    hasDraft: () => false, addMoreKey: (id) => `more:${id}`, onPhone: () => false, phoneListAsked: () => false,
+    drawn: () => ({ timer: null }), leaveTimedStep: noop, leaveFeedbackHoldStep: noop, slideView: (_way, show) => show(),
+    showPhoneItem: noop, clearTimeout: noop, document: { body: { classList: { add: noop } } }, keepSelected: noop,
+    drawSessionView: noop, render: noop, scrollTo: noop, loadSessionLog: noop, saveDrafts: noop });
+  w.run(part("sidebar.js", "function itemHasDraft(itemId)", "// Typing shows and hides"));
+  w.run(part("sidebar.js", "function openSessionView(sessionId, itemId)", "// Back gives the focus"));
+  assert.equal(w.run("itemHasDraft(5)"), false, "the item the session leads shows a pencil");
+  w.run("openSessionView('S1', 5)");
+  assert.deepEqual([...drafts], [["msg:view:S1", "Loose thought"]], "the view opened for the item takes the words over");
+  drafts.set("msg:view:S1:5", "Item thought");
+  assert.equal(w.run("itemHasDraft(5)"), true, "words in the view opened for the item show no pencil");
 });
 
 (async () => {

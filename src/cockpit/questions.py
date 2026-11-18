@@ -270,7 +270,7 @@ def _handed_to(conn: sqlite3.Connection, session: Session) -> dict[str, Any] | N
 
 
 def _ask_on(conn: sqlite3.Connection, step: dict[str, Any], session: Session) -> None:
-    """The session's question goes on the step the user handed it, which goes back to the user ."""
+    """The session's question goes on the step the user handed it, which goes back to the user."""
     # One transaction, so a refused question leaves the step as it was and the next poll tries again. The user may
     # have taken the step back, or handed it on, since it was read: then it is no longer this session's to answer.
     with db.transaction(conn):
@@ -290,7 +290,7 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
     weighs it like any question step (a handed `decide:` step that kept its need was weighed by no poll and
     covered the session, so its next question never showed); a merge or approve step's action needs an answer that
     offers it, a result to read covers no session (`_covered`), and a finish step ranks first. The question
-    replaces what the step offered (its answers, Run, Allow, tasks to close, draft, reply hint and details), which answered the earlier ask, and
+    replaces what the step offered (its answers, Run, Allow, tasks to close, draft, reply hint, details and core links), which answered the earlier ask, and
     the step names the session that asks it, so the user's answer goes there."""
     need = f"question:{session.session_id}:{session.updated_at}"
     if need != step["need"]:
@@ -307,6 +307,7 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
         "details": [],
         "draft": "",
         "reply_hint": "",
+        "core_links": [],
         "command": None,
         "permission": None,
         "answers": [],

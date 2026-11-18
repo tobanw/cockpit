@@ -60,7 +60,9 @@ def test_a_session_withdraws_its_own_open_call(world: World) -> None:
     assert response.status_code == 200, response.text
     withdrawn = response.json()
     assert withdrawn["state"] == "withdrawn" and withdrawn["resolved_at"]
-    assert events(world, "permission.withdrawn") == [{"actor": "agent:fixer", "kind": "denied", "tool": "Bash"}]
+    assert events(world, "permission.withdrawn") == [
+        {"actor": "agent:fixer", "kind": "denied", "tool": "Bash", "request_id": request["id"]}
+    ]
     assert state(world)["permission_requests"] == []
     assert by_session(world, request["id"], "withdraw", {"session_id": SESSION_A}).status_code == 409
     # The user's page still showed the card: a late answer lands and the request stays withdrawn.
@@ -133,7 +135,9 @@ def test_a_withdrawal_waits_while_user_works_on_the_card_and_the_answer_adds_the
     assert on_card(world, request["id"]).status_code == 200
     held = by_session(world, request["id"], "withdraw", {"session_id": SESSION_A}).json()
     assert held["state"] == "open" and held["withdrawn_at"] and held["resolved_at"] is None
-    assert events(world, "permission.withdrawn") == [{"actor": "agent:fixer", "kind": "denied", "tool": "Bash"}]
+    assert events(world, "permission.withdrawn") == [
+        {"actor": "agent:fixer", "kind": "denied", "tool": "Bash", "request_id": request["id"]}
+    ]
     [shown] = state(world)["permission_requests"]
     assert shown["withdrawn_at"] == held["withdrawn_at"]
     # Withdrawing again changes nothing and records nothing more.
@@ -236,7 +240,7 @@ def test_a_proposed_sentence_comes_first_and_a_later_one_replaces_it(world: Worl
     fetched = agent_client(world).get(f"/api/permissions/requests/{request['id']}", headers=world.agent()).json()
     assert fetched["proposed_sentence"] == sentence
     assert events(world, "permission.proposed")[-1] == {
-        "actor": "agent:fixer", "kind": "denied", "tool": "Bash", "sentence": sentence,
+        "actor": "agent:fixer", "kind": "denied", "tool": "Bash", "request_id": request["id"], "sentence": sentence,
     }
 
     # The user allows with the session's sentence as usual.

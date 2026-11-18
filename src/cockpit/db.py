@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from cockpit import parts
 
 MIGRATIONS: list[str] = [
     """
@@ -547,7 +549,7 @@ MIGRATIONS: list[str] = [
     # A call auto mode blocked under a credentials label (SPEC PERM-13): the session's latest earlier call that reached
     # for credentials, read from its transcript when the block is reported, as auto mode judges a call together with the
     # calls before it: {at, description, summary, credentials, allowed_once}, or null.
-    # `allowed_once` holds history from before 4 Nov 2026.
+    # `allowed_once` holds history from older versions.
     """
     ALTER TABLE permission_requests ADD COLUMN credential_call TEXT NOT NULL DEFAULT 'null';
     """,
@@ -1282,13 +1284,343 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE command_runs ADD COLUMN process_id INTEGER;
     """,
+    """
+    CREATE TABLE top_cards (
+        id INTEGER PRIMARY KEY,
+        need TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        answers TEXT NOT NULL DEFAULT '[]',
+        ends_at TEXT,
+        session_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        done_at TEXT,
+        done_by TEXT,
+        answer TEXT
+    );
+    """,
+    # A public page's link (SPEC API-5). public_token is the secret in it, null until the page is first made public.
+    # Stopping sharing clears only `public`, so sharing again brings back the same link; New link replaces the token.
+    """
+    ALTER TABLE item_pages ADD COLUMN public_token TEXT;
+    ALTER TABLE item_pages ADD COLUMN public INTEGER NOT NULL DEFAULT 0 CHECK (public IN (0, 1));
+    CREATE UNIQUE INDEX item_pages_public_token ON item_pages(public_token) WHERE public_token IS NOT NULL;
+    """,
+    # Who can open a page at its link (SPEC API-7, API-8), in place of public's yes or no: only the user ('me'), the
+    # people listed in item_page_people once they sign in with Google ('people'), or anyone with the link ('anyone').
+    # The list stays while the page is shared otherwise, so choosing Specific people again brings it back.
+    """
+    ALTER TABLE item_pages ADD COLUMN access TEXT NOT NULL DEFAULT 'me' CHECK (access IN ('me', 'people', 'anyone'));
+    UPDATE item_pages SET access = 'anyone' WHERE public = 1;
+    ALTER TABLE item_pages DROP COLUMN public;
+    CREATE TABLE item_page_people (
+        page_id INTEGER NOT NULL REFERENCES item_pages(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (page_id, email)
+    );
+    """,    """
+    ALTER TABLE top_cards ADD COLUMN seen_at TEXT;
+    """,
+    # Scheduled prompts (SPEC BG-14, schedules.py). weekday is 0 for Monday, null for a daily one; `at` is HH:MM
+    # in the user's zone. last_slot is the UTC time of the latest slot that ran or was skipped, written in the same
+    # transaction as its run's message, so no slot starts twice.
+    """
+    CREATE TABLE schedules (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        prompt TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        every TEXT NOT NULL CHECK (every IN ('daily', 'weekly')),
+        weekday INTEGER CHECK (weekday BETWEEN 0 AND 6),
+        at TEXT NOT NULL,
+        title TEXT NOT NULL,
+        project TEXT NOT NULL,
+        author TEXT NOT NULL,
+        paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        last_slot TEXT NOT NULL,
+        last_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        last_item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+        error TEXT,
+        CHECK ((every = 'daily') = (weekday IS NULL))
+    );
+    """,
+    # An agent merges a side item into the item it belongs with (SPEC NEXT-55): the side item's steps, messages and
+    # attachments move over, and the side item is archived with `merged_into`. `steps.merged_from` keeps the item each
+    # moved step came from, and `item_merges` keeps the merge itself for the page's merge banner and the history.
+    # `held_changes` is rebuilt for its new kind, a merge that waits while the user's timer runs on either item.
+    """
+    ALTER TABLE items ADD COLUMN merged_into INTEGER;
+    ALTER TABLE steps ADD COLUMN merged_from INTEGER;
+    CREATE TABLE item_merges (
+        id INTEGER PRIMARY KEY,
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        from_item_id INTEGER NOT NULL,
+        from_key TEXT NOT NULL,
+        from_title TEXT NOT NULL,
+        moved_steps TEXT NOT NULL DEFAULT '[]',
+        note TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    CREATE INDEX item_merges_item ON item_merges(item_id, at);
+    CREATE TABLE held_changes_new (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('step_put', 'step_action', 'item_put', 'item_merge')),
+        actor TEXT NOT NULL,
+        data TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    INSERT INTO held_changes_new SELECT id, step_id, kind, actor, data, created_at FROM held_changes;
+    DROP TABLE held_changes;
+    ALTER TABLE held_changes_new RENAME TO held_changes;
+    """,
+    # A Claude session Cockpit started on the default model records that model, so the wrong-model warning keeps
+    # judging it by the model it started on after the default changes. Until now the default was Opus 5.5.
+    """
+    UPDATE messages SET new_options = json_set(
+        COALESCE(new_options, json_object('model', NULL, 'effort', NULL, 'account', NULL)), '$.model', 'claude-opus-5-5'
+    )
+    WHERE via = 'new' AND session_id IS NOT NULL AND json_extract(new_options, '$.model') IS NULL
+        AND session_id NOT IN (SELECT session_id FROM codex_threads);
+    """,
+    # An agent's rewrite of a step the user's timer ran on before (SPEC NEXT-61), with the agent's one line on what
+    # changed, or "": the page shows it as a band on the card (store.step_changes says when).
+    """
+    CREATE TABLE step_changes (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        note TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    CREATE INDEX step_changes_step ON step_changes(step_id, at);
+    """,
+    # A step's core links: up to three [{label, url}] the step is about, shown as chips above its answers. They are part
+    # of the step's text, so its versions keep them too.
+    """
+    ALTER TABLE steps ADD COLUMN core_links TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE step_versions ADD COLUMN core_links TEXT NOT NULL DEFAULT '[]';
+    """,
+    # Work that repeats, such as a scheduled review (SPEC BG-3): the sidebar lists it under Background. Every run a
+    # scheduled prompt started is such work.
+    """
+    ALTER TABLE items ADD COLUMN recurring INTEGER NOT NULL DEFAULT 0 CHECK (recurring IN (0, 1));
+    UPDATE items SET recurring = 1 WHERE key LIKE 'note:schedule-%';
+    """,
+    # A step that is useful only until a time (SPEC NEXT-60), such as a sign-in link that stops working: the time,
+    # and the time Cockpit told the step's session that it passed with the step still open.
+    """
+    ALTER TABLE steps ADD COLUMN expires_at TEXT;
+    ALTER TABLE steps ADD COLUMN expiry_told_at TEXT;
+    """,
+    # Since when a message waits, or waited before it went, for a place among the sessions that work at once
+    # (store.WORKING_LIMIT, SPEC SESSION-23). A queued message never has this and `waits_since` together.
+    """
+    ALTER TABLE messages ADD COLUMN capacity_since TEXT;
+    """,
+    # What Cockpit can be studied by (SPEC TRACK-12 to TRACK-14). `log_counts`: each kind of line the server logged at
+    # warning or above, counted per day (server_logs). `request_stats`: how each route answered whom, per day and status
+    # (request_stats). `page_presses`: each press on the user's page, when and on which task (control_uses).
+    """
+    CREATE TABLE log_counts (
+        day TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        level TEXT NOT NULL,
+        logger TEXT NOT NULL,
+        message TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        last_at TEXT NOT NULL,
+        PRIMARY KEY (day, fingerprint)
+    );
+    CREATE TABLE request_stats (
+        day TEXT NOT NULL,
+        method TEXT NOT NULL,
+        route TEXT NOT NULL,
+        status INTEGER NOT NULL,
+        caller TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        total_ms INTEGER NOT NULL,
+        max_ms INTEGER NOT NULL,
+        slow INTEGER NOT NULL,
+        PRIMARY KEY (day, method, route, status, caller)
+    );
+    CREATE TABLE page_presses (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        page TEXT NOT NULL,
+        control TEXT NOT NULL,
+        item_id INTEGER,
+        step_id INTEGER
+    );
+    CREATE INDEX page_presses_at ON page_presses(at);
+    """,
+    # A Codex thread keeps its selected speed when Cockpit reconnects to it.
+    """
+    ALTER TABLE codex_threads ADD COLUMN speed TEXT NOT NULL DEFAULT 'standard'
+        CHECK (speed IN ('standard', 'fast', 'ultrafast'));
+    """,
+    # How a session finds a picked part again (SPEC FEEDBACK-7): its tag, id and classes, a CSS path, the framed
+    # page, data and ARIA attributes, its place and size in the window and the theme; "" for feedback on no part.
+    """
+    ALTER TABLE feedback ADD COLUMN detail TEXT NOT NULL DEFAULT '';
+    """,
+    # How much processor time and memory each task and part used (resources.py, SPEC TRACK-16): ten-minute totals per
+    # session and part, the host's own readings, and the daily totals older rows fold into. Buckets are epoch seconds.
+    """
+    CREATE TABLE resource_use (
+        bucket INTEGER NOT NULL,
+        session_id TEXT NOT NULL,
+        part TEXT NOT NULL,
+        cpu_s REAL NOT NULL,
+        idle_cpu_s REAL NOT NULL,
+        mem_mb_s REAL NOT NULL,
+        idle_mem_mb_s REAL NOT NULL,
+        swap_mb_s REAL NOT NULL,
+        session_peak_mb REAL NOT NULL,
+        part_peak_mb REAL NOT NULL,
+        programs INTEGER NOT NULL,
+        PRIMARY KEY (bucket, session_id, part)
+    );
+    CREATE TABLE resource_host (
+        bucket INTEGER PRIMARY KEY,
+        sampled_s REAL NOT NULL,
+        busy_s REAL NOT NULL,
+        steal_s REAL NOT NULL,
+        load_s REAL NOT NULL,
+        avail_mb_s REAL NOT NULL,
+        swap_mb_s REAL NOT NULL,
+        cpu_wait_s REAL NOT NULL,
+        mem_wait_s REAL NOT NULL
+    );
+    CREATE TABLE resource_days (
+        day TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        part TEXT NOT NULL,
+        cpu_s REAL NOT NULL,
+        idle_cpu_s REAL NOT NULL,
+        mem_mb_s REAL NOT NULL,
+        idle_mem_mb_s REAL NOT NULL,
+        swap_mb_s REAL NOT NULL,
+        session_peak_mb REAL NOT NULL,
+        part_peak_mb REAL NOT NULL,
+        programs INTEGER NOT NULL,
+        PRIMARY KEY (day, session_id, part)
+    );
+    CREATE TABLE resource_host_days (
+        day TEXT PRIMARY KEY,
+        sampled_s REAL NOT NULL,
+        busy_s REAL NOT NULL,
+        steal_s REAL NOT NULL,
+        load_s REAL NOT NULL,
+        avail_mb_s REAL NOT NULL,
+        swap_mb_s REAL NOT NULL,
+        cpu_wait_s REAL NOT NULL,
+        mem_wait_s REAL NOT NULL
+    );
+    """,
+    # The images the user sent with a message (SPEC MSG-18), as ids of images on the message's task; the delivered
+    # text names them so the session can read them.
+    """
+    ALTER TABLE messages ADD COLUMN images TEXT NOT NULL DEFAULT '[]';
+    """,
+    # What the user's Mac records each minute (SPEC TRACK-9, activity.py): the app in front, a browser's site (host
+    # only, or NULL) and whether the user was away. Minutes past 30 days fold into daily totals, `site` '' for none.
+    # The user's own category per app or site (SPEC TRACK-11) beats the defaults in code.
+    """
+    CREATE TABLE activity_minutes (minute TEXT PRIMARY KEY, app TEXT NOT NULL, site TEXT, away INTEGER NOT NULL);
+    CREATE TABLE activity_days (
+        day TEXT NOT NULL,
+        app TEXT NOT NULL,
+        site TEXT NOT NULL,
+        away INTEGER NOT NULL,
+        minutes INTEGER NOT NULL,
+        PRIMARY KEY (day, app, site, away)
+    );
+    CREATE TABLE activity_categories (name TEXT PRIMARY KEY, category TEXT NOT NULL);
+    """,
+    # Turns that ended on an API error and Cockpit's one resend for each (SPEC SWEEP-30, error_stops.py). `outcome` is
+    # '' while the resend waits for its answer, then fixed, failed or other (a usage-limit or sign-out stop took
+    # over); a stop that followed a failed resend is kept as its repeat, which gets no message. `item_id` is the
+    # incident item a failure went on.
+    """
+    CREATE TABLE error_stops (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        account TEXT NOT NULL,
+        model TEXT NOT NULL,
+        stopped_at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        error TEXT NOT NULL,
+        message_id INTEGER REFERENCES messages(id),
+        outcome TEXT NOT NULL DEFAULT '',
+        tried TEXT NOT NULL DEFAULT '',
+        settled_at TEXT,
+        item_id INTEGER REFERENCES items(id),
+        UNIQUE (session_id, stopped_at)
+    );
+    """,
+    # Run on a step with no session starts a new one (SPEC NEXT-18): the run's session is null until the start
+    # message names it.
+    """
+    CREATE TABLE command_runs_new (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+        session_id TEXT,
+        command_text TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        exit_code INTEGER,
+        output TEXT NOT NULL DEFAULT '',
+        result_message_id INTEGER REFERENCES messages(id),
+        process_id INTEGER
+    );
+    INSERT INTO command_runs_new SELECT id, step_id, session_id, command_text, cwd, started_at, finished_at, exit_code,
+        output, result_message_id, process_id FROM command_runs;
+    DROP TABLE command_runs;
+    ALTER TABLE command_runs_new RENAME TO command_runs;
+    CREATE INDEX command_runs_step ON command_runs(step_id, id);
+    """,
+    # Empty: it keeps the numbering of the databases where this migration created a part's table, which the parts now
+    # create themselves (parts.create_tables).
+    "SELECT 1",
+    # Empty: it keeps the numbering of the databases where this migration added a part's column to items, which the
+    # part now keeps in a table of its own and removes from items (parts.create_tables).
+    "SELECT 1",
+    # A project's own checkout, where a new session for its items starts (SPEC SESSION-24), or null.
+    """
+    ALTER TABLE projects ADD COLUMN checkout TEXT;
+    """,
+    # Empty: it keeps the numbering of the databases where this migration created a part's table, which the parts now
+    # create themselves (parts.create_tables).
+    "SELECT 1",
+    # A connector sign-in Cockpit runs for the step (SPEC SESSION-25): what its card shows, as JSON, or null.
+    """
+    ALTER TABLE steps ADD COLUMN signin TEXT NOT NULL DEFAULT 'null';
+    """,
+    # The state of each pull request the open items link to (SPEC NEXT-66, github.py), as the page draws its links:
+    # `ref` is `owner/repo#number`; a merged PR is not asked again.
+    """
+    CREATE TABLE pull_states (
+        ref TEXT PRIMARY KEY,
+        state TEXT NOT NULL CHECK (state IN ('open', 'draft', 'merged', 'closed')),
+        checked_at TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
-        "usage", "skills", "anchor", "new_options", "start_options", "closes", "chosen",
+        "usage", "skills", "anchor", "new_options", "start_options", "closes", "chosen", "moved_steps", "core_links", "images",
+        "signin",
     }
 )
 
@@ -1303,8 +1635,18 @@ def now_iso_ms() -> str:
 
 
 def _private_file(path: Path) -> None:
-    """Create privately before SQLite opens the file, and tighten an existing file in place."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    """Create privately before SQLite opens the file, and tighten an existing file in place.
+
+    An existing file is tightened by path and never opened here. Closing any descriptor on the database drops every
+    lock this process holds on it (POSIX locks are per process), including those of its other open connections.
+    Another process's connection that then closes thinks it is the last one: it checkpoints and deletes the
+    write-ahead log under them, and a write is lost or SQLite reports "disk I/O error" and "malformed".
+    """
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        os.chmod(path, 0o600)
+        return
     try:
         os.fchmod(fd, 0o600)
     finally:
@@ -1317,17 +1659,28 @@ def connect(path: Path) -> sqlite3.Connection:
     Multi-statement writes use `with transaction(conn)`; no transaction is held
     across a subprocess or network call. A write that waits longer than the busy
     timeout raises `sqlite3.OperationalError` and the request fails with a 503.
+    The timeout is 30 s, so short writes still land when the host is swapping
+    under heavy load.
     FastAPI opens, uses and closes a request's connection on different
     threadpool threads (one at a time), so the same-thread check is off.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     _private_file(path)
-    conn = sqlite3.connect(path, timeout=10, isolation_level=None, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 10000")
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 30000")
+    except BaseException:
+        conn.close()
+        raise
     return conn
+
+
+def locked(exc: BaseException) -> bool:
+    """Whether `exc` is a write that waited out the busy timeout (connect)."""
+    return isinstance(exc, sqlite3.OperationalError) and str(exc) == "database is locked"
 
 
 @contextmanager
@@ -1365,14 +1718,7 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    """Run the pending migrations, each in its own transaction.
-
-    Foreign keys are off while they run, because a migration that rebuilds a
-    table drops it, and with foreign keys on that drop cascades into the tables
-    that reference it. `PRAGMA foreign_keys` has no effect inside a transaction,
-    so it is switched around the migrations, and `PRAGMA foreign_key_check`
-    stands in for it before each commit.
-    """
+    """Run the pending migrations, then create the tables of this install's parts that are missing."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     applied = set()
     if CODEX_AHEAD <= version < CODEX_MIGRATION and _has_table(conn, "codex_threads"):
@@ -1380,8 +1726,21 @@ def migrate(conn: sqlite3.Connection) -> None:
         if not _has_table(conn, "item_finishes"):
             version = CODEX_AHEAD - 1
     pending = list(enumerate(MIGRATIONS[version:], start=version + 1))
-    if not pending:
-        return
+    if pending:
+        _run(conn, pending, applied)
+    # The tables of this install's parts, after Cockpit's own, which they may refer to.
+    parts.create_tables(conn)
+
+
+def _run(conn: sqlite3.Connection, pending: list[tuple[int, str]], applied: set[int]) -> None:
+    """Run the `pending` migrations by number, each in its own transaction, those in `applied` as no-ops.
+
+    Foreign keys are off while they run, because a migration that rebuilds a
+    table drops it, and with foreign keys on that drop cascades into the tables
+    that reference it. `PRAGMA foreign_keys` has no effect inside a transaction,
+    so it is switched around the migrations, and `PRAGMA foreign_key_check`
+    stands in for it before each commit.
+    """
     conn.execute("PRAGMA foreign_keys = OFF")
     try:
         for number, script in pending:
@@ -1407,15 +1766,41 @@ def migrate(conn: sqlite3.Connection) -> None:
 def row(record: sqlite3.Row | None) -> dict[str, Any] | None:
     if record is None:
         return None
-    result = dict(record)
-    for column in JSON_COLUMNS & result.keys():
-        if result[column] is not None:
-            result[column] = json.loads(result[column])
+    columns = record.keys()
+    # Named SQLite row lookups scan its columns. Copy by position when the names are distinct; duplicate names
+    # retain SQLite's first-column lookup, including its case-insensitive ASCII matching.
+    result = dict(zip(columns, record)) if len({name.lower() for name in columns}) == len(columns) else dict(record)
+    return _decoded_row(result, JSON_COLUMNS & result.keys())
+
+
+def _decoded_row(result: dict[str, Any], columns: frozenset[str]) -> dict[str, Any]:
+    for column in columns:
+        value = result[column]
+        if value is None:
+            continue
+        if value == "[]":
+            result[column] = []
+        elif value == "null":
+            result[column] = None
+        else:
+            result[column] = json.loads(value)
     return result
 
 
-def rows(records: list[sqlite3.Row]) -> list[dict[str, Any]]:
-    return [row(record) for record in records]  # ty: ignore[invalid-return-type]
+def rows(records: Iterable[sqlite3.Row]) -> list[dict[str, Any]]:
+    result = []
+    columns: list[str] | None = None
+    distinct = False
+    json_columns: frozenset[str] = frozenset()
+    for record in records:
+        if columns is None:
+            columns = record.keys()
+            distinct = len({name.lower() for name in columns}) == len(columns)
+            json_columns = JSON_COLUMNS.intersection(columns)
+        values = (_decoded_row(dict(zip(columns, record)), json_columns) if distinct and record.keys() == columns
+                  else _decoded_row(dict(record), JSON_COLUMNS.intersection(record.keys())))
+        result.append(values)
+    return result
 
 
 def kv_get(conn: sqlite3.Connection, key: str) -> Any:

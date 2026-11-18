@@ -14,7 +14,7 @@ from tests.conftest import COOKIE_KEY, EMAIL, ORIGIN, TOKEN, World
 GOOD_CLAIMS = {
     "iss": "https://accounts.google.com",
     "aud": "client-id",
-    "exp": time.time() + 600,
+    "exp": 4102444800,  # 2100-01-01, so the token outlives any test run
     "email_verified": True,
     "hd": "example.com",
     "email": "sam@example.com",

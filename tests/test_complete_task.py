@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from cockpit import db, delivery, store
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 from tests.test_api import run_sql
-from tests.test_delivery import live, message, stops_and_resumes
+from tests.test_delivery import add_gif, live, message, stops_and_resumes
 from tests.test_session_archive import _archives, _due, _turn_over
 
 LOOK_AGAIN = "2026-02-05T00:00:00Z"
@@ -35,6 +35,15 @@ def _item(world: World) -> int:
 def _step(world: World, need: str, answers: list[Any]) -> dict[str, Any]:
     body = {"item_key": ITEM, "need": need, "ask": "Is the reply out?", "answers": answers}
     response = _agent(world).post("/api/steps", json=body, headers=world.agent())
+    assert response.status_code == 200, response.text
+    return response.json()["step"]
+
+
+def _user_step(world: World, need: str, answers: list[Any]) -> dict[str, Any]:
+    """A second ordinary step on the item. An agent's new ask on an item with an open card is refused (SPEC NEXT-55),
+    so the user's own put, which that rule leaves alone, gives the item more than one step to finish and undo."""
+    body = {"item_key": ITEM, "need": need, "ask": "Is the reply out?", "answers": answers}
+    response = world.client.post("/api/steps", json=body, headers=world.user())
     assert response.status_code == 200, response.text
     return response.json()["step"]
 
@@ -90,7 +99,6 @@ def test_an_item_keeps_when_it_last_moved_to_stage_done(world: World) -> None:
     assert _item_state(world, item_id)["done_at"] > old
     put(world.client, world.user(), "review")
     set_done_at()
-    step = _step(world, "reply:2", [CLOSING])
     assert _finish(world, item_id, step["id"], "complete", None, "done").status_code == 200
     assert _item_state(world, item_id)["done_at"] > old
 
@@ -106,7 +114,7 @@ def test_a_closing_answer_completes_the_item_and_tells_the_session(world: World,
     stops_and_resumes(world, live("done", "idle"), monkeypatch)
     item_id = _item(world)
     step = _step(world, "reply", ["Not yet", CLOSING])
-    other = _step(world, "merge", ["Merge it"])
+    other = _user_step(world, "merge", ["Merge it"])
     response = _finish(world, item_id, step["id"], "complete", CLOSING["text"], "")
     assert response.status_code == 200, response.text
     finished = response.json()
@@ -191,6 +199,8 @@ def test_finishing_ends_the_running_timer(world: World) -> None:
             conn.close()
         assert span["ended_at"] is not None and span["ended_by"] == ended_by
         assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
+        # Undo gives the step back; the agent withdraws it so the next round's step is the task's one card.
+        assert _agent(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
 
 
 def test_closing_in_all_work_ends_the_running_timer(world: World) -> None:
@@ -220,6 +230,23 @@ def test_task_done_with_a_last_message_completes_the_item_and_tells_the_session(
     assert (sent["author"], sent["text"], sent["completes"], sent["state"]) == ("user", "Thanks, also warn Alex", 1, "queued")
     [archive] = _archives(world)
     assert archive["message_id"] == sent["id"]
+
+
+def test_task_done_carries_the_reply_boxs_images_with_its_last_message(world: World, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    image = add_gif(world, item_id)
+    body = {"step_id": step["id"], "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
+    post = lambda **fields: world.client.post(f"/api/items/{item_id}/finish", json=body | fields, headers=world.user())
+    # Images go with a last message (SPEC MSG-18): with no words, or with a closing answer, the finish is refused.
+    alone = post(note="", images=[image])
+    assert alone.status_code == 400 and "images go with a last message" in alone.text, alone.text
+    assert _item_state(world, item_id)["stage"] == "review"
+    finished = post(note="Like this one", images=[image])
+    assert finished.status_code == 200, finished.text
+    sent = message(world, finished.json()["message"]["id"])
+    assert (sent["text"], sent["images"], sent["completes"]) == ("Like this one", [image], 1)
 
 
 def test_a_later_message_keeps_the_last_message_of_task_done(world: World, monkeypatch) -> None:
@@ -252,6 +279,26 @@ def test_only_a_closing_answer_of_the_step_completes_from_its_text(world: World)
     assert _finish(world, item_id, step["id"], "complete", "Not yet", "").status_code == 400
     assert _finish(world, item_id, step["id"], "complete", "Something else", "").status_code == 400
     assert agent_cannot_finish(world, item_id, step["id"])
+
+
+def test_a_closing_answer_completes_a_task_with_no_session(world: World) -> None:
+    # A to-do's step with no session behind it still closes from its closing answer; a typed last message has nobody
+    # to read it, so Cockpit refuses that and the page gives the words back.
+    body = {"key": "note:no-session", "title": "Go through sessions", "todo": True}
+    item_id = _agent(world).put("/api/items", json=body, headers=world.agent()).json()["id"]
+    put = {"item_key": "note:no-session", "need": "define", "ask": "still needed?", "answers": [CLOSING]}
+    step = _agent(world).post("/api/steps", json=put, headers=world.agent()).json()["step"]
+
+    def finish(answer: str | None, note: str):
+        body = {"step_id": step["id"], "how": "complete", "answer": answer, "note": note, "reason": "", "session_id": None}
+        return world.client.post(f"/api/items/{item_id}/finish", json=body, headers=world.user())
+
+    assert finish(None, "words for nobody").status_code == 400
+    response = finish(CLOSING["text"], "")
+    assert response.status_code == 200, response.text
+    assert response.json()["message"] is None
+    assert _item_state(world, item_id)["stage"] == "done"
+    assert _step_state(world, step["id"])["status"] == "done"
 
 
 def test_a_finish_reaches_only_the_session_the_page_showed(world: World) -> None:
@@ -353,8 +400,8 @@ def test_the_migration_turns_stored_answers_into_buttons(world: World) -> None:
 def test_undo_gives_back_places_withdrawals_and_hand_offs(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "reply", [CLOSING])
-    withdrawn = _step(world, "decide", [])
-    handed = _step(world, "merge", ["Merge it"])
+    withdrawn = _user_step(world, "decide", [])
+    handed = _user_step(world, "merge", ["Merge it"])
     others = []
     for n in range(3):
         body = {"key": f"note:other-{n}", "title": f"Other {n}"}
@@ -406,7 +453,7 @@ def test_undo_gives_every_step_its_place_however_their_times_fall(world: World) 
     # step restored, and lost its own
     item_id = _item(world)
     first = _step(world, "reply", [])
-    second = _step(world, "decide", [])
+    second = _user_step(world, "decide", [])
     others = []
     for n in range(4):
         body = {"key": f"note:other-{n}", "title": f"Other {n}"}
@@ -473,7 +520,6 @@ def test_the_state_counts_the_items_the_user_closed_in_the_last_day(world: World
     # edit of `archived` restored the item.
     world.client.patch(f"/api/items/{item_id}", json={"archived": True}, headers=world.user())
     world.client.patch(f"/api/items/{item_id}", json={"archived": False}, headers=world.user())
-    step = _step(world, "again", [])
     assert _finish(world, item_id, step["id"], "close", None, "not needed").status_code == 200
     assert closed() == {"finished": [item_id], "archived": [], "count": 1}
     assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200

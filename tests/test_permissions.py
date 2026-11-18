@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -126,6 +127,60 @@ def test_only_user_changes_rules(world: World) -> None:
         response = agent_client(world).post(path, json={"list": "allow", "rule": "Bash(gh pr view *)"}, headers=world.agent())
         assert response.status_code == 403
     assert settings_of(world)["permissions"]["allow"] == ["Bash(gh pr view *)"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["gh", "api", "--method=POST", "repos/o/r/issues/1/comments", "--raw-field=body=hi"],
+        ["gh", "api", "-XPOST", "repos/o/r/issues/1/comments"],
+        ["gh", "api", "repos/o/r/issues/1/comments", "-fbody=hi"],
+        ["gh", "api", "-ifbody=hi", "repos/o/r/issues/1/comments"],
+        ["gh", "api", "-iXPOST", "repos/o/r/issues/1/comments"],
+        ["gh", "api", "repos/o/r/issues/1/comments", "--field=body=hi"],
+        ["gh", "api", "repos/o/r/issues/1/comments", "--input=body.json"],
+        ["sort", "-o", "/home/sam/x.txt", "a.txt"],
+        ["sort", "-uo", "a.txt", "a.txt"],
+        ["sort", "--output=/home/sam/x.txt", "a.txt"],
+        ["date", "-s", "2020-01-01"],
+        ["date", "--set=2020-01-01"],
+        ["find", ".", "-fprintf", "/home/sam/out.txt", "%p"],
+        ["find", ".", "-fprint0", "/home/sam/out.txt"],
+        ["find", ".", "-fls", "/home/sam/out.txt"],
+    ],
+)
+def test_a_command_that_writes_is_no_read(words: list[str]) -> None:
+    assert not permissions._reads(words)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["gh", "api", "repos/o/r/pulls", "--jq", ".[].title"],
+        ["gh", "api", "-i", "repos/o/r/pulls", "-q.[].files"],
+        ["gh", "api", "-i=f", "repos/o/r/pulls"],
+        ["sort", "-u", "a.txt"],
+        ["date", "-Iseconds"],
+        ["date", "+%s"],
+        ["find", ".", "-name", "*.py", "-print0"],
+    ],
+)
+def test_a_command_that_only_reads_is_a_read(words: list[str]) -> None:
+    assert permissions._reads(words)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd '/home/sam/dev/my app' && uv run pytest -q",
+        'cd "$HOME/dev/my app"; uv run pytest -q',
+        "cd -- /home/sam/dev/my\\ app && uv run pytest -q",
+        "cd && cd '/home/sam/dev/my app' && uv run pytest -q",
+    ],
+)
+def test_a_quoted_cd_names_the_whole_folder(command: str) -> None:
+    sentence = "Sessions may change, build, test, commit and push code in ~/dev/my app and its worktrees, on their own branches."
+    assert permissions.suggest_sentences("Bash", {"command": command}, "/home/sam/dev", Path("/home/sam")) == [sentence]
 
 
 def test_rule_changes_are_recorded_and_leave_the_sweeper_asleep(world: World) -> None:

@@ -6,6 +6,7 @@ const ACCOUNT_KEY = "cockpit-emergency-account";
 const AGENT_KEY = "cockpit-emergency-agent";
 const MODEL_KEY = "cockpit-emergency-model";
 const EFFORT_KEY = "cockpit-emergency-effort";
+const SPEED_KEY = "cockpit-emergency-speed";
 const FAST_MS = 2000;
 const SLOW_MS = 15000;
 // How long a read and an action wait for Cockpit: Stop and Close wait up to 3 s for a turn to end.
@@ -17,6 +18,7 @@ const accountsBox = document.getElementById("accounts");
 const agentsBox = document.getElementById("agents");
 const modelBox = document.getElementById("model");
 const effortBox = document.getElementById("effort");
+const speedBox = document.getElementById("speed");
 const effortBarsBox = document.getElementById("effort-bars");
 const form = document.getElementById("compose");
 const textBox = document.getElementById("text");
@@ -125,6 +127,10 @@ function renderPicks(view) {
   };
   fill(modelBox, offered.models.map((model, at) => [model.name, `${model.label}${at === 0 ? " (default)" : ""}`]), MODEL_KEY, offered.models[0].name);
   fill(effortBox, offered.efforts.map((effort) => [effort, `${effort}${effort === offered.effort ? " (default)" : ""}`]), EFFORT_KEY, offered.effort);
+  const model = offered.models.find((each) => each.name === modelBox.value);
+  const speeds = model.speeds || [];
+  document.getElementById("speed-pick").hidden = speeds.length === 0;
+  fill(speedBox, speeds.map((each) => [each.name, `${each.label} (${each.hint})`]), SPEED_KEY, "standard");
   drawEffortBars();
   accountsBox.hidden = agent !== "claude";
   return agent;
@@ -164,6 +170,7 @@ function renderTurns(view) {
   for (const turn of view.turns) {
     const box = element("article", "turn");
     const ran = [turn.model && `${turn.model}${turn.effort ? ` at ${turn.effort} effort` : ""}`,
+      turn.speed && turn.speed !== "standard" && `${turn.speed} speed`,
       turn.account && `on the ${turn.account} account`].filter(Boolean).join(", ");
     box.append(element("p", "who", `You${ran ? `, ${ran}` : ""}, ${turn.at.slice(0, 16).replace("T", " ")} UTC`));
     box.append(element("p", "you", turn.text));
@@ -283,7 +290,7 @@ form.addEventListener("submit", async (event) => {
   if (!text || (provider === "claude" && !account)) return;
   sendButton.disabled = true;
   // The session as the page shows it: should it have changed since, the message waits in the box.
-  const body = { ...seen, text, provider, account, model: modelBox.value, effort: effortBox.value };
+  const body = { ...seen, text, provider, account, model: modelBox.value, effort: effortBox.value, speed: speedBox.value || "standard" };
   if (await act("POST", "/api/emergency/send", body, "Sending…")) {
     // Only the message sent: anything written while it went stays.
     if (textBox.value.trim() === text) textBox.value = "";
@@ -297,7 +304,8 @@ textBox.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) form.requestSubmit();
 });
 
-modelBox.addEventListener("change", () => remember(`${MODEL_KEY}-${modelBox.dataset.agent}`, modelBox.value));
+modelBox.addEventListener("change", () => { remember(`${MODEL_KEY}-${modelBox.dataset.agent}`, modelBox.value); renderPicks(lastView); });
+speedBox.addEventListener("change", () => remember(`${SPEED_KEY}-${speedBox.dataset.agent}`, speedBox.value));
 effortBox.addEventListener("change", () => { remember(`${EFFORT_KEY}-${effortBox.dataset.agent}`, effortBox.value); drawEffortBars(); });
 
 stopButton.addEventListener("click",() => act("POST", "/api/emergency/stop", seen, "Stopping…"));

@@ -422,6 +422,44 @@ def test_the_transcript_before_a_call_ends_with_it_and_starts_with_the_instructi
     assert sessions.transcript_before(SESSION_A, "toolu_missing", 10_000) is None
 
 
+def test_a_dialogs_explanation_reads_the_transcript_up_to_when_the_dialog_came(transcripts: Path) -> None:
+    # The session writes a dialog's call only once the dialog is answered (PERM-3).
+    session_transcript(transcripts)
+    parts = sessions.transcript_until(SESSION_A, "2026-01-15T10:25:00Z", 10_000)
+    assert [(part["at"], part["kind"]) for part in parts] == [
+        ("2026-01-15T10:00:00Z", "instruction"),
+        ("2026-01-15T10:10:00Z", "says"),
+        ("2026-01-15T10:10:00Z", "call"),
+        ("2026-01-15T10:20:00Z", "result"),
+    ]
+    assert sessions.transcript_until(SESSION_A, "2026-01-15T09:00:00Z", 10_000) is None
+    dialog = {
+        "kind": "asked", "session_id": SESSION_A, "tool_use_id": "", "created_at": "2026-01-15T10:25:00Z",
+        "tool_name": "Bash", "tool_input": {"command": "rm -r build"}, "cwd": "/home/sam/dev/app",
+    }
+    text = explain._transcript(dialog)
+    assert text.startswith("# The session's transcript up to the dialog, oldest first")
+    assert PREVIEW_OUTPUT in text and "git commit -m done" not in text
+    # A refusal whose call is missing leaves the section out.
+    assert explain._transcript(dialog | {"kind": "denied", "tool_use_id": "toolu_missing"}) == ""
+
+
+def test_a_dialog_to_enter_a_repository_itself_says_why_cockpit_left_it(tmp_path: Path) -> None:
+    checkouts = tmp_path / "dev"
+    (checkouts / "app" / ".git").mkdir(parents=True)
+    (checkouts / "app" / ".claude" / "worktrees" / "fix").mkdir(parents=True)
+    dialog = {"kind": "asked", "tool_name": "EnterWorktree", "cwd": str(checkouts)}
+    note = explain._worktree(dialog | {"tool_input": {"path": str(checkouts / "app")}}, tmp_path)
+    assert note.startswith("# Why Cockpit did not answer the dialog itself")
+    assert "~/dev/app is the repository's main folder, not one of its worktrees" in note
+    assert "~/dev/elsewhere is not such a worktree" in explain._worktree(
+        dialog | {"tool_input": {"path": "elsewhere"}}, tmp_path
+    )
+    # A worktree of a repository is entered without a dialog (permissions.own_worktree), and other calls get no note.
+    assert explain._worktree(dialog | {"tool_input": {"path": "app/.claude/worktrees/fix"}}, tmp_path) == ""
+    assert explain._worktree(dialog | {"tool_name": "Bash", "tool_input": {"command": "ls"}}, tmp_path) == ""
+
+
 def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions(
     world: World, transcripts: Path, tmp_path: Path
 ) -> None:
@@ -900,3 +938,102 @@ def test_unreadable_global_instructions_still_raise(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "read_text", read)
     with pytest.raises(PermissionError, match="cannot read"):
         explain._global_instructions(tmp_path)
+
+
+
+LIMIT_ANSWER = {
+    "type": "result", "subtype": "success", "is_error": True, "num_turns": 1, "api_error_status": 429,
+    "api_error_origin": "first_party", "api_error": "usage_limit_reached",
+    "result": "You've hit your weekly limit · resets 7am (America/New_York)",
+}
+
+
+def test_a_run_refused_at_the_limit_says_when_the_limit_ends(monkeypatch, tmp_path: Path) -> None:
+    """A run refused at the usage limit raises Limited with the time the limit ends, so explanations pause until then."""
+    monkeypatch.setattr(explain, "WORK_DIR", tmp_path / "explain")
+    monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps(LIMIT_ANSWER), returncode=1))
+    before = datetime.now(UTC)
+    with pytest.raises(explain.Limited, match="usage_limit_reached") as refused:
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
+    assert refused.value.plain == "the work Claude account is at its usage limit"
+    assert refused.value.resets is not None and before < refused.value.resets <= before + timedelta(days=1)
+
+
+def test_every_account_at_its_limit_ends_when_the_first_has_room(monkeypatch) -> None:
+    ends: dict[str, datetime | None] = {"personal": NOW + timedelta(hours=5), "work": NOW + timedelta(hours=2)}
+
+    def limited(account: config.Account, text: str) -> dict[str, str]:
+        raise explain.Limited(f"the {account.name} Claude account is at its usage limit", "raw", ends[account.name])
+
+    monkeypatch.setattr(explain, "ask_claude", limited)
+    with pytest.raises(explain.Limited) as refused:
+        explain.ask_accounts([config.ACCOUNTS[0], config.ACCOUNTS[1]], "the material")
+    assert refused.value.resets == NOW + timedelta(hours=2)
+    # A limit that names no end leaves the end unknown.
+    ends["work"] = None
+    with pytest.raises(explain.Limited) as refused:
+        explain.ask_accounts([config.ACCOUNTS[0], config.ACCOUNTS[1]], "the material")
+    assert refused.value.resets is None
+
+    # With one account failing another way, the calls are not held for a limit.
+    def mixed(account: config.Account, text: str) -> dict[str, str]:
+        if account.name == "work":
+            raise explain.ExplainError("the work Claude account is signed out", "raw")
+        return limited(account, text)
+
+    monkeypatch.setattr(explain, "ask_claude", mixed)
+    with pytest.raises(explain.ExplainError) as failed:
+        explain.ask_accounts([config.ACCOUNTS[0], config.ACCOUNTS[1]], "the material")
+    assert not isinstance(failed.value, explain.Limited)
+
+
+def test_a_limit_pauses_every_explanation_until_it_ends(world: World, transcripts: Path, tmp_path: Path, caplog) -> None:
+    session_transcript(transcripts)
+    request = report_refusal(world)
+    start = soon()
+    ends = start + timedelta(hours=3)
+    asked: list[str] = []
+
+    def at_limit(text: str) -> dict[str, str]:
+        asked.append(text)
+        raise explain.Limited("the work Claude account is at its usage limit", "work: usage_limit_reached: ...", ends)
+
+    def answer(text: str) -> dict[str, str]:
+        asked.append(text)
+        return ANSWER
+
+    def one(ask, now: datetime) -> int | None:
+        conn = db.connect(world.db_path)
+        try:
+            return explain.explain_next(conn, tmp_path, world.claude_settings, ask, now, {})
+        finally:
+            conn.close()
+
+    caplog.set_level("INFO", logger=explain.log.name)
+    explained, paused = explain.explain_unless_paused(lambda now: one(at_limit, now), None, lambda: start)
+    assert (explained, paused) == (None, ends)
+    assert state(world)["permission_requests"][0]["explanation"] == {
+        "error": "No explanation yet: the work Claude account is at its usage limit. Cockpit tries again when the limit ends.",
+        "failed_at": stamp(start),
+    }
+    # While the limit lasts, no explanation runs and nothing more is logged.
+    later = start + timedelta(hours=1)
+    assert explain.explain_unless_paused(lambda now: one(answer, now), paused, lambda: later) == (None, ends)
+    assert len(asked) == 1
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert "explanations pause until" in caplog.records[0].getMessage()
+    # Once it ends, explanations resume on their own.
+    assert explain.explain_unless_paused(lambda now: one(answer, now), paused, lambda: ends) == (request["id"], None)
+    assert state(world)["permission_requests"][0]["explanation"] == ANSWER | {"count": 1}
+    assert [r.levelname for r in caplog.records] == ["WARNING", "INFO"]
+
+
+def test_a_limit_that_names_no_end_pauses_explanations_for_the_retry_time_from_the_refusal() -> None:
+    clock = iter([NOW, NOW + timedelta(minutes=4)])
+
+    def refused(now: datetime) -> int | None:
+        raise explain.Limited("the work Claude account is at its usage limit", "raw", None)
+
+    assert explain.explain_unless_paused(refused, None, lambda: next(clock)) == (
+        None, NOW + timedelta(minutes=4 + explain.RETRY_MINUTES),
+    )

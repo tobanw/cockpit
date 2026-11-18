@@ -2,38 +2,50 @@
 
 from __future__ import annotations
 
-import atexit
 import logging
+import signal
+import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import uvicorn
+from fastapi import FastAPI
 
 from cockpit import (
     accounts,
+    activity,
     auth,
     briefing,
     codex,
     codex_agent,
     codex_login,
+    codex_worker,
     commands,
     config,
     db,
     delivery,
+    error_stops,
     explain,
     github,
     history,
     limits,
     logins,
     moves,
+    parts,
+    patterns,
     permissions,
     projects,
     questions,
     removals,
+    request_stats,
     resets,
+    resources,
+    schedules,
+    server_logs,
     sessions,
     sidechat,
     spend,
@@ -43,12 +55,14 @@ from cockpit import (
     updates,
     wakes,
 )
-from cockpit.app import Settings, create_app
+from cockpit.app import HidePublicLinks, Settings, create_app
 from cockpit.config import user_name
 
 log = logging.getLogger(__name__)
 
 BACKUP_INTERVAL_SECONDS = 24 * 60 * 60
+ACTIVITY_FOLD_SECONDS = 60 * 60
+REQUEST_LIMIT = 128
 
 
 def backup_once() -> None:
@@ -74,6 +88,64 @@ def backup_forever() -> None:
         time.sleep(BACKUP_INTERVAL_SECONDS)
 
 
+def fold_activity_forever() -> None:
+    """The Mac's minutes past their 30 days become day totals even when no Mac sends (SPEC TRACK-9)."""
+    while True:
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                with db.transaction(conn):
+                    activity.fold(conn, datetime.now(UTC), config.setup().timezone)
+            finally:
+                conn.close()
+        except Exception:
+            log.exception("folding the Mac's old minutes into day totals failed")
+        time.sleep(ACTIVITY_FOLD_SECONDS)
+
+
+def flush_requests(recorder: request_stats.Recorder) -> None:
+    conn = db.connect(config.DB_PATH)
+    try:
+        recorder.flush(conn, datetime.now(UTC))
+    finally:
+        conn.close()
+
+
+def flush_requests_forever(recorder: request_stats.Recorder) -> None:
+    while True:
+        time.sleep(request_stats.FLUSH_SECONDS)
+        try:
+            flush_requests(recorder)
+        except Exception:
+            log.exception("writing the request counts failed")
+
+
+class StopNoting(uvicorn.Server):
+    """Uvicorn's server, noting on the app and the log capture when a stop began: a page error from the time it stops
+    is the restart's."""
+
+    def __init__(self, config: uvicorn.Config, app: FastAPI, capture: server_logs.Capture) -> None:
+        super().__init__(config)
+        self.app = app
+        self.capture = capture
+
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        if self.app.state.stopping_at is None:
+            self.app.state.stopping_at = datetime.now(UTC)
+            self.capture.stopping_at = self.app.state.stopping_at
+        super().handle_exit(sig, frame)
+
+
+def record_start(version: str, started_at: str) -> None:
+    conn = db.connect(config.DB_PATH)
+    try:
+        with db.transaction(conn):
+            patterns.record(conn, "server.started", "cockpit", None, None, None,
+                            {"version": version, "started_at": started_at})
+    finally:
+        conn.close()
+
+
 def finish_withdrawals() -> None:
     """Close the withdrawals that waited while the user worked on a call's card."""
     conn = db.connect(config.DB_PATH)
@@ -87,12 +159,10 @@ def finish_withdrawals() -> None:
 
 
 def launch_briefing_once(deliverer: delivery.Deliverer) -> None:
-    """Ask the briefing session for the morning briefing when it is due (briefing.py)."""
+    """Start a session on the day's briefing task when the briefing is due (briefing.py)."""
     conn = db.connect(config.DB_PATH)
     try:
-        message_id = briefing.launch_once(
-            conn, config.setup(), lambda session_id: deliverer.lookup(session_id) is not None, datetime.now(UTC)
-        )
+        message_id = briefing.launch_once(conn, config.setup(), datetime.now(UTC))
     finally:
         conn.close()
     if message_id is not None:
@@ -114,17 +184,30 @@ def launch_projects_tidy_once(deliverer: delivery.Deliverer) -> None:
         deliverer.start(f"send-{message_id}", deliverer.send, message_id)
 
 
-def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
+def cut_short(what: str, exc: Exception) -> bool:
+    """Whether a loaded host cut a part of a background poll short, logged as a warning; the next poll tries again.
+    It does so in two ways, each told elsewhere: a session lookup whose `claude agents` listing timed out
+    (list_sessions logged that), and a write that waited out the busy timeout (requests then fail with a 503 that
+    is logged). The caller logs anything else as an error."""
+    if isinstance(exc, sessions.LookupFailed) or db.locked(exc):
+        log.warning("%s stopped short: %s; the next poll tries again", what, exc)
+        return True
+    return False
+
+
+def wake_sweeper_forever(
+    deliverer: delivery.Deliverer, session_cache: sessions.SessionCache, spend_index: spend.SpendIndex
+) -> None:
     """Every poll: close held permission withdrawals; ask for the morning briefing when it
     is due (briefing.py); put each session's question to
-    The user as a step and close the ones answered (questions.py); tell the sessions Claude's usage limit
+    the user as a step and close the ones answered (questions.py); tell the sessions Claude's usage limit
     stopped to continue once usage is back (limits.py), and the ones a sign-out stopped once their account is
     signed in again, the sweeper with a full sweep (logins.py); send the
     messages of the user's that waited for a session's turn to end (delivery.waiting_due) and the hand-offs
     whose wait for Take back reached its limit (delivery.take_back_due); stop the sessions
-    The user archived once their turn on Cockpit's message is over (delivery.archives_due); take the finished
+    the user archived once their turn on Cockpit's message is over (delivery.archives_due); take the finished
     sessions whose items are all closed off `claude agents` (removals.due); fill free places in
-    The user's queue; then stop sweeps when the user has been away long enough (with a last check),
+    the user's queue; then stop sweeps when the user has been away long enough (with a last check),
     else wake the sweeper if it is due, else have it check the top of the queue if that is due.
 
     Writes fill the queue themselves; the poll covers startup and a ready-next
@@ -174,14 +257,26 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     # A move is recommended only to an account that is not signed out (accounts.usable).
                     destinations = accounts.usable(accounts.in_use(config.ACCOUNTS, []), datetime.now(UTC))
                     moves.sync(conn, claude_sure, destinations, readings, datetime.now(UTC))
-                to_send += limits.sync(conn, claude_sure, readings, datetime.now(UTC), config.setup().checkouts)
+                to_send += limits.sync(conn, sure, readings, datetime.now(UTC), config.setup().checkouts)
                 lost_ids, swept = logins.sync(
-                    conn, claude_sure, sweeper.sweeper_session(conn), datetime.now(UTC), config.setup().checkouts
+                    conn, claude_sure, store.sweeper_session(conn), datetime.now(UTC), config.setup().checkouts
                 )
                 to_send += lost_ids
+                try:
+                    # Before the resends' outcomes are judged, so a resend that got through counts as sent.
+                    store.confirm_uncertain(conn, datetime.now(UTC))
+                except Exception as exc:
+                    if not cut_short("checking uncertain deliveries in their sessions' transcripts", exc):
+                        log.exception("checking uncertain deliveries in their sessions' transcripts failed")
+                try:
+                    to_send += error_stops.sync(conn, claude_sure, datetime.now(UTC), config.setup().checkouts)
+                except Exception as exc:
+                    if not cut_short("resending to sessions stopped on an API error", exc):
+                        log.exception("resending to sessions stopped on an API error failed")
                 sidechat.expire(conn, datetime.now(UTC))
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
+                    to_send += deliverer.places_due(conn)
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
                     to_move = moves.waits_due(listed, config.DB_PATH)
                     busy = removals.busy(config.ACCOUNTS, listed)
@@ -196,17 +291,21 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 store.release_held(conn)
                 with db.transaction(conn):
                     store.fill_queue(conn, datetime.now(UTC))
+                to_send += store.tell_expired(conn, config.setup().checkouts, datetime.now(UTC))
                 # Only on full listings: a failed account's sessions are its last good list, which may show work stopped.
                 if not failed:
                     try:
-                        board = store.page_state(conn, "cockpit", listed, [], config.setup().checkouts)["items"]
+                        board = store.page_state(conn, "cockpit", listed, [], config.setup().checkouts, set())["items"]
                         sweeper.note_stalls(conn, board)
                         to_send += sweeper.stall_wakes(conn, board, config.setup().checkouts, datetime.now(UTC))
-                    except Exception:
-                        log.exception("noting stalled work failed")
+                    except Exception as exc:
+                        if not cut_short("noting stalled work", exc):
+                            log.exception("noting stalled work failed")
 
-                def exists(session_id: str) -> bool:
+                def found(session_id: str) -> bool:
                     return deliverer.lookup(session_id) is not None
+
+                exists = sweeper.resumable(conn, found, spend_index.latest_model)
 
                 # On its own: a failed lookup here must not keep the messages queued above from going out.
                 try:
@@ -232,8 +331,9 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     if message_id is None:
                         message_id = sweeper.fill_once(conn, config.setup().checkouts, exists)
                         purpose = f"a quick sweep for work while {user_name()}'s queue is about to run dry"
-                except Exception:
-                    log.exception("starting a sweep failed")
+                except Exception as exc:
+                    if not cut_short("starting a sweep", exc):
+                        log.exception("starting a sweep failed")
                     message_id = None
             finally:
                 conn.close()
@@ -255,12 +355,18 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)
-        except Exception:
-            log.exception("waking the sweeper failed")
+        except Exception as exc:
+            if not cut_short("waking the sweeper", exc):
+                log.exception("waking the sweeper failed")
         time.sleep(sweeper.WAKE_POLL_SECONDS)
 
 
 def signed_in() -> list[tuple[config.Account, str]]:
+    """Each Claude account in use with the address it is signed in with, for the check of their usage and banked
+    resets (resets.refresh_forever). None while the sign-ins go unused (accounts.sign_ins_unused), so that check asks
+    Anthropic nothing."""
+    if accounts.sign_ins_unused():
+        return []
     return [(account, address) for account in accounts.in_use(config.ACCOUNTS, []) if (address := accounts.email(account))]
 
 
@@ -360,8 +466,10 @@ def check_codex_forever(index: codex.CodexIndex, command: str) -> None:
 
 
 def check_pulls_forever() -> None:
-    """Ask GitHub who opened each open item's PR, at startup and every github.CHECK_SECONDS (SPEC VIEW-5)."""
+    """Ask GitHub who opened each open item's PR (SPEC VIEW-5) and the state of each PR the open items link to
+    (SPEC NEXT-66), at startup and every github.CHECK_SECONDS."""
     failed: dict[str, datetime] = {}
+    failed_states: dict[str, datetime] = {}
     while True:
         try:
             conn = db.connect(config.DB_PATH)
@@ -373,7 +481,41 @@ def check_pulls_forever() -> None:
                 log.info("recorded who opened %s", ", ".join(recorded))
         except Exception:
             log.exception("asking GitHub who opened the open items' PRs failed")
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                changed = github.check_states(
+                    conn, github.ask_states, store.linked_pulls(conn), failed_states, datetime.now(UTC)
+                )
+            finally:
+                conn.close()
+            if changed:
+                log.info("recorded the state of %s", ", ".join(changed))
+        except Exception:
+            log.exception("asking GitHub the state of the linked PRs failed")
         time.sleep(github.CHECK_SECONDS)
+
+
+def check_schedules_forever(deliverer: delivery.Deliverer) -> None:
+    """Every schedules.CHECK_SECONDS, start the scheduled prompts whose time came (SPEC BG-14)."""
+    while True:
+        sent: list[int] = []
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                setup = config.setup()
+                sent = schedules.check_once(conn, setup.checkouts, datetime.now(UTC), setup.timezone)
+            finally:
+                conn.close()
+        except Exception:
+            log.exception("checking the scheduled prompts failed")
+        for message_id in sent:
+            log.info("started a scheduled prompt, with message %s", message_id)
+            try:
+                deliverer.start(f"send-{message_id}", deliverer.send, message_id)
+            except Exception:
+                log.exception("starting the delivery of message %s failed", message_id)
+        time.sleep(schedules.CHECK_SECONDS)
 
 
 def check_wakes_forever(deliverer: delivery.Deliverer) -> None:
@@ -399,16 +541,21 @@ def check_wakes_forever(deliverer: delivery.Deliverer) -> None:
 
 
 def explain_forever(session_cache: codex_agent.ProviderSessions) -> None:
-    """Have Claude explain each open call on the page once, newest first (SPEC PERM-3)."""
+    """Have Claude explain each open call on the page once, newest first (SPEC PERM-3), pausing them all while
+    Claude's limit refuses them (explain.explain_unless_paused)."""
+    paused_until: datetime | None = None
     while True:
         explained = None
         try:
             conn = db.connect(config.DB_PATH)
             try:
-                explained = explain.explain_next(
-                    conn, config.HOME, config.CLAUDE_SETTINGS,
-                    lambda text: explain_ask(session_cache, text), datetime.now(UTC),
-                    store.open_dialogs(session_cache.last()),
+                explained, paused_until = explain.explain_unless_paused(
+                    lambda now, conn=conn: explain.explain_next(
+                        conn, config.HOME, config.CLAUDE_SETTINGS,
+                        lambda text: explain_ask(session_cache, text), now,
+                        store.open_dialogs(session_cache.last()),
+                    ),
+                    paused_until, lambda: datetime.now(UTC),
                 )
             finally:
                 conn.close()
@@ -429,16 +576,19 @@ def read_turns_forever() -> None:
                     log.info("read %s new turns of items' sessions", added)
             finally:
                 conn.close()
-        except Exception:
-            log.exception("reading items' session turns failed")
+        except Exception as exc:
+            # The next read picks up where this one stopped.
+            if not cut_short("reading items' session turns", exc):
+                log.exception("reading items' session turns failed")
         time.sleep(history.TURNS_SECONDS)
 
 
 def history_forever(session_cache: codex_agent.ProviderSessions) -> None:
     """Keep items' histories current (SPEC VIEW-10): assemble every history once after a start so each long text
     waits for its summary, then have Claude write the waiting summaries and stories one at a
-    time, newest first."""
+    time, newest first, pausing them all while Claude's limit refuses them (history.summarize_waiting)."""
     assembled = False
+    pause: history.Pause | None = None
     while True:
         try:
             conn = db.connect(config.DB_PATH)
@@ -446,10 +596,9 @@ def history_forever(session_cache: codex_agent.ProviderSessions) -> None:
                 if not assembled:
                     log.info("assembled the history of %s items", history.backfill(conn, datetime.now(UTC)))
                     assembled = True
-                while history.summarize_next(
-                    conn, lambda kind, text: history.ask_claude(pick_account(session_cache)[0], kind, text)
-                ) is not None:
-                    pass
+                pause = history.summarize_waiting(
+                    conn, lambda: pick_account(session_cache)[0], history.ask_claude, pause, lambda: datetime.now(UTC)
+                )
             finally:
                 conn.close()
         except Exception:
@@ -526,7 +675,7 @@ def explain_accounts(session_cache: codex_agent.ProviderSessions) -> list[config
 
 def explain_ask(session_cache: codex_agent.ProviderSessions, text: str) -> dict[str, str]:
     """Claude's explanation of a call from the accounts in turn; with every account signed out, an ExplainError, so
-    the card says so and the call waits its retry like any failed explanation ."""
+    the card says so and the call waits its retry like any failed explanation."""
     try:
         chosen = explain_accounts(session_cache)
     except accounts.SignedOut as exc:
@@ -536,6 +685,7 @@ def explain_ask(session_cache: codex_agent.ProviderSessions, text: str) -> dict[
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    started_at = db.now_iso()
     setup = config.setup()
     config.private_data_dirs()
     settings = Settings(
@@ -545,6 +695,7 @@ def main() -> None:
         google=auth.read_google_client(config.GOOGLE_CLIENT_PATH) if setup.auth_mode == "google" else None,
         email=setup.email,
         origin=setup.origin,
+        public_origin=setup.public_origin,
         checkouts_dir=setup.checkouts,
         sweep_cwd=setup.checkouts,
         sweep_prompt=config.SWEEP_PROMPT,
@@ -561,12 +712,13 @@ def main() -> None:
         attach=setup.attach,
         exchange=auth.exchange_code,
         secrets_dir=config.SECRETS_DIR,
+        signins_dir=config.SIGNINS_DIR,
         auth_mode=setup.auth_mode,
         local_login_token=auth.read_or_create_secret(config.LOCAL_LOGIN_PATH) if setup.auth_mode == "local" else "",
         providers=setup.providers,
         default_provider=setup.default_provider,
     )
-    agent = codex_agent.CodexAgent(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
+    agent = codex_worker.WorkerClient(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
     claude_cache = sessions.SessionCache(
         config.ACCOUNTS, lambda: moves.moved(config.DB_PATH), lambda: removals.listed(config.DB_PATH)
     ) if "claude" in setup.providers else None
@@ -585,29 +737,72 @@ def main() -> None:
         lookup=lookup,
         short_id_to_uuid=short_id_to_uuid,
         pick=lambda: pick_account(session_cache),
+        listed=session_cache.current,
         codex=agent,
         default_provider=setup.default_provider,
         enabled_providers=setup.providers,
     )
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
     codex_index = codex.CodexIndex(config.CODEX_HOMES)
-    app = create_app(settings, deliverer, session_cache, spend_index, codex_index)
+    # Before the app, whose start logs the deliveries and turns a restart cut off (SPEC TRACK-12).
+    capture, capture_writer, capture_db = server_logs.install(config.DB_PATH, started_at)
+    app = create_app(settings, deliverer, session_cache, spend_index, codex_index, parts.installed())
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
-    threading.Thread(target=wake_sweeper_forever, args=(deliverer, session_cache), name="sweeper-wake", daemon=True).start()
+    threading.Thread(target=fold_activity_forever, name="activity-fold", daemon=True).start()
+    threading.Thread(
+        target=wake_sweeper_forever, args=(deliverer, session_cache, spend_index), name="sweeper-wake", daemon=True
+    ).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     threading.Thread(target=check_wakes_forever, args=(deliverer,), name="wakes", daemon=True).start()
+    threading.Thread(target=check_schedules_forever, args=(deliverer,), name="schedules", daemon=True).start()
     if "claude" in setup.providers:
         threading.Thread(target=explain_forever, args=(session_cache,), name="explain-calls", daemon=True).start()
         threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()
         threading.Thread(target=history_forever, args=(session_cache,), name="item-history", daemon=True).start()
         threading.Thread(target=resets.refresh_forever, args=(signed_in,), name="banked-resets", daemon=True).start()
-    if agent is not None:
-        atexit.register(agent.rpc.close)
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
     threading.Thread(target=check_codex_forever, args=(codex_index, setup.codex_command), name="codex-accounts", daemon=True).start()
     threading.Thread(target=check_tools_forever, name="tool-versions", daemon=True).start()
-    uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")
+    threading.Thread(
+        target=flush_requests_forever, args=(app.state.requests,), name="request-counts", daemon=True
+    ).start()
+    threading.Thread(
+        target=resources.track_forever, args=(config.DB_PATH, session_cache.last, lambda: config.setup().timezone),
+        name="resources", daemon=True,
+    ).start()
+    record_start(app.state.version, started_at)
+    logging.getLogger("uvicorn.access").addFilter(HidePublicLinks())
+    server_config = uvicorn.Config(
+        app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info",
+        # Sync dependencies open their connections before handlers get a worker thread. Bound the requests too,
+        # so a burst gets retryable 503s while the server stays below its 1024-descriptor service limit.
+        limit_concurrency=REQUEST_LIMIT,
+    )
+    # Building the Config sets up uvicorn's loggers and drops their handlers, so their capture goes on after it.
+    # Uvicorn's loggers keep their lines from the root logger, so "uvicorn" needs its own.
+    logging.getLogger("uvicorn").addHandler(capture)
+
+    def finish() -> None:
+        """Writes the last minute's request counts and the log lines still queued."""
+        flush_requests(app.state.requests)
+        capture_writer.stop()
+
+    def finish_on_signal(signum: int, _frame: object) -> None:
+        # Once stopped, uvicorn puts back the handler it found and raises the stop signal again, so nothing after
+        # `run` runs on a stop. The signal then does what it would have done.
+        finish()
+        signal.signal(signum, signal.SIG_DFL)
+        signal.raise_signal(signum)
+
+    signal.signal(signal.SIGTERM, finish_on_signal)
+    signal.signal(signal.SIGINT, finish_on_signal)
+    server = StopNoting(server_config, app, capture_db)
+    server.run()
+    finish()
+    if not server.started:
+        # uvicorn.run's exit code when the server could not start, such as a port in use.
+        sys.exit(3)
 
 
 if __name__ == "__main__":

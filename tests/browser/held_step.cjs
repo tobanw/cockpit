@@ -1,10 +1,14 @@
 // A step the user opened or started answering keeps its place. On a synthetic database, with the seeded steps
-// snoozed, puts four steps on a normal item, presses Next up without starting its timer, and types in a queue row's
-// reply box. Then urgent steps scored 95 arrive: Next up and the row keep their places on the page and on the server,
-// and Next up shows Resorted, whose press shows the urgent step first. Then an opened row shows Resorted while urgent
-// steps wait in Ready next, and its press takes one to Next up. Saves screenshots of Next up with Resorted (desktop
-// light and dark, phone) to the work folder.  Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when
-// one failed.  Usage, from the checkout: node tests/browser/held_step.cjs
+// snoozed, puts four steps, each on a normal item of its own, presses Next up without starting its timer, and types
+// in a queue row's reply box. Then urgent steps scored 95 arrive, each on an urgent item of its own: Next up and the
+// row keep their places on the page and on the server, and Next up shows Resorted, whose press shows the urgent step
+// first. Then an opened row shows Resorted while urgent steps wait in Ready next, and its press takes one to Next up.
+// Saves screenshots of Next up with Resorted (desktop light and dark, phone) to the work folder.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives
+// a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/held_step.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");
@@ -41,14 +45,16 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
       return response.json();
     };
-    const copied = await call(user, "GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const initial = await call(user, "GET", "/api/state");
+    await Promise.all([...initial.queue, ...initial.ready_next, ...initial.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const stamp = Date.now();
-    const key = `note:held-step-${stamp}`;
-    await call(AGENT, "PUT", "/api/items", { key, title: "Add recurring reminders", stage: "building", sessions: [SESSION_B] });
-    const asks = ["Change the batch job order?", "Merge the export fix?", "Read the export result", "Reply to Alex?"];
+    // One normal item per step: an item shows one card at a time (SPEC NEXT-55).
+    const asks = [["Batch job order", "Change the batch job order?"], ["Export fix", "Merge the export fix?"],
+      ["Export result", "Read the export result"], ["Reply to Alex", "Reply to Alex?"]];
     const steps = [];
-    for (const [n, ask] of asks.entries()) {
+    for (const [n, [title, ask]] of asks.entries()) {
+      const key = `note:held-step-${stamp}-${n}`;
+      await call(AGENT, "PUT", "/api/items", { key, title, stage: "building", sessions: [SESSION_B] });
       steps.push((await call(AGENT, "POST", "/api/steps", { item_key: key, need: `n${n}`, ask, session_id: SESSION_B, score: 60 - 10 * n })).step);
     }
     const queued = async () => (await call(user, "GET", "/api/state")).queue.map((step) => step.id);
@@ -85,12 +91,15 @@ async function main() {
     await box.fill("Looks right; one question first");
     await sleep(500);
 
-    const urgentKey = `note:held-step-urgent-${stamp}`;
-    await call(AGENT, "PUT", "/api/items", { key: urgentKey, title: "Reminder dates missing", stage: "building", sessions: [SESSION_B] });
-    const urgentItem = (await call(user, "GET", "/api/state")).items.find((item) => item.key === urgentKey);
-    await call(user, "PATCH", `/api/items/${urgentItem.id}`, { priority: "urgent" });
+    // Four urgent items, one step each, every title naming the missing reminder dates.
+    const urgentTitles = ["Reminder dates missing on lists", "Reminder dates missing in exports", "Reminder dates missing on phone",
+      "Reminder dates missing in mail"];
     const urgent = [];
-    for (let n = 0; n < 4; n++) {
+    for (const [n, title] of urgentTitles.entries()) {
+      const urgentKey = `note:held-step-urgent-${stamp}-${n}`;
+      await call(AGENT, "PUT", "/api/items", { key: urgentKey, title, stage: "building", sessions: [SESSION_B] });
+      const urgentItem = (await call(user, "GET", "/api/state")).items.find((item) => item.key === urgentKey);
+      await call(user, "PATCH", `/api/items/${urgentItem.id}`, { priority: "urgent" });
       urgent.push((await call(AGENT, "POST", "/api/steps", { item_key: urgentKey, need: `u${n}`, ask: `Restore the reminder date? (${n})`, session_id: SESSION_B, score: 95 })).step);
     }
     const queue = await queued();

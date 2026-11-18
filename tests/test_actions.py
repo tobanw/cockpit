@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.types import Message
 
 from cockpit import actions, db
 from tests.conftest import ORIGIN, World
 
-FEEDBACK = {"text": "the queue is slow", "seconds": 4, "target": "", "quote": "", "step_id": None, "item_id": None}
+FEEDBACK = {"text": "the queue is slow", "seconds": 4, "target": "", "quote": "", "detail": "", "step_id": None, "item_id": None}
 
 
 def feedback_rows(world: World) -> int:
@@ -81,7 +85,7 @@ def once_app(tmp_path: Path, calls: list[str], release: asyncio.Event, after: An
         await send({"type": "http.response.body", "body": b'{"n": %d}' % len(calls)})
         await after()
 
-    return actions.Once(app, tmp_path / "actions.db")
+    return actions.Once(app, tmp_path / "actions.db", [])
 
 
 def user_scope(action_id: bytes, path: str = "/api/x") -> dict[str, Any]:
@@ -94,13 +98,13 @@ def user_scope(action_id: bytes, path: str = "/api/x") -> dict[str, Any]:
     }
 
 
-async def call(once: actions.Once, scope: dict[str, Any]) -> list[dict[str, Any]]:
-    sent: list[dict[str, Any]] = []
+async def call(once: actions.Once, scope: dict[str, Any]) -> list[Message]:
+    sent: list[Message] = []
 
     async def receive() -> dict[str, Any]:
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: Message) -> None:
         sent.append(message)
 
     await once(scope, receive, send)
@@ -171,6 +175,135 @@ def test_a_dropped_connection_still_stores_the_answer(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_a_choice_body_survives_disconnect_while_the_database_waits(tmp_path: Path, monkeypatch: Any) -> None:
+    async def scenario() -> None:
+        release = asyncio.Event()
+        once = once_app(tmp_path, [], release, nothing_after)
+        api = FastAPI()
+        choices: list[dict[str, Any]] = []
+
+        @api.put("/api/x")
+        async def choose(body: dict[str, Any]) -> dict[str, bool]:
+            choices.append(body)
+            return {"saved": True}
+
+        once.app = api
+        started = threading.Event()
+        continue_begin = threading.Event()
+        original = once._begin
+
+        def waiting_begin(*args: Any) -> Any:
+            started.set()
+            assert continue_begin.wait(3)
+            return original(*args)
+
+        monkeypatch.setattr(once, "_begin", waiting_begin)
+        scope: dict[str, Any] = user_scope(b"choice-body-0106") | {
+            "method": "PUT", "query_string": b"", "scheme": "http", "server": ("test", 80),
+            "client": ("127.0.0.1", 1234), "root_path": "", "http_version": "1.1",
+        }
+        scope["headers"].append((b"content-type", b"application/json"))
+        chunks = iter([b'{"name":"line",', b'"chosen":"2"}'])
+        disconnected = False
+
+        async def receive() -> dict[str, Any]:
+            if disconnected:
+                return {"type": "http.disconnect"}
+            chunk = next(chunks)
+            return {"type": "http.request", "body": chunk, "more_body": chunk.endswith(b",")}
+
+        sent: list[Message] = []
+
+        async def send_message(message: Message) -> None:
+            sent.append(message)
+
+        first = asyncio.create_task(once(scope, receive, send_message))
+        assert await asyncio.to_thread(started.wait, 2)
+        disconnected = True
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        continue_begin.set()
+        repeat = await asyncio.wait_for(call(once, scope), 3)
+        assert repeat[0]["status"] == 200
+        assert choices == [{"name": "line", "chosen": "2"}]
+
+    asyncio.run(scenario())
+
+
+def test_an_incomplete_submission_leaves_its_action_id_available(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        calls: list[str] = []
+        release = asyncio.Event()
+        release.set()
+        once = once_app(tmp_path, calls, release, nothing_after)
+        messages = iter([
+            {"type": "http.request", "body": b'{"name":', "more_body": True},
+            {"type": "http.disconnect"},
+        ])
+        sent: list[Message] = []
+
+        async def receive() -> dict[str, Any]:
+            return next(messages)
+
+        async def send_message(message: Message) -> None:
+            sent.append(message)
+
+        scope = user_scope(b"partial-body-0107")
+        await once(scope, receive, send_message)
+        assert sent[0]["status"] == 503
+        assert calls == []
+        conn = db.connect(once.db_path)
+        try:
+            assert conn.execute("SELECT COUNT(*) FROM page_actions").fetchone()[0] == 0
+        finally:
+            conn.close()
+        assert (await call(once, scope))[0]["status"] == 200
+        assert calls == ["/api/x"]
+
+    asyncio.run(scenario())
+
+
+def test_overlapping_uploads_of_one_action_run_it_once(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        calls: list[str] = []
+        release = asyncio.Event()
+        once = once_app(tmp_path, calls, release, nothing_after)
+        uploading = asyncio.Event()
+        finish_upload = asyncio.Event()
+        started = asyncio.Event()
+        app = once.app
+
+        async def notify(scope: Any, receive: Any, send: Any) -> None:
+            started.set()
+            await app(scope, receive, send)
+
+        once.app = notify
+
+        async def slow_upload() -> Message:
+            uploading.set()
+            await finish_upload.wait()
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        sent: list[Message] = []
+
+        async def send_message(message: Message) -> None:
+            sent.append(message)
+
+        scope = user_scope(b"overlapping-upload-0108")
+        first = asyncio.create_task(once(scope, slow_upload, send_message))
+        await asyncio.wait_for(uploading.wait(), 2)
+        repeat = asyncio.create_task(call(once, scope))
+        await asyncio.wait_for(started.wait(), 2)
+        finish_upload.set()
+        release.set()
+        _, repeated = await asyncio.wait_for(asyncio.gather(first, repeat), 2)
+        assert calls == ["/api/x"]
+        assert sent[0]["status"] == repeated[0]["status"] == 200
+        assert sent[1]["body"] == repeated[1]["body"]
+
+    asyncio.run(scenario())
+
+
 def test_the_answer_goes_before_background_work_and_survives_its_failure(tmp_path: Path) -> None:
     async def scenario() -> None:
         calls: list[str] = []
@@ -204,10 +337,11 @@ def test_an_action_cockpit_did_not_settle_is_refused_rather_run_twice(tmp_path: 
         release = asyncio.Event()
         release.set()
         once = once_app(tmp_path, calls, release, nothing_after)
-        monkeypatch.setattr(actions, "settle", broken)
-        first = await call(once, user_scope(b"action-0106"))
-        assert first[0]["status"] == 200
-        monkeypatch.undo()
+        # A patch of its own, so that ending it leaves the fixtures' patches (the test database, no network) in place.
+        with monkeypatch.context() as patch:
+            patch.setattr(actions, "settle", broken)
+            first = await call(once, user_scope(b"action-0106"))
+            assert first[0]["status"] == 200
         repeat = await call(once, user_scope(b"action-0106"))
         assert repeat[0]["status"] == 409
         assert b"may or may not have happened" in repeat[1]["body"]
@@ -226,13 +360,35 @@ def test_a_busy_database_answers_503_so_the_page_sends_again(tmp_path: Path, mon
         release = asyncio.Event()
         release.set()
         once = once_app(tmp_path, calls, release, nothing_after)
-        monkeypatch.setattr(actions, "begin", locked)
-        busy = await call(once, user_scope(b"action-0107"))
-        assert busy[0]["status"] == 503
-        assert calls == []
-        monkeypatch.undo()
+        with monkeypatch.context() as patch:
+            patch.setattr(actions, "begin", locked)
+            busy = await call(once, user_scope(b"action-0107"))
+            assert busy[0]["status"] == 503
+            assert calls == []
         again = await call(once, user_scope(b"action-0107"))
         assert again[0]["status"] == 200
         assert calls == ["/api/x"]
 
+    asyncio.run(scenario())
+
+
+def test_an_install_can_keep_sensitive_responses_out_of_action_history(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        calls: list[str] = []
+        release = asyncio.Event()
+        release.set()
+        once = once_app(tmp_path, calls, release, nothing_after)
+        once.unrecorded_paths.append(re.compile(r"/api/addon/connect"))
+        first = await call(once, user_scope(b"action-private", "/api/addon/connect"))
+        again = await call(once, user_scope(b"action-private", "/api/addon/connect"))
+        assert first[1]["body"] == b'{"n": 1}'
+        assert again[1]["body"] == b'{"n": 2}'
+        conn = db.connect(once.db_path)
+        try:
+            assert conn.execute("SELECT COUNT(*) FROM page_actions").fetchone()[0] == 0
+        finally:
+            conn.close()
+        kept = await call(once, user_scope(b"action-normal", "/api/feedback"))
+        repeated = await call(once, user_scope(b"action-normal", "/api/feedback"))
+        assert kept[1]["body"] == repeated[1]["body"] == b'{"n": 3}'
     asyncio.run(scenario())

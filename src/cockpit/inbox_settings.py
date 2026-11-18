@@ -28,13 +28,13 @@ RULES = [
     "Whole work item is close to done and fresh in mind: the last small step before work ships or closes, work I put "
     "a lot of time into, and work I touched recently",
     "Work I worked on recently, the more recent the easier it is to work on. Weight this very highly if it was "
-    "minutes ago, less if was hours etc",
+    "minutes ago, less if it was hours ago",
     "The morning briefing: I want to read it early in the day.",
     "Near instant to finish: a glance, a one-press answer, an approval, a merge, or confirming that finished work is "
     "done. A long review or design choice counts for less, unless I am already in the middle of it.",
     "Someone waits for it: a result or answer to something I asked, a step an agent returned with its reply, or a "
     "short question from a teammate.",
-    "It's in my current priorities, especially if priorities was edited recently",
+    "It's in my current priorities, especially if the priorities were edited recently",
     "Obviously urgent (blocking someone, upcoming deadline)",
     "Urgent or high item (urgent higher)",
     "Long overdue: work nobody looked at for days gains a little, once it is checked that it still holds.",

@@ -6,7 +6,7 @@
 // usage bars onto it, "30 min" for personal there makes personal the choice and shows pressed in another colour,
 // "2 h" changes it, pressing the chosen "2 h" again undoes it, the chosen length carries a bar for how
 // much of it has passed, and the card closes once the pointer leaves it.
-// In a 390 × 400 window the card fits in the window and scrolls inside itself, staying open, so its last button, "1 day"
+// In a 390 × 320 window the card fits in the window and scrolls inside itself, staying open, so its last button, "1 day"
 // for work, can be pressed (regression check). Of two choices made in a row on the Usage page, the first slow to reach Cockpit,
 // the later one stays (regression check).
 //
@@ -215,7 +215,7 @@ async function chooseByKeyboard(page, check) {
 // The header's card in a short window, in the dark scheme: the card ends inside the window, and scrolling it to the
 // work account's "1 day" keeps it open so the button can be pressed.
 async function shortWindow(browser, info, check, work, pageErrors) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 400 }, colorScheme: "dark" });
+  const context = await browser.newContext({ viewport: { width: 390, height: 320 }, colorScheme: "dark" });
   await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
   const page = await context.newPage();
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -225,16 +225,16 @@ async function shortWindow(browser, info, check, work, pageErrors) {
   const card = page.locator(".tip.tip-card");
   await card.waitFor({ state: "visible", timeout: 30e3 });
   const box = await card.boundingBox();
-  check("390 × 400: the card ends inside the window", box.y >= 0 && box.y + box.height <= 400, JSON.stringify(box));
+  check("390 × 320: the card ends inside the window", box.y >= 0 && box.y + box.height <= 320, JSON.stringify(box));
   const day = card.getByRole("button", { name: "Start new sessions on work for 1 day" });
   await day.scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
-  check("390 × 400: the card stays open while it scrolls", await card.isVisible(), "the card closed");
+  check("390 × 320: the card stays open while it scrolls", await card.isVisible(), "the card closed");
   const tall = await card.evaluate((el) => el.scrollHeight > el.clientHeight);
   await card.screenshot({ path: path.join(work, "prefer-card-short.png") });
   await day.click();
   await page.waitForFunction(() => /You chose work for new sessions until/.test(document.querySelector(".tip.tip-card")?.textContent || ""), null, { timeout: 30e3 }).catch(() => {});
-  check("390 × 400: the card scrolls inside itself and \"1 day\" for work makes work the choice",
+  check("390 × 320: the card scrolls inside itself and \"1 day\" for work makes work the choice",
     tall && /You chose work for new sessions until/.test(await card.textContent().catch(() => "")),
     `scrolls: ${tall}; ${await card.textContent().catch(() => "")}`);
   await card.getByRole("button", { name: "Back to the usual order" }).click();
@@ -243,7 +243,7 @@ async function shortWindow(browser, info, check, work, pageErrors) {
 
 // The fixture may hold a timer running while the user was away: its dialog asks once per stretch
 // away and covers the header; closing it leaves it closed for that stretch. A timer that ran on without activity
-// brings the "No activity" dialog, which comes back until answered: Return answers it on the copy.
+// brings the "No activity" dialog, which comes back until answered: Return answers it on the fixture.
 async function closeAway(page) {
   await page.waitForSelector("#usage .usage", { state: "attached", timeout: COUNTED_MS });
   const dialog = page.locator(":is(#time-dialog, #idle)[open]").first();

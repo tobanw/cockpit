@@ -54,7 +54,7 @@ OUTPUT_READ_BYTES = 8_000_000
 END_WAIT_SECONDS = 3
 
 EMPTY: dict[str, Any] = {"session_id": None, "provider": None, "thread": None, "turns": []}
-# Codex turns run with the sandbox Cockpit's own Codex sessions have (codex_agent.py).
+# Codex turns run with the sandbox and network access Cockpit's own Codex sessions have (codex_agent.py).
 CODEX_SANDBOX = "workspace-write"
 
 # Held by every read of the state file that may move a damaged one aside, and by every write. The main page's
@@ -122,6 +122,9 @@ def _valid(state: Any) -> bool:
         turn.setdefault("unit", None)
         turn.setdefault("model", None)
         turn.setdefault("effort", None)
+        turn.setdefault("speed", "standard")
+        if turn["speed"] not in ("standard", "fast", "ultrafast"):
+            return False
         if not all(_text(turn.get(key), empty=True) for key in ("account", "model", "effort")):
             return False
         if (state["provider"] == "claude") != bool(turn.get("account")):
@@ -413,7 +416,7 @@ def view() -> dict[str, Any]:
         if not finished and not running:
             events.append({"kind": "error", "text": "The turn ended before it finished."})
         turns.append({
-            "at": turn["at"], "account": turn["account"], "model": turn["model"], "effort": turn["effort"],
+            "at": turn["at"], "account": turn["account"], "model": turn["model"], "effort": turn["effort"], "speed": turn["speed"],
             "text": turn["text"], "running": running, "events": events,
         })
     now = datetime.now(UTC)
@@ -426,7 +429,8 @@ def view() -> dict[str, Any]:
         # What a turn may run on, per enabled agent: its models, the default first, its efforts and default effort.
         "options": {
             provider: {
-                "models": [{"name": name, "label": label} for name, label in config.SESSION_OPTIONS[provider]["models"]],
+                "models": [{"name": name, "label": label, "speeds": config.session_speeds(provider, name)}
+                           for name, label in config.SESSION_OPTIONS[provider]["models"]],
                 "efforts": config.SESSION_OPTIONS[provider]["efforts"],
                 "effort": config.SESSION_OPTIONS[provider]["effort"],
             }
@@ -491,7 +495,7 @@ def _codex_thread(state: dict[str, Any]) -> str | None:
 
 
 def send(
-    session_id: str | None, count: int, text: str, provider: str, account_name: str | None, model: str, effort: str,
+    session_id: str | None, count: int, text: str, provider: str, account_name: str | None, model: str, effort: str, speed: str,
     cwd: Path,
 ) -> None:
     """Start a turn with the user's `text` in the session the user saw (`session_id`, `count` turns; None for none)
@@ -505,6 +509,8 @@ def send(
         raise ValueError(f"{provider} offers no model {model}")
     if effort not in offered["efforts"]:
         raise ValueError(f"{provider} offers no effort {effort}")
+    if provider == "codex" or speed != "standard":
+        config.validate_speed(provider, model, speed)
     if (provider == "claude") != (account_name is not None):
         raise ValueError("A Claude turn names its account, and a Codex turn none")
     account = config.account(account_name) if account_name is not None else None
@@ -537,15 +543,20 @@ def send(
             prompt.write_text(text)
         else:
             thread = _codex_thread(state)
+            tier = "default" if speed == "standard" else speed
+            features = ["-c", "features.fast_mode=true"] if speed != "standard" else []
+            if speed == "ultrafast":
+                features += ["-c", "features.ultrafast_mode=true"]
             command = [
                 config.setup().codex_command, "exec", *(["resume"] if thread else []), "--json", "--skip-git-repo-check",
-                "-m", model, "-c", f'model_reasoning_effort="{effort}"', "-c", f'sandbox_mode="{CODEX_SANDBOX}"',
-                *([thread] if thread else []), "-",
+                "-m", config.codex_model(model, speed), "-c", f'model_reasoning_effort="{effort}"', "-c", f'sandbox_mode="{CODEX_SANDBOX}"',
+                "-c", f'service_tier="{tier}"', *features,
+                "-c", "sandbox_workspace_write.network_access=true", *([thread] if thread else []), "-",
             ]
             # Codex takes no system prompt on its command line, so the thread's first message carries the note.
             prompt.write_text(text if thread else f"{_system_prompt(provider)}\n\n{text}")
         unit = f"{_unit_prefix()}{session_id}-{number}" if SCOPED else None
-        turn = {"at": _now(), "account": account.name if account else None, "model": model, "effort": effort,
+        turn = {"at": _now(), "account": account.name if account else None, "model": model, "effort": effort, "speed": speed,
                 "text": text, "unit": unit, "pid": None, "started": None, "output": str(output)}
         before = {**state, "turns": list(state["turns"])}
         state.update(session_id=session_id, cwd=str(folder), provider=provider, thread=thread)

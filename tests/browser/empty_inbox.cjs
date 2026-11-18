@@ -8,7 +8,7 @@
 // - no page errors.
 // Screenshots go to the work folder.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/empty_inbox.cjs
@@ -45,7 +45,7 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
       return response.json();
     };
-    // Empty the queue and ready next on the copy, so the Inbox is empty.
+    // Empty the queue and ready next in the fixture database, so the Inbox is empty.
     let state = await call(user, "GET", "/api/state");
     for (const step of [...state.queue, ...state.ready_next]) await call(user, "POST", `/api/steps/${step.id}/dismiss`, {});
     state = await call(user, "GET", "/api/state");

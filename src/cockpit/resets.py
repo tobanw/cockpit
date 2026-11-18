@@ -18,6 +18,14 @@ neither logged nor shown.
 The same answer holds the account's windows (`"five_hour": {"utilization", "resets_at"}`, and `seven_day`).
 The status line saves them only while a session runs on the account, so without this reading an account no
 session runs on would keep its last session's numbers (usage.latest).
+
+Beside the week all models share, the answer lists a weekly limit that counts one model's use alone (in November
+2026, Fable's), in its `limits` list:
+
+    {"kind": "weekly_scoped", "percent": <0 to 100>, "resets_at": "<ISO time>",
+     "scope": {"model": {"display_name": "Fable"}}, ...}
+
+The status line reports none of these, so this reading is their only source (model_limits).
 """
 
 from __future__ import annotations
@@ -48,6 +56,8 @@ _known: dict[str, dict[str, Any]] = {}
 # Signed-in address to its last windows, in the status line's shape (usage.py):
 # {"rate_limits": {"five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}}, "captured_at": <unix seconds>}.
 _readings: dict[str, dict[str, Any]] = {}
+# Signed-in address to its last one-model weekly limits, in the shape model_limits gives.
+_model_limits: dict[str, list[dict[str, Any]]] = {}
 
 
 def known(address: str) -> dict[str, Any] | None:
@@ -60,6 +70,13 @@ def reading(address: str) -> dict[str, Any] | None:
     """The windows last read for the account signed in with `address`, or None before the first reading."""
     with _lock:
         return _readings.get(address)
+
+
+def model_limits_of(address: str) -> list[dict[str, Any]]:
+    """The one-model weekly limits last read for the account signed in with `address`, in the shape model_limits
+    gives; none before the first reading."""
+    with _lock:
+        return _model_limits.get(address, [])
 
 
 def expiring(address: str, now: datetime) -> float | None:
@@ -88,10 +105,8 @@ def spendable(address: str, now: datetime) -> list[frozenset[str]]:
     clears: one entry per reset left of a grant that is not paused or expired, none while the account's resets are
     on cooldown. Whether one gets its account past a limit is usage.room's to say."""
     answer = known(address)
-    return [] if answer is None else _spendable_in(answer, now)
-
-
-def _spendable_in(answer: dict[str, Any], now: datetime) -> list[frozenset[str]]:
+    if answer is None:
+        return []
     cooldown = answer["cooldown_until"]
     if cooldown is not None and datetime.fromisoformat(cooldown) > now:
         return []
@@ -100,12 +115,6 @@ def _spendable_in(answer: dict[str, Any], now: datetime) -> list[frozenset[str]]
         if not grant["paused"] and (grant["ends_at"] is None or datetime.fromisoformat(grant["ends_at"]) > now)
         for _ in range(grant["left"])
     ]
-
-
-def weeks_banked(answer: dict[str, Any] | None, now: datetime) -> int:
-    """How many more full weeks of use an answer's resets hold: those that clear the week and can be spent at `now`.
-    `answer` is in the shape `known` gives, from Claude or from Codex (codex.parse_resets); None counts as none."""
-    return 0 if answer is None else sum("seven_day" in clears for clears in _spendable_in(answer, now))
 
 
 def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:
@@ -126,12 +135,14 @@ def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:
                 continue
             if body is None:
                 continue
-            banked, windows_now = parse(body.get("cedar_ember"), now), windows(body, now)
+            banked, windows_now, by_model = parse(body.get("cedar_ember"), now), windows(body, now), model_limits(body)
             with _lock:
                 if banked is not None:
                     _known[address] = banked
                 if windows_now is not None:
                     _readings[address] = windows_now
+                if by_model is not None:
+                    _model_limits[address] = by_model
         time.sleep(EVERY_SECONDS)
 
 
@@ -216,4 +227,26 @@ def windows(body: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         return {"rate_limits": rate_limits, "captured_at": now.timestamp()}
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         log.error("Claude's usage windows have an unexpected shape: %r", exc)
+        return None
+
+
+def model_limits(body: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The answer's weekly limits that count one model's use alone: the `limits` entries of kind `weekly_scoped`
+    with a model in their scope, as [{"model": <its display name>, "reported": {used_percentage, resets_at}}].
+    `reported` is in the status line's shape, and None for a limit the answer gives no use or reset time for. An
+    answer without the list has none. None, logged, for a shape Cockpit cannot read."""
+    try:
+        found = []
+        for limit in body.get("limits") or []:
+            model = ((limit.get("scope") or {}).get("model") or {}).get("display_name")
+            if limit.get("kind") != "weekly_scoped" or not model:
+                continue
+            reported = None
+            if limit.get("percent") is not None and limit.get("resets_at") is not None:
+                resets_at = datetime.fromisoformat(limit["resets_at"]).timestamp()
+                reported = {"used_percentage": float(limit["percent"]), "resets_at": resets_at}
+            found.append({"model": str(model), "reported": reported})
+        return found
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        log.error("Claude's one-model weekly limits have an unexpected shape: %r", exc)
         return None

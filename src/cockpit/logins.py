@@ -32,7 +32,6 @@ from datetime import datetime
 from pathlib import Path
 
 from cockpit import accounts, config, limits, store
-from cockpit.config import Account
 from cockpit.sessions import Session, login_stop
 
 log = logging.getLogger(__name__)
@@ -44,6 +43,8 @@ CONTINUE = (
 )
 LINK_TIMEOUT_SECONDS = 60
 FINISH_TIMEOUT_SECONDS = 60
+# How long an interrupted sign-in gets to end by itself before it is killed.
+INTERRUPT_SECONDS = 5
 # How long a sign-in waits for the code; after that it ends, and the page starts a new one.
 WAIT_FOR_CODE_SECONDS = 15 * 60
 # How often the reader looks whether its sign-in ended, so that ending one waits at most this long for it.
@@ -65,6 +66,7 @@ class _Login:
 
     process: subprocess.Popen[bytes]
     terminal: int
+    interrupt: bool
     attempt: str = field(default_factory=lambda: uuid.uuid4().hex)
     text: str = ""
     ended: bool = False
@@ -98,8 +100,15 @@ class _Login:
             return self.text
 
     def end(self) -> None:
-        """Stop the process and the reader, then close the terminal, so no reader is left on a reused descriptor."""
+        """Stop the process and the reader, then close the terminal, so no reader is left on a reused descriptor. An
+        `interrupt` sign-in first gets Ctrl-C on its terminal: one run over ssh would outlive a killed ssh there."""
         self.stopping = True
+        if self.interrupt and self.process.poll() is None:
+            os.write(self.terminal, b"\x03")
+            try:
+                self.process.wait(INTERRUPT_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
         if self.process.poll() is None:
             self.process.kill()
         self.process.wait()
@@ -110,96 +119,111 @@ class _Login:
 
 class SignIn:
     """Per account, the one `claude auth login` waiting for the code Claude's page shows the user; starting another
-    for that account ends it, unless it is finishing. `claude` is the command that runs Claude Code. The lock guards
-    the bookkeeping only: the waits on Claude happen outside it, so the page's state reads never wait on them."""
+    for that account ends it, unless it is finishing. `interrupt` sends a sign-in Ctrl-C before ending it (_Login.end).
+    The lock guards the bookkeeping only: the waits on Claude happen outside it, so the page's state reads never wait
+    on them."""
 
-    def __init__(self, claude: list[str]) -> None:
-        self._claude = claude
+    def __init__(self, interrupt: bool) -> None:
+        self._interrupt = interrupt
         self._lock = threading.Lock()
         self._logins: dict[str, _Login] = {}
 
-    def start(self, account: Account) -> dict[str, str]:
-        """Start a sign-in of `account`; returns Claude's link for the user to open and the attempt it belongs to."""
+    def start(self, name: str, command: list[str]) -> dict[str, str]:
+        """Start a sign-in of the account `name` with `command`, which runs `claude auth login --claudeai` for it;
+        returns Claude's link for the user to open and the attempt it belongs to."""
         with self._lock:
-            self._refuse_finishing(account.name)
-        login = self._run(account)
+            self._refuse_finishing(name)
+        login = self._run(name, command)
         text = login.wait_for(lambda text: LINK.search(text) is not None, LINK_TIMEOUT_SECONDS)
         link = LINK.search(text)
         if link is None:
             login.end()
             said = " ".join(text.split())[-300:]
-            raise store.Invalid(f"Claude gave no sign-in link for the {account.name} account: {said or 'it printed nothing'}")
+            raise store.Invalid(f"Claude gave no sign-in link for the {name} account: {said or 'it printed nothing'}")
         with self._lock:
-            previous = self._logins.get(account.name)
+            previous = self._logins.get(name)
             if previous is not None and previous.finishing:
                 replaced = login
             else:
-                self._logins[account.name] = login
+                self._logins[name] = login
                 replaced = previous
         if replaced is not None:
             replaced.end()
         if replaced is login:
-            raise store.Conflict(f"a sign-in of the {account.name} account is finishing: wait for its answer")
-        timer = threading.Timer(WAIT_FOR_CODE_SECONDS, self._expire, args=(account.name, login))
+            raise store.Conflict(f"a sign-in of the {name} account is finishing: wait for its answer")
+        timer = threading.Timer(WAIT_FOR_CODE_SECONDS, self._expire, args=(name, login))
         timer.daemon = True
         timer.start()
-        log.info("started a sign-in of the %s Claude account from the page", account.name)
+        log.info("started a sign-in of the %s Claude account from the page", name)
         return {"url": link[0], "attempt": login.attempt}
 
-    def finish(self, account: Account, attempt: str, code: str) -> None:
+    def finish(self, name: str, attempt: str, code: str) -> None:
         """Type the code Claude's page showed into the account's sign-in `attempt`; the sign-in then ends."""
         with self._lock:
-            login = self._logins.get(account.name)
+            login = self._logins.get(name)
             if login is None or login.attempt != attempt:
-                raise store.Invalid(f"no sign-in of the {account.name} account waits for this code: press Sign in again")
+                raise store.Invalid(f"no sign-in of the {name} account waits for this code: press Sign in again")
             if login.ended:
-                del self._logins[account.name]
+                del self._logins[name]
             elif login.finishing:
-                raise store.Conflict(f"this sign-in of the {account.name} account already has a code: wait for its answer")
+                raise store.Conflict(f"this sign-in of the {name} account already has a code: wait for its answer")
             else:
                 login.finishing = True
         if not login.finishing:
             login.end()
-            raise store.Invalid(f"the sign-in of the {account.name} account ended before the code came: press Sign in again")
+            raise store.Invalid(f"the sign-in of the {name} account ended before the code came: press Sign in again")
         try:
             before = len(login.text)
             os.write(login.terminal, (code + "\r").encode())
             text = login.wait_for(lambda text: SIGNED_IN in text[before:] or FAILED.search(text[before:]) is not None,
                                   FINISH_TIMEOUT_SECONDS)[before:]
+            if login.interrupt and SIGNED_IN in text:
+                # It ends by itself once signed in: Ctrl-C (end) is for one that does not.
+                try:
+                    login.process.wait(INTERRUPT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    pass
         finally:
             with self._lock:
-                if self._logins.get(account.name) is login:
-                    del self._logins[account.name]
+                if self._logins.get(name) is login:
+                    del self._logins[name]
             login.end()
         if SIGNED_IN in text:
-            log.info("signed the %s Claude account in again from the page", account.name)
+            log.info("signed the %s Claude account in again from the page", name)
             return
         failed = FAILED.search(text)
         if failed is None:
             raise store.Invalid(f"Claude did not finish the sign-in within {FINISH_TIMEOUT_SECONDS} s of getting the code")
-        raise store.Invalid(f"Claude did not sign the {account.name} account in: {failed[1].replace(code, '…')}. Press Sign in to try again")
+        raise store.Invalid(f"Claude did not sign the {name} account in: {failed[1].replace(code, '…')}. Press Sign in to try again")
 
     def waiting(self) -> list[str]:
         """The accounts whose sign-in waits for a code."""
         with self._lock:
             return [name for name, login in self._logins.items() if not login.ended]
 
-    def _run(self, account: Account) -> _Login:
+    def link(self, name: str) -> dict[str, str] | None:
+        """Claude's link and the attempt of the account's sign-in that waits for a code."""
+        with self._lock:
+            login = self._logins.get(name)
+        if login is None or login.ended:
+            return None
+        link = LINK.search(login.text)
+        assert link is not None, "a sign-in is kept only once its link is in"
+        return {"url": link[0], "attempt": login.attempt}
+
+    def _run(self, name: str, command: list[str]) -> _Login:
         terminal, inner = pty.openpty()
         # A wide terminal keeps the link on one line.
         fcntl.ioctl(inner, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 4000, 0, 0))
         try:
-            process = subprocess.Popen(
-                [*accounts.claude_env(account), *self._claude, "auth", "login", "--claudeai"],
-                stdin=inner, stdout=inner, stderr=inner, start_new_session=True,
-            )
+            process = subprocess.Popen(command, stdin=inner, stdout=inner, stderr=inner, start_new_session=True)
         except OSError:
             os.close(terminal)
             raise
         finally:
             os.close(inner)
-        login = _Login(process, terminal)
-        login.reader = threading.Thread(target=login.read, name=f"claude-sign-in-{account.name}", daemon=True)
+        login = _Login(process, terminal, self._interrupt)
+        login.reader = threading.Thread(target=login.read, name=f"claude-sign-in-{name}", daemon=True)
         login.reader.start()
         return login
 

@@ -5,7 +5,7 @@
 # ~/.claude, and nothing else: Claude Code creates the rest (sign-in, .claude.json, daemon, jobs) on
 # first use. projects is the exception: it is a bind mount of ~/.claude/projects, written to /etc/fstab,
 # because Claude Code asks before every write through a symlink that leads outside a session's folders,
-# which stopped every auto-memory write on the work account (SPEC PERM-15). An earlier symlink there, or
+# which would stop every auto-memory write on the second account (SPEC PERM-15). An earlier symlink there, or
 # a plain folder a failed run or boot left, is replaced by the mount. Keep the lists the same as
 # SHARED_ENTRIES and MOUNTED_ENTRIES in src/cockpit/config.py; Cockpit checks these entries on every
 # session listing and shows a broken one on its page.

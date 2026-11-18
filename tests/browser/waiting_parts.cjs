@@ -26,7 +26,7 @@ const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const ORDER = ["nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes", "snoozed"];
+const ORDER = ["stuck", "blocked", "person", "bot", "staging", "dev", "release", "resumes", "snoozed"];
 
 
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
@@ -55,7 +55,7 @@ async function main() {
     const until = new Date(Date.now() + 24 * 3600e3).toISOString();
     const examples = [
       ["choose", "Choose a list colour", "planning", [], []],
-      ["stopped", "Build list exports", "building", [SESSION_A], []],
+      ["idle", "Build list exports", "building", [SESSION_A], []],
       ["person", "Review list sharing", "review", [], [{ kind: "person", who: "Alex", what: "review", until }]],
       ["bot", "Check reminder tests", "review", [], [{ kind: "bot", who: "test-bot", until }]],
       ["staging", "Try shared lists", "staging", [], [{ kind: "release", who: "Tasks update", until }]],

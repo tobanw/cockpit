@@ -239,6 +239,12 @@ def edit_part(doc: Doc, old: str, new: str, actor: str, now: datetime) -> dict[s
         current = read(doc)
         matches = [block for block in blocks(current, doc.key_prefix) if block["text"] == old]
         if not matches:
+            spans = old.strip("\n") and old.replace("\r\n", "\n").strip("\n") in current
+            if spans:
+                raise store.Conflict(
+                    f"this text covers more than one part of {doc.name}; edit one heading, paragraph, "
+                    "list item or table row at a time, or edit the whole file"
+                )
             raise store.Conflict(f"this part of {doc.name} changed since you opened it; reload and edit it again")
         if len(matches) > 1:
             raise store.Conflict(f"this text appears {len(matches)} times in {doc.name}; edit the whole file instead")

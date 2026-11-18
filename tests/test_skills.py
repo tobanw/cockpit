@@ -26,7 +26,7 @@ cockpit step put
 - One step at a time.
 """
 REVIEW_SKILL = """---
-name: review-pr
+name: example-skill
 description: Review a PR.
 ---
 
@@ -56,7 +56,7 @@ def remote(world: World, tmp_path: Path) -> Path:
     subprocess.run(["git", "init", "-q", "-b", "skills", str(seed)], check=True)
     git(seed, "config", "user.name", "Test")
     git(seed, "config", "user.email", "test@example.test")
-    for name, text in (("cockpit", COCKPIT_SKILL), ("review-pr", REVIEW_SKILL)):
+    for name, text in (("cockpit", COCKPIT_SKILL), ("example-skill", REVIEW_SKILL)):
         (seed / "skills" / name).mkdir(parents=True)
         (seed / "skills" / name / "SKILL.md").write_text(text)
     git(seed, "add", ".")
@@ -69,7 +69,7 @@ def remote(world: World, tmp_path: Path) -> Path:
 def comment(world: World, target: str) -> None:
     posted = world.client.post(
         "/api/feedback",
-        json={"text": "Too long", "target": target, "quote": "Sessions post steps.", "step_id": None, "item_id": None, "seconds": 40},
+        json={"text": "Too long", "target": target, "quote": "Sessions post steps.", "detail": "", "step_id": None, "item_id": None, "seconds": 40},
         headers=world.user(),
     )
     assert posted.status_code == 200
@@ -80,7 +80,7 @@ def test_skills_are_listed_with_description_length_and_unread_comments(world: Wo
     listed = world.client.get("/api/skills").json()
     assert [(skill["name"], skill["description"], skill["unread_comments"]) for skill in listed["skills"]] == [
         ("cockpit", "How sessions use Cockpit.", 1),
-        ("review-pr", "Review a PR.", 0),
+        ("example-skill", "Review a PR.", 0),
     ]
     assert listed["skills"][1]["words"] == len(REVIEW_SKILL.split())
     assert world.client.get("/skills").status_code == 200
@@ -101,8 +101,8 @@ def test_a_skill_shows_frontmatter_and_code_whole_with_comments_on_blocks(world:
 
 def test_user_edit_of_a_skill_is_committed_and_pushed_on_top_of_newer_work(world: World, remote: Path, tmp_path: Path) -> None:
     other = clone(remote, tmp_path / "elsewhere")
-    (other / "skills" / "review-pr" / "SKILL.md").write_text(REVIEW_SKILL + "\nThen the tests.\n")
-    git(other, "commit", "-q", "-am", "review-pr: tests")
+    (other / "skills" / "example-skill" / "SKILL.md").write_text(REVIEW_SKILL + "\nThen the tests.\n")
+    git(other, "commit", "-q", "-am", "example-skill: tests")
     git(other, "push", "-q", "origin", "skills")
 
     response = world.client.post(
@@ -114,7 +114,7 @@ def test_user_edit_of_a_skill_is_committed_and_pushed_on_top_of_newer_work(world
     pushed = subprocess.run(
         ["git", "--git-dir", str(remote), "log", "--format=%s", "skills"], check=True, capture_output=True, text=True
     ).stdout.split("\n")
-    assert pushed[:2] == ["cockpit: Sam edited a paragraph under Cockpit on Cockpit", "review-pr: tests"]
+    assert pushed[:2] == ["cockpit: Sam edited a paragraph under Cockpit on Cockpit", "example-skill: tests"]
     text = (tmp_path / "skills-repo" / "skills" / "cockpit" / "SKILL.md").read_text()
     assert "Sessions post short steps." in text
 
