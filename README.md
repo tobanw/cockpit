@@ -98,7 +98,8 @@ export PATH="$PWD/.venv/bin:$PATH"
 Make the same directory available in the environment that starts Cockpit and your
 agents. Install or link `src/cockpit/skills/cockpit`, `src/cockpit/skills/writing-style` and
 `src/cockpit/skills/sign-in-links` into your agent's skills directory so it can load the bundled instructions. For Claude Code, the usual location is
-`~/.claude/skills/cockpit`; for Codex, it is `~/.codex/skills/cockpit`.
+`~/.claude/skills/cockpit`; for Codex, it is `~/.codex/skills/cockpit`; for Gemini,
+`~/.gemini/skills/cockpit`. Grok Build also reads `~/.claude/skills`.
 
 Setup enables the selected provider. Edit `providers` and `default_provider` in
 `setup.toml` to enable both. The example configuration explains each setting:
@@ -114,6 +115,11 @@ On macOS, `cockpit service install` installs and starts a per-user LaunchAgent;
 use a dedicated environment as described in [docs/LOCAL.md](docs/LOCAL.md).
 On Linux, run `cockpit-server` in the foreground or configure your own user service.
 Cockpit and its agents can work only while the host is awake and online.
+
+To keep work and personal projects apart, run a second Cockpit beside the first:
+set `COCKPIT_INSTANCE=personal` and give it its own port. It gets its own setup,
+inbox, service, and Claude and Codex sign-ins. See
+[separate instances](docs/LOCAL.md#separate-instances).
 
 Claude sessions and `cockpit attach` run in tmux, so install it first (`brew install tmux` on macOS).
 Claude usage meters also work when the default `~/.claude` login is held in the macOS Keychain.
@@ -145,6 +151,30 @@ a message, check whether its requested work started or completed before retrying
 The restart test covers Linux with a fake Codex process; the macOS launchd path
 still needs a live check.
 
+### Gemini and Grok
+
+Cockpit can also run sessions on the [Gemini CLI](https://github.com/google-gemini/gemini-cli)
+and on [Grok Build](https://github.com/xai-org/grok-build), xAI's coding agent CLI. It drives
+both over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP): `gemini --acp`
+and `grok agent stdio`. Install the CLI, sign in once by running it in a terminal, and add
+`"gemini"` or `"grok"` to `providers` in `setup.toml`; Cockpit runs `gemini` and `grok` from
+PATH, and a provider left out of `providers` starts nothing and shows nothing. Google has
+[retired Gemini CLI access for individual Google accounts](https://github.com/google-gemini/gemini-cli/discussions/28017),
+so sign in with an account or API key that still has it. The new-session menu then offers them:
+Gemini's models are the CLI's own aliases (Auto, Pro, Flash, Flash-Lite), and Grok runs on
+the CLI's default model. A session keeps the agent and model it started with.
+
+Gemini approves file edits by itself and asks before anything else; Grok asks before each
+tool call. A request either one makes appears as a card on Cockpit, as Codex's do, with the
+command, files and diff the agent sent. Cockpit runs one agent process per model and working
+folder, so a checkout's `.env` reaches only that checkout's sessions. The session view shows
+each session's messages and each tool call's kind and status; Cockpit keeps no call title,
+input or output.
+
+These agents are the server's children. A Cockpit restart ends their running turns and marks
+them failed, and the session's next message loads it again. Cockpit shows no usage meters for
+them, and the emergency session runs only Claude and Codex.
+
 Claude permission prompts reach Cockpit through two hooks in your Claude Code
 settings. Add these entries to the existing `hooks` object, preserving other hooks:
 
@@ -155,8 +185,8 @@ settings. Add these entries to the existing `hooks` object, preserving other hoo
 }
 ```
 
-Claude permission rules and generated explanations are specific to Claude. Codex
-approval and question cards appear directly on Cockpit.
+Claude permission rules and generated explanations are specific to Claude. Codex,
+Gemini and Grok approval and question cards appear directly on Cockpit.
 
 Permission explanations include your optional `~/AGENTS.md` instructions when that
 file exists. Cockpit works without this file.
@@ -199,7 +229,8 @@ sweeps pause while you are away and resume when you return or request an update.
 Account discovery supports at most two Claude folders (`~/.claude` and
 `~/.claude-work`, `config.ACCOUNTS`) and two Codex folders (`~/.codex` and
 `~/.codex-2`, `config.CODEX_HOMES`). A single account works; these folder lists
-are defined in code.
+are defined in code. A named instance uses folders of its own instead (see
+[separate instances](docs/LOCAL.md#separate-instances)).
 
 An item can wait until its pull requests reach a release branch. Cockpit checks
 branches named `dev`, `staging` and `prod`, then wakes the item's session when the
@@ -217,7 +248,8 @@ Claude Code passes subscription limits to its
 [status-line command](https://code.claude.com/docs/en/statusline#rate-limit-usage).
 The small [capture script](docs/claude-statusline.py) saves them for Cockpit in
 `~/.claude/rate-limits.json`. It reads the status-line JSON, uses an email you supply,
-and prints the five-hour and weekly percentages. It needs Python 3.12 on macOS or Linux.
+and prints the five-hour and weekly percentages. A session of a named instance writes
+to that instance's own file ([separate instances](docs/LOCAL.md#separate-instances)). It needs Python 3.12 on macOS or Linux.
 From the checkout, install it with:
 
 ```bash
@@ -250,9 +282,9 @@ folder, the macOS login Keychain when the file is absent. If that login is unava
 a reading arrives; a saved window becomes unknown after its reset.
 Session token and cost estimates from local transcripts remain available.
 
-Local mode listens on IPv4 loopback port 8790 only. Its `origin` must be
-`http://127.0.0.1:8790` or `http://localhost:8790`; choosing another local port
-requires a code change.
+Local mode listens on IPv4 loopback, on port 8790 unless `port` in the setup
+file names another. Its `origin` must be `http://127.0.0.1:<port>` or
+`http://localhost:<port>`.
 
 Local mode trusts the other programs on the machine. Browsers send a cookie to
 every port of a host, so a web service you open on another `127.0.0.1` or

@@ -164,7 +164,7 @@ class SignIn:
             if login is None or login.attempt != attempt:
                 raise store.Invalid(f"no sign-in of the {name} account waits for this code: press Sign in again")
             # Finishing first: the code before this one may have ended the process already, and its submission
-            # still owns the terminal (CODEX-268).
+            # still owns the terminal.
             if login.finishing:
                 raise store.Conflict(f"this sign-in of the {name} account already has a code: wait for its answer")
             if login.ended:
@@ -300,10 +300,14 @@ def sync(conn: sqlite3.Connection, sessions: list[Session], sweeper: str | None,
     swept = None
     for turn in lost(conn, sessions, now):
         if turn.session.session_id == sweeper:
-            swept = turn
+            # Judged again here too: a close that came in after `lost` read the sweeper keeps it closed.
+            if _unanswered(conn, turn.session.session_id, turn.stopped):
+                swept = turn
+            else:
+                log.info("the sweeper %s got an answer since it was found lost to a sign-out", turn.session.session_id)
             continue
         text = CONTINUE.format(account=turn.session.account, at=turn.signed_in.astimezone(now.tzinfo))
-        # Judged again in the message's transaction (CODEX-266): a message, an archive or an agent's close that came
+        # Judged again in the message's transaction: a message, an archive or an agent's close that came
         # in after `lost` read the session answers its stop, as in limits.sync.
         with db.transaction(conn):
             if not _unanswered(conn, turn.session.session_id, turn.stopped):
