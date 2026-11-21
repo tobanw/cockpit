@@ -1,6 +1,6 @@
 """Ask (SPEC MSG-11): a quick answer about an item's work while the user goes on writing, and its session works on.
 
-A message to a busy session waits for its turn to end, or cuts the turn with Send now; a message over the socket
+A message to a busy session waits for its turn to end, or cuts the turn once it waited too long; a message over the socket
 reaches it between tool calls but counts as another agent's words. Ask does neither. Each question goes to a fresh
 copy of the session as it stands then: `claude -p --resume --fork-session` on the session's own account and model, so
 the copy reads the session's prompt cache and costs about one more turn. The copy gets the earlier questions and
@@ -40,11 +40,11 @@ EARLIER_CHARS = 20_000
 # Files that hold secrets in a session's folder stay closed to the copy, whose answer the page stores and shows;
 # the home folder's own (named too) are outside it, since a session in the home folder has no side chat (`ask`).
 # The copy gets no shell: a command allowed by its prefix can still run other programs (`rg --pre`) or write
-# (`git log --output`). Every credential place the card keeps closed (permissions.SECRET_PLACES, a file or a folder),
+# (`git log --output`). Every credential place the card keeps closed (permissions.secret_places, a file or a folder),
 # and more besides.
 SECRET_FILES = [
     *(path for place in permissions.SECRET_PLACES for path in (f"~/{place}", f"~/{place}/**")),
-    "~/.claude*/.credentials.json", "~/.config/**",
+    "~/.claude*/.credentials.json", "~/.codex*/auth.json", "~/.config/**",
     "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*credentials*", "**/*secret*",
     *(f"**/{name}" for name in permissions.SECRET_NAMES),
 ]
@@ -53,7 +53,7 @@ SECRET_FILES = [
 def denied_reads(home: Path) -> list[str]:
     """SECRET_FILES, and where the credential places lead, as absolute paths (`//`): each place as it resolves and
     every link target inside one, so a credential linked into the session's folder stays closed too."""
-    places = [home / place for place in permissions.SECRET_PLACES]
+    places = [home / place for place in permissions.secret_places(home)]
     targets = {place.resolve() for place in places}
     targets |= {target for place in places for target in permissions.place_contents(place, home)[0]}
     return [*SECRET_FILES, *(path for target in sorted(targets) for path in (f"/{target}", f"/{target}/**"))]
@@ -77,7 +77,7 @@ def ask(
     if step_id is not None and store.get_step(conn, step_id)["item_id"] != item_id:
         raise store.Invalid(f"step {step_id} is not on item {item_id}")
     if session.provider != "claude":
-        raise store.Invalid("Ask copies a Claude session; this one runs on Codex")
+        raise store.Invalid(f"Ask copies a Claude session; this one runs on {config.PROVIDER_NAMES[session.provider]}")
     if Path.home().is_relative_to(Path(session.cwd).resolve()):
         raise store.Invalid(
             f"this session works in {session.cwd}, which holds the home folder's credentials. Ask's copy reads the"
