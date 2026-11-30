@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 from cockpit import config, db, server_logs
-from cockpit.codex_agent import CodexAgent, CodexError, WorkerRetired, mark_interrupted
+from cockpit.codex_agent import CodexAgent, CodexError, CodexThreadGone, WorkerRetired, mark_interrupted
 from cockpit.sessions import Session
 
 log = logging.getLogger(__name__)
@@ -347,6 +347,9 @@ class Handler(socketserver.StreamRequestHandler):
         except WorkerRetired as exc:
             response = {"error": str(exc), "retired": True}
             self.server.retire()
+        except CodexThreadGone as exc:
+            # Delivery records the failed message and alerts the sweeper.
+            response = {"error": str(exc), "session_id": exc.session_id}
         except Exception as exc:
             log.exception("Codex worker request failed")
             response = {"error": str(exc), "session_id": getattr(exc, "session_id", None)}

@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, rank, stages, store
+from cockpit import db, handovers, rank, stages, store
 
 log = logging.getLogger(__name__)
 
@@ -202,6 +202,8 @@ def announce(conn: sqlite3.Connection, wake: Wake, checkouts_dir: Path, now: dat
         target: dict[str, Any] = {"item_id": item["id"]}
         if session is None:
             target["new_cwd"] = _checkout(conn, item, wake.wait, checkouts_dir)
+        elif store.gone_codex_thread(conn, handovers.destination(conn, session)) is not None:
+            return None
         message = store.create_message(conn, "cockpit", message_text(wake), target, checkouts_dir)
         conn.execute(
             "INSERT INTO wakes (item_id, wait, woke_at) VALUES (?, ?, ?)"

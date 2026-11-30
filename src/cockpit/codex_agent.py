@@ -12,6 +12,7 @@ import logging
 import os
 import queue
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -46,6 +47,10 @@ class CodexError(Exception):
         self.session_id = session_id
 
 
+class CodexThreadGone(CodexError):
+    """Codex confirmed this thread has no conversation file."""
+
+
 class WorkerRetired(CodexError):
     """The worker runs older Cockpit code than is installed and takes no new work; nothing reached Codex."""
 
@@ -67,7 +72,7 @@ class AppServer:
 
     def __init__(self, command: str, on_event) -> None:
         self.command, self.on_event = command, on_event
-        self._start_lock = threading.Lock()
+        self._start_lock = threading.RLock()
         self._write_lock = threading.Lock()
         # State and waiters share this lock; pipe writes and event callbacks run outside it.
         self._lock = threading.Lock()
@@ -187,10 +192,12 @@ class AppServer:
             self.on_event({"method": "cockpit/disconnected", "params": {}})
 
     def close(self) -> None:
-        with self._lock:
-            process = self.process
-            self._connected = False
-        if process is not None:
+        with self._start_lock:
+            with self._lock:
+                process = self.process
+                self._connected = False
+            if process is None:
+                return
             if process.poll() is None:
                 process.terminate()
             try:
@@ -198,8 +205,16 @@ class AppServer:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
-        if self._reader is not None and self._reader is not threading.current_thread():
-            self._reader.join(timeout=5)
+            with self._write_lock:
+                if process.stdin is not None:
+                    try:
+                        process.stdin.close()
+                    except BrokenPipeError:
+                        pass
+            if self._reader is not None and self._reader is not threading.current_thread():
+                self._reader.join(timeout=5)
+            if process.stdout is not None and (self._reader is None or not self._reader.is_alive()):
+                process.stdout.close()
 
 
 # The most of a request's own words kept in its event.
@@ -290,11 +305,17 @@ def _check_speed(result: dict[str, Any], speed: str) -> None:
         raise CodexError(f"Codex did not apply {speed} speed (it selected {applied}); no prompt was sent. Check the model catalogue and provider account eligibility.")
 
 
+# Codex can keep writer locks and other descriptors until app-server exits, even after unsubscribe.
+# Recycle after this many thread loads at the next idle boundary, leaving headroom for concurrent turns.
+APP_SERVER_THREAD_LOAD_LIMIT = 64
+
+
 class CodexAgent:
     def __init__(self, db_path: Path, command: str = "codex") -> None:
         self.db_path = db_path
         self._lock = threading.RLock()
         self._loaded: dict[str, subprocess.Popen] = {}
+        self._thread_loads = 0
         self._active: dict[str, tuple[str, str]] = {}
         self._pending: dict[str, dict] = {}
         self._items: dict[str, dict] = {}
@@ -317,12 +338,15 @@ class CodexAgent:
         finally:
             conn.close()
 
-    def owns(self, session_id: str) -> bool:
+    def _thread(self, session_id: str) -> sqlite3.Row | None:
         conn = db.connect(self.db_path)
         try:
-            return conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone() is not None
+            return conn.execute("SELECT * FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone()
         finally:
             conn.close()
+
+    def owns(self, session_id: str) -> bool:
+        return self._thread(session_id) is not None
 
     def sessions(self) -> list[Session]:
         conn = db.connect(self.db_path)
@@ -336,7 +360,7 @@ class CodexAgent:
                 id=r["session_id"][:8], session_id=r["session_id"], name=r["name"],
                 state="blocked" if r["session_id"] in pending else (
                     "working" if r["session_id"] in self._active else (
-                        r["state"] if r["state"] in {"failed", "blocked"} else "done")),
+                        "failed" if r["state"] == "gone" else r["state"] if r["state"] in {"failed", "blocked"} else "done")),
                 pid=self.rpc.process.pid if r["session_id"] in self._loaded and self.rpc.process is not None else None,
                 status="busy" if r["session_id"] in self._active else "idle",
                 tempo="blocked" if r["session_id"] in pending else "active",
@@ -349,13 +373,15 @@ class CodexAgent:
     def lookup(self, session_id: str) -> Session | None:
         return next((s for s in self.sessions() if s.session_id == session_id), None)
 
-    def _restart_if_updated(self) -> None:
-        """Restart an app-server older than the installed Codex while no turn or request of Codex waits on it, so each
-        new thread and message runs on the new version (SPEC SESSION-15). Its threads resume on their next message."""
+    def _recycle_if_idle(self) -> None:
+        """Release resources or pick up an installed Codex update at the start of new work (SPEC SESSION-15)."""
         with self._lock:
-            idle = not self._active and not self._pending
-        if idle and self.rpc.outdated():
-            log.info("Codex was updated since its app-server started; restarting it")
+            if self._active or self._pending:
+                return
+            many_loads = self._thread_loads >= APP_SERVER_THREAD_LOAD_LIMIT
+        if many_loads or self.rpc.outdated():
+            reason = "reached the thread load limit" if many_loads else "Codex was updated"
+            log.info("Restarting the idle Codex app-server: %s", reason)
             self.rpc.close()
 
     def retire_if_idle(self, outdated: Callable[[], bool]) -> bool:
@@ -389,11 +415,14 @@ class CodexAgent:
 
     def _start(self, cwd: Path, name: str, text: str, model: str, effort: str, speed: str,
                message_id: int | None) -> str:
-        self._restart_if_updated()
+        self._recycle_if_idle()
         connection = self.rpc.start()
         result = self.rpc.request_on(connection, "thread/start", {
             "cwd": str(cwd), **_thread_params(model, effort, speed),
         })
+        with self._lock:
+            if self.rpc.is_connected(connection):
+                self._thread_loads += 1
         thread = result["thread"]
         session_id = thread["id"]
         conn = db.connect(self.db_path)
@@ -419,7 +448,9 @@ class CodexAgent:
                     raise CodexError("Codex app-server disconnected; no prompt was sent")
                 self._loaded[session_id] = connection
             self.rpc.request_on(connection, "thread/name/set", {"threadId": session_id, "name": name})
-            self.send(session_id, text)
+            self._send(session_id, text, model, effort, speed)
+        except CodexThreadGone:
+            raise
         except Exception as exc:
             self._save(session_id, state="failed", detail=str(exc))
             raise CodexError(f"Codex thread {session_id} was created; {exc}. Continue that thread rather than starting a duplicate.",
@@ -427,16 +458,19 @@ class CodexAgent:
         return session_id
 
     def send(self, session_id: str, text: str, restart: bool = False) -> None:
-        if not self.owns(session_id):
-            raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
         with self._sending:
             self._refuse_if_retired()
+            thread = self._thread(session_id)
+            if thread is None:
+                raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
+            if thread["state"] == "gone":
+                raise CodexThreadGone(thread["detail"], session_id=session_id)
             if restart:
                 self.interrupt(session_id)
-            self._send(session_id, text)
+            self._recycle_if_idle()
+            self._send(session_id, text, thread["model"], thread["effort"], thread["speed"])
 
-    def _send(self, session_id: str, text: str) -> None:
-        self._restart_if_updated()
+    def _send(self, session_id: str, text: str, model: str | None, effort: str | None, speed: str) -> None:
         with self._lock:
             if session_id in self._active:
                 raise CodexError("Codex is still working; wait for the current turn")
@@ -444,21 +478,24 @@ class CodexAgent:
         with self._lock:
             loaded = self._loaded.get(session_id) is connection
         if not loaded:
-            conn = db.connect(self.db_path)
             try:
-                chosen = conn.execute("SELECT model, effort, speed FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone()
-            finally:
-                conn.close()
-            result = self.rpc.request_on(connection, "thread/resume", {
-                "threadId": session_id, **_thread_params(chosen["model"], chosen["effort"], chosen["speed"]),
-            })
+                result = self.rpc.request_on(connection, "thread/resume", {
+                    "threadId": session_id, **_thread_params(model, effort, speed),
+                })
+            except CodexError as exc:
+                if str(exc) != f"no rollout found for thread id {session_id}":
+                    raise
+                detail = "Codex could not find this thread's conversation file. Start a new session to continue."
+                self._save(session_id, state="gone", detail=detail)
+                raise CodexThreadGone(detail, session_id=session_id) from exc
             try:
-                _check_speed(result, chosen["speed"])
                 with self._lock:
                     # The reader clears loaded threads under this same lock. Check
                     # identity here so its disconnect cannot precede a stale insert.
                     if not self.rpc.is_connected(connection):
                         raise CodexError("Codex app-server disconnected; no prompt was sent")
+                    self._thread_loads += 1
+                    _check_speed(result, speed)
                     self._loaded[session_id] = connection
             except CodexError as exc:
                 self._save(session_id, state="failed", detail=str(exc))
@@ -507,20 +544,24 @@ class CodexAgent:
                 raise CodexError("Codex has not confirmed the interrupted turn ended; no new prompt was sent")
 
     def stop(self, session_id: str) -> None:
-        self.interrupt(session_id)
-        with self._lock:
-            loaded = session_id in self._loaded
-        if loaded:
-            self.rpc.request("thread/unsubscribe", {"threadId": session_id})
+        with self._sending:
+            self.interrupt(session_id)
             with self._lock:
-                self._loaded.pop(session_id, None)
+                connection = self._loaded.get(session_id)
+            if connection is not None:
+                self.rpc.request_on(connection, "thread/unsubscribe", {"threadId": session_id})
+                with self._lock:
+                    self._loaded.pop(session_id, None)
 
     def log(self, session_id: str) -> dict[str, Any]:
         """The end of a Cockpit thread's conversation in sessions.session_log's shape, for the session view (SPEC
         VIEW-26): Codex keeps the thread's items, read newest first a page at a time until the parts fill
         SESSION_LOG_PARTS. `total` counts the parts read, more than shown when older items remain."""
-        if not self.owns(session_id):
+        thread = self._thread(session_id)
+        if thread is None:
             raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
+        if thread["state"] == "gone":
+            raise CodexThreadGone(thread["detail"], session_id=session_id)
         parts: list[dict[str, Any]] = []
         cursor = None
         while True:
@@ -590,6 +631,7 @@ class CodexAgent:
                     self._save(sid, state="failed", detail="Codex disconnected during this turn; check before continuing")
                 self._active.clear()
                 self._loaded.clear()
+                self._thread_loads = 0
                 self._pending.clear()
                 self._ended.notify_all()
             elif "id" in message:

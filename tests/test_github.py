@@ -24,6 +24,26 @@ def pulls_on_the_page(world: World) -> dict[str, dict | None]:
     return {item["key"]: item["pull"] for item in world.client.get("/api/state").json()["items"]}
 
 
+@pytest.mark.parametrize(("installed", "brew", "expected"), [
+    ("/custom/bin/gh", "/opt/homebrew/bin/gh", "gh"),
+    (None, "/opt/homebrew/bin/gh", "/opt/homebrew/bin/gh"),
+    (None, "/usr/local/bin/gh", "/usr/local/bin/gh"),
+    (None, None, "gh"),
+])
+def test_macos_github_cli_falls_back_to_standard_homebrew_paths(monkeypatch, installed, brew, expected):
+    monkeypatch.setattr("cockpit.github.sys.platform", "darwin")
+
+    def which(command, path=None):
+        assert command == "gh"
+        if path is None:
+            return installed
+        assert path == "/opt/homebrew/bin:/usr/local/bin"
+        return brew
+
+    monkeypatch.setattr("cockpit.github.shutil.which", which)
+    assert github.gh_command() == expected
+
+
 def test_an_items_pr_is_its_gh_key_or_else_its_first_pull_link() -> None:
     assert github.pull_ref({"key": "gh:example-org/app#20", "links": [PR_LINK]}) == "example-org/app#20"
     ticket_links = [{"label": "ENG-123", "url": "https://linear.app/x/issue/ENG-123"}, PR_LINK]

@@ -74,7 +74,7 @@ class GitHubError(Exception):
 def _gh(args: list[str]) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
-            ["gh", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False
+            [github.gh_command(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False
         )
     except subprocess.TimeoutExpired as exc:
         raise GitHubError(f"gh took over {TIMEOUT_SECONDS} s") from exc

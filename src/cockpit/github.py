@@ -20,8 +20,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 import sqlite3
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -137,13 +139,20 @@ def pull_ref(item: dict[str, Any]) -> str | None:
     return None
 
 
+def gh_command() -> str:
+    """Resolve gh from PATH, including standard Homebrew locations for a minimal macOS service PATH."""
+    if sys.platform == "darwin" and shutil.which("gh") is None:
+        return shutil.which("gh", path="/opt/homebrew/bin:/usr/local/bin") or "gh"
+    return "gh"
+
+
 def _number(query: str, ref: str) -> dict[str, Any]:
     """GitHub's answer to `query` about the issue or pull request `ref` (`owner/repo#number`)."""
     repo, number = ref.split("#")
     owner, name = repo.split("/")
     try:
         result = subprocess.run(
-            ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"repo={name}",
+            [gh_command(), "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"repo={name}",
              "-F", f"number={number}", "--jq", ".data.repository.issueOrPullRequest"],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False,
         )
@@ -236,7 +245,7 @@ def ask_states(refs: list[str]) -> States:
         repo, number = ref.split("#")
         owner, name = repo.split("/")
         parts.append(STATE_PART.format(index=index, owner=owner, name=name, number=number))
-    args = ["gh", "api", "graphql", "--include", "-f", "query={ " + " ".join(parts) + " }"]
+    args = [gh_command(), "api", "graphql", "--include", "-f", "query={ " + " ".join(parts) + " }"]
     timed_out = False
     for attempt in range(2):
         try:

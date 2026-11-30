@@ -1236,10 +1236,14 @@ class Deliverer:
             return self._start_new(message["id"], Path(message["new_cwd"]), message["new_name"], text, message["new_options"] or {})
         conn = db.connect(self.db_path)
         try:
-            is_codex = conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (message["session_id"],)).fetchone()
+            thread = conn.execute("SELECT state, detail FROM codex_threads WHERE session_id = ?",
+                                  (message["session_id"],)).fetchone()
             acp = conn.execute("SELECT provider FROM acp_sessions WHERE session_id = ?", (message["session_id"],)).fetchone()
         finally:
             conn.close()
+        if thread is not None and thread["state"] == "gone":
+            raise DeliveryError(thread["detail"])
+        is_codex = thread is not None
         if is_codex and (self.codex is None or not self.codex.owns(message["session_id"])):
             raise DeliveryError(
                 "This message goes to a Codex thread, and Codex is not enabled in setup.toml. Cockpit cannot deliver"

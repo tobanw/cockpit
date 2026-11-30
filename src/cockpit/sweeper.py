@@ -51,7 +51,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, parts, patterns, rank, sessions, store, usage
+from cockpit import accounts, config, db, handovers, parts, patterns, rank, sessions, store, usage
 from cockpit.config import user_name
 
 log = logging.getLogger(__name__)
@@ -370,7 +370,9 @@ def _live_sweeper(conn: sqlite3.Connection, exists: SessionExists, provider: str
     """The session the last launch reached while it exists; None for a new one. Looked up outside a transaction, as
     `exists` may list sessions."""
     sweeper = store.sweeper_session(conn)
-    if sweeper is not None and (_session_provider(conn, sweeper) != provider or not exists(sweeper)):
+    if sweeper is not None and (
+        _session_provider(conn, sweeper) != provider or store.gone_codex_thread(conn, sweeper) is not None or not exists(sweeper)
+    ):
         return None
     return sweeper
 
@@ -503,7 +505,8 @@ def stall_wakes(conn: sqlite3.Connection, items: list[dict[str, Any]], cwd: Path
                     or fresh["waiting_on"] != item["waiting_on"] or store.wake_waits_for_place(conn, item["id"])
                 ):
                     continue
-                if store.target_session(conn, item["id"], None) is None:
+                session = store.target_session(conn, item["id"], None)
+                if session is None or store.gone_codex_thread(conn, handovers.destination(conn, session)) is not None:
                     continue
                 message = store.create_message(
                     conn, "cockpit", stall_wake_text(item, pause["away_since"]), {"item_id": item["id"]}, cwd

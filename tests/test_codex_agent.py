@@ -4,14 +4,15 @@ import dataclasses
 import json
 import queue
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
-from cockpit import config, db, delivery, parts, sweeper
-from cockpit.codex_agent import AppServer, CodexAgent, CodexError, ProviderSessions
+from cockpit import config, db, delivery, parts, store, sweeper, wakes
+from cockpit.codex_agent import AppServer, CodexAgent, CodexError, CodexThreadGone, ProviderSessions
 from tests.conftest import SESSION_B
+from tests.test_api import put_item
 
 
 class FakeRpc:
@@ -262,6 +263,85 @@ def test_saved_threads_resume_after_restart_and_send_now_interrupts(world, agent
     assert restarted.rpc.calls[0][0] == "thread/resume"
     restarted.send(SESSION_B, "new direction", restart=True)
     assert [m for m, _ in restarted.rpc.calls][-2:] == ["turn/interrupt", "turn/start"]
+
+
+def test_a_gone_codex_thread_reports_one_failed_wake_and_is_not_retried(world, agent):
+    agent.start(world.checkout, "test", "hello", "gpt-6.2-sol", "high", "standard")
+    finish(agent)
+    agent.rpc.close()
+    item = put_item(world, key="note:missing-thread", title="Finish a report", sessions=[SESSION_B])
+    now = datetime.now(UTC)
+    stalled = item | {"stalled_since": (now - timedelta(hours=1)).isoformat()}
+    request = agent.rpc.request
+
+    def missing(method, params):
+        if method == "thread/resume":
+            attempts.append(params["threadId"])
+            raise CodexError(f"no rollout found for thread id {SESSION_B}")
+        return request(method, params)
+
+    attempts = []
+    agent.rpc.request = missing
+    conn = db.connect(world.db_path)
+    try:
+        db.kv_set(conn, "sweeps_paused", {"at": now.isoformat(), "away_since": now.isoformat()})
+        message_id, = sweeper.stall_wakes(conn, [stalled], world.checkout.parent, now)
+        world.deliverer.send(message_id)
+        message = store.get_message(conn, message_id)
+        assert message["state"] == "failed"
+        assert "Start a new session" in message["detail"]
+        assert store.gone_codex_thread(conn, SESSION_B) == message["detail"]
+        assert agent.lookup(SESSION_B).state == "failed"
+        with pytest.raises(store.Conflict, match="Start a new session"):
+            store.retry_message(conn, message_id, "user")
+        with pytest.raises(CodexThreadGone):
+            CodexAgent(world.db_path).send(SESSION_B, "try after a restart")
+        later = now + timedelta(hours=3)
+        assert sweeper.stall_wakes(conn, [stalled], world.checkout.parent, later) == []
+        wait = {"kind": "person", "who": "Alex", "until": now.isoformat()}
+        conn.execute("UPDATE items SET waiting_on = ? WHERE id = ?", (json.dumps([wait]), item["id"]))
+        assert wakes.check_once(conn, lambda ref: None, world.checkout.parent, later) == []
+        assert conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'message.failed' AND item_id = ?",
+                            (item["id"],)).fetchone()[0] == 1
+        assert attempts == [SESSION_B]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("error", [
+    "failed to locate thread: Too many open files (os error 24)",
+    "no rollout found for thread id 00000000-0000-4000-8000-000000000000",
+])
+def test_other_resume_errors_keep_the_thread_resumable(world, agent, monkeypatch, error):
+    agent.start(world.checkout, "test", "hello", "gpt-6.2-sol", "high", "standard")
+    finish(agent)
+    agent.rpc.close()
+
+    def refuse(*args):
+        raise CodexError(error)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(agent.rpc, "request_on", refuse)
+        with pytest.raises(CodexError) as refused:
+            agent.send(SESSION_B, "continue")
+        assert type(refused.value) is CodexError
+    agent.send(SESSION_B, "retry")
+    assert agent.lookup(SESSION_B).working_now
+
+
+def test_app_server_releases_old_thread_resources_at_the_next_idle_send(world, agent, monkeypatch):
+    monkeypatch.setattr("cockpit.codex_agent.APP_SERVER_THREAD_LOAD_LIMIT", 1)
+    agent.start(world.checkout, "test", "hello", "gpt-6.2-sol", "high", "standard")
+    with pytest.raises(CodexError, match="still working"):
+        agent.send(SESSION_B, "too soon")
+    assert agent.rpc.closed == 0
+
+    finish(agent)
+    agent.stop(SESSION_B)
+    assert agent.rpc.closed == 0
+    agent.send(SESSION_B, "continue")
+    assert agent.rpc.closed == 1
+    assert [method for method, _ in agent.rpc.calls][-3:] == ["thread/unsubscribe", "thread/resume", "turn/start"]
 
 
 def test_an_update_restarts_the_app_server_once_no_turn_needs_it(world, agent):
@@ -553,8 +633,10 @@ for line in sys.stdin:
         assert rpc.request("ping", {}) == {"ok": True}
         assert events[0]["id"] == 99 and events[0]["method"] == "approve"
         assert rpc.version is None and not rpc.outdated()
+        process = rpc.process
     finally:
         rpc.close()
+    assert process.stdin.closed and process.stdout.closed
 
 
 class SyntheticCodexProcess:
@@ -562,8 +644,8 @@ class SyntheticCodexProcess:
 
     def __init__(self):
         self.output = queue.Queue()
-        self.stdout = iter(self.output.get, None)
-        self.stdin = SimpleNamespace(write=self.write, flush=lambda: None)
+        self.stdout = self
+        self.stdin = SimpleNamespace(write=self.write, flush=lambda: None, close=lambda: None)
         self.pid = 999
         self.returncode = None
         self.output_ended = False
@@ -571,6 +653,12 @@ class SyntheticCodexProcess:
         self.reaped = False
         self.loaded = False
         self.calls = []
+
+    def __iter__(self):
+        return iter(self.output.get, None)
+
+    def close(self):
+        pass
 
     def poll(self):
         return self.returncode

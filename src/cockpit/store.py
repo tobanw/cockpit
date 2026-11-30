@@ -5341,6 +5341,14 @@ def get_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
     return message
 
 
+def gone_codex_thread(conn: sqlite3.Connection, session_id: str | None) -> str | None:
+    """The saved reason Codex cannot resume this thread, if it confirmed its conversation is missing."""
+    row = conn.execute(
+        "SELECT detail FROM codex_threads WHERE session_id = ? AND state = 'gone'", (session_id,)
+    ).fetchone()
+    return row["detail"] if row is not None else None
+
+
 def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict[str, Any]:
     """Queue an unchanged failed message again, preserving its author and saved choices.
 
@@ -5353,6 +5361,9 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
     if pending_handover is not None and message["handover_context"] is None:
         raise Conflict("Use Hand to Codex again so Cockpit can check and stop the Claude session before retrying.")
     with db.transaction(conn):
+        gone = gone_codex_thread(conn, message["session_id"])
+        if gone is not None:
+            raise Conflict(gone)
         updated = conn.execute(
             "UPDATE messages SET state = 'queued', detail = '', waits_since = NULL, capacity_since = NULL"
             " WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",

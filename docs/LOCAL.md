@@ -47,7 +47,8 @@ Stop any foreground server before starting the service on the same port.
 
 `cockpit service install` writes a per-user LaunchAgent with an absolute Python
 path and `-m cockpit.server`. It starts at login and restarts on failure.
-PATH is captured at installation so provider tools remain available. Logs go to
+PATH is captured at installation so provider tools remain available. GitHub checks
+also look for `gh` in the standard macOS Homebrew locations. Logs go to
 `~/.local/share/cockpit/logs/server.log`. `cockpit service status`, `start` and
 `stop` manage it. On Linux, run the server directly or configure a systemd user
 service using the installed executable and the PATH your provider tools need.
