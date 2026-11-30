@@ -153,23 +153,42 @@ still needs a live check.
 
 ### Gemini and Grok
 
-Cockpit can also run sessions on the [Gemini CLI](https://github.com/google-gemini/gemini-cli)
-and on [Grok Build](https://github.com/xai-org/grok-build), xAI's coding agent CLI. It drives
-both over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP): `gemini --acp`
-and `grok agent stdio`. Install the CLI, sign in once by running it in a terminal, and add
-`"gemini"` or `"grok"` to `providers` in `setup.toml`. `gemini_command` and `grok_command`
-name the executables if they are not on PATH. The new-session menu then offers them:
-Gemini's models are the CLI's own aliases (Auto, Pro, Flash, Flash-Lite), and Grok runs on
-the CLI's default model.
+Cockpit can also run Gemini sessions on Google's
+[Antigravity](https://antigravity.google) CLI, `agy`, and sessions on
+[Grok Build](https://github.com/xai-org/grok-build), xAI's coding agent CLI. It drives both
+over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP): `agy acp` and
+`grok agent stdio`. Install the CLI on the machine Cockpit runs on, sign in once in a
+terminal, and add `"gemini"` or `"grok"` to `providers` in `setup.toml`; Cockpit runs `agy`
+and `grok` from PATH, and a provider left out of `providers` starts nothing and shows nothing.
 
-Gemini approves file edits by itself and asks before anything else; Grok runs in its auto
-permission mode. A request either one makes appears as a card on Cockpit, as Codex's do.
-The session view shows each session's messages and tool calls, which Cockpit keeps as they
-stream.
+Antigravity's sign-in is `SSH_CONNECTION="127.0.0.1 0 127.0.0.1 0" agy acp --login`, which
+prints Google's link and waits for the code Google's page shows. The `SSH_CONNECTION` setting
+makes it keep the sign-in in `~/.gemini` rather than a desktop keyring. Cockpit starts
+Antigravity the way [T3 Code](https://github.com/pingdotgg/t3code) does: without Google API
+keys or cloud project settings from its own environment, so Antigravity uses that stored
+sign-in, and with Antigravity's automatic updates off.
 
-These agents are the server's children. A Cockpit restart ends their running turns, and the
-session's next message loads it again. Cockpit shows no usage meters for them, and the
-emergency session runs only Claude and Codex.
+The new-session menu then offers them. Grok runs on its CLI's default model. For new Gemini
+sessions, the model picker starts on Gemini 4 Neon. Choose **Default** to let Antigravity pick the model.
+The menu also lists the models Antigravity last reported for the Google account. Cockpit
+applies a named model over ACP when the session starts and when it loads again. If the
+account lacks that model, Cockpit reports it as unavailable and leaves the prompt unsent.
+A session keeps its choice of agent and model option.
+
+Both agents ask before the tool calls their settings leave to the user. A request either one
+makes appears as a card on Cockpit, as Codex's do, with the command, files and diff the agent
+sent. A question Antigravity asks appears as a question card whose options are answer keys;
+one press answers it. Antigravity can also reply after its turn ended, when work it ran in the
+background finishes: Cockpit shows that reply as a new turn until Antigravity reports its usage,
+or until it has been quiet for 15 minutes. Each Antigravity process gets its own temporary
+folder, which goes when the process ends. Cockpit runs one Antigravity process per working
+folder, which serves all its models, and one Grok process per model and working folder, so a
+checkout's `.env` reaches only that checkout's sessions. The session view shows each session's
+messages and each tool call's kind and status; Cockpit keeps no call title, input or output.
+
+These agents are the server's children. A Cockpit restart ends their running turns and marks
+them failed, and the session's next message loads it again. The sidebar foot shows Gemini's
+usage limits but none for Grok. The emergency session runs only Claude and Codex.
 
 Claude permission prompts reach Cockpit through two hooks in your Claude Code
 settings. Add these entries to the existing `hooks` object, preserving other hooks:
@@ -244,7 +263,8 @@ Claude Code passes subscription limits to its
 [status-line command](https://code.claude.com/docs/en/statusline#rate-limit-usage).
 The small [capture script](docs/claude-statusline.py) saves them for Cockpit in
 `~/.claude/rate-limits.json`. It reads the status-line JSON, uses an email you supply,
-and prints the five-hour and weekly percentages. It needs Python 3.12 on macOS or Linux.
+and prints the five-hour and weekly percentages. A session of a named instance writes
+to that instance's own file ([separate instances](docs/LOCAL.md#separate-instances)). It needs Python 3.12 on macOS or Linux.
 From the checkout, install it with:
 
 ```bash
@@ -309,10 +329,9 @@ Press Cmd+K (Ctrl+K on Windows/Linux) to search work, sessions and actions. Pres
 `?` for the shortcut guide. J/K select rows, Enter opens one, and Cmd+Enter sends
 the current reply. Single-key shortcuts pause in text fields.
 
-The Settings page (in the Cockpit menu) offers Vim editing for session prompts and
-replies, using the bundled CodeMirror editor. `i` enters Insert mode, Esc returns to
-Normal mode, and Tab leaves the editor. The preference is saved per browser. The
-same page sets when the morning briefing and weekly digest come, and the time zone.
+The Cockpit menu offers Vim editing for session prompts and replies, using the
+bundled CodeMirror editor. `i` enters Insert mode, Esc returns to Normal mode, and
+Tab leaves the editor. The preference is saved per browser.
 
 ## Development and tests
 

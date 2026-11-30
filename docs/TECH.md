@@ -33,7 +33,7 @@ The configuration directory is private (0700). Authentication files use 0600:
 `token` for agents, `cookie-key` for browser session signatures, `local-login-token`
 for local browser sign-in, and `google-oauth-client.json` for Google mode.
 The database is `~/.local/share/cockpit/cockpit.db`. A named instance
-(`COCKPIT_INSTANCE`, SPEC SCOPE-6) uses `~/.config/cockpit-<name>` and
+(`COCKPIT_INSTANCE`, SPEC SCOPE-7) uses `~/.config/cockpit-<name>` and
 `~/.local/share/cockpit-<name>` instead, with Claude and Codex folders of its own;
 [LOCAL.md](LOCAL.md#separate-instances) lists them.
 
@@ -234,6 +234,11 @@ records a request that fails, say while Cockpit restarts. The global filter abov
 replaces the whole path and query string, and drops the `Referer` header, which holds
 the link when a visitor presses Sign in. Caddy already hides the `Cookie` header in
 logs while `log_credentials` stays off, its default.
+
+Every site in front of Cockpit drops `Authorization`, so the agents' local token
+works only from the machine itself. The Mac recorder therefore sends its key in
+`X-Cockpit-Mac-Key`; Cockpit reads the agent token from `Authorization` alone, so
+that header never counts as the token.
 
 ## 3. Data model
 
@@ -487,11 +492,22 @@ timezone determines the morning schedule. Collection depends on the selected
 agent's available connectors. The summary comes first; detail remains available
 on the briefing page.
 
-Once a week, on the day and hour set on the Settings page (`settings.py`, CONTROL-34; Sunday 08:00 by
-default), a weekly digest (VIEW-36) follows the same path: its own
-task and session, handed that week's stored briefings rather than reading the
-sources again. Digests live in the `briefings` table with `kind = 'weekly'`, so
-the page, read step and comments work as they do for a briefing.
+With `weekly_digest` in the setup's `features`, a weekly digest (VIEW-37)
+follows the same path: from 08:00 on Sunday, once that day's briefing is stored
+or by noon, its own task and session, handed that week's stored briefings
+rather than reading the sources again. A week missed on Sunday is asked for
+when Cockpit runs again, until the next Sunday's digest is due. Digests live in
+the `briefings` table with `kind = 'weekly'` and their own read mark, so the
+page, read step and comments work as they do for a briefing. Without the
+feature none of this runs, and the page and API leave digests out.
+
+With `settings_page` in the setup's `features`, the Settings page (CONTROL-35)
+changes the briefing's hour and the digest's day and hour, or turns the digest
+off. The kv record `schedule` holds only the values the user changed from the
+defaults in `briefing.SCHEDULE`; without the feature Cockpit ignores it. The
+digest then waits four hours after its hour for that day's briefing, across
+midnight when the hour is late, and `_digest_week` gives the scheduler, its
+retry and the Briefing page one week boundary.
 
 ## 8. Tracking and usage
 

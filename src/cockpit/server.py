@@ -22,6 +22,7 @@ from cockpit import (
     activity,
     auth,
     briefing,
+    checker,
     codex,
     codex_agent,
     codex_login,
@@ -51,10 +52,12 @@ from cockpit import (
     sessions,
     sidechat,
     spend,
+    spend_worker,
     stages,
     store,
     sweeper,
     updates,
+    views,
     wakes,
 )
 from cockpit.app import HidePublicLinks, Settings, create_app
@@ -173,7 +176,7 @@ def launch_briefing_once(deliverer: delivery.Deliverer) -> None:
 
 
 def launch_digest_once(deliverer: delivery.Deliverer) -> None:
-    """Start a session on the weekly digest's task when the digest is due (briefing.py, SPEC VIEW-36)."""
+    """Start a session on the week's digest task when the weekly digest is on and due (briefing.py)."""
     conn = db.connect(config.DB_PATH)
     try:
         message_id = briefing.launch_digest_once(conn, config.setup(), datetime.now(UTC))
@@ -212,8 +215,8 @@ def cut_short(what: str, exc: Exception) -> bool:
 def wake_sweeper_forever(
     deliverer: delivery.Deliverer, session_cache: sessions.SessionCache, spend_index: spend.SpendIndex
 ) -> None:
-    """Every poll: close held permission withdrawals; ask for the morning briefing and the weekly digest when
-    they are due (briefing.py); put each session's question to
+    """Every poll: close held permission withdrawals; ask for the morning briefing, and the weekly digest when it
+    is on, when due (briefing.py); put each session's question to
     the user as a step and close the ones answered (questions.py); tell the sessions Claude's usage limit
     stopped to continue once usage is back (limits.py), and the ones a sign-out stopped once their account is
     signed in again, the sweeper with a full sweep (logins.py); send the
@@ -291,6 +294,11 @@ def wake_sweeper_forever(
                 except Exception as exc:
                     if not cut_short("resending to sessions stopped on an API error", exc):
                         log.exception("resending to sessions stopped on an API error failed")
+                try:
+                    to_send += checker.sync(conn, datetime.now(UTC), config.setup().checkouts)
+                except Exception as exc:
+                    if not cut_short("asking sessions to try calls again that auto mode's checker gave no verdict on", exc):
+                        log.exception("asking sessions to try calls again that auto mode's checker gave no verdict on failed")
                 sidechat.expire(conn, datetime.now(UTC))
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
@@ -327,6 +335,8 @@ def wake_sweeper_forever(
 
                 # On its own: a failed lookup here must not keep the messages queued above from going out.
                 try:
+                    # Keep the install's background availability read fresh between launches, also with no page open.
+                    sweeper.provider(conn, datetime.now(UTC))
                     message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
                     purpose = f"a last check before sweeps stop while {user_name()} is away"
                     if message_id is None and swept is not None and sweeper.paused(conn) is None:
@@ -372,7 +382,8 @@ def wake_sweeper_forever(
                     ).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
-                deliverer.send(message_id)
+                # On a thread like the sends above: a resume holds its send until the prompt is in the transcript.
+                deliverer.start(f"send-{message_id}", deliverer.send, message_id)
         except Exception as exc:
             if not cut_short("waking the sweeper", exc):
                 log.exception("waking the sweeper failed")
@@ -488,6 +499,7 @@ def check_pulls_forever() -> None:
     (SPEC NEXT-66), at startup and every github.CHECK_SECONDS."""
     failed: dict[str, datetime] = {}
     failed_states: dict[str, datetime] = {}
+    state_backoff = github.StateBackoff()
     while True:
         try:
             conn = db.connect(config.DB_PATH)
@@ -503,7 +515,7 @@ def check_pulls_forever() -> None:
             conn = db.connect(config.DB_PATH)
             try:
                 changed = github.check_states(
-                    conn, github.ask_states, store.linked_pulls(conn), failed_states, datetime.now(UTC)
+                    conn, github.ask_states, store.linked_pulls(conn), failed_states, datetime.now(UTC), state_backoff,
                 )
             finally:
                 conn.close()
@@ -643,6 +655,15 @@ def check_tools_forever() -> None:
         time.sleep(updates.CHECK_SECONDS)
 
 
+def session_agents(providers: tuple[str, ...], codex_client: codex_worker.WorkerClient | None) -> tuple[
+        acp_agent.Agents | codex_worker.WorkerClient | None, dict[str, acp_agent.AcpAgent]]:
+    """What delivery runs Codex and the ACP agents (SPEC SESSION-30) through, and the ACP agents: one for each ACP
+    provider setup lists. With none, delivery gets the Codex client alone, as without them."""
+    acp = {provider: acp_agent.AcpAgent(config.DB_PATH, provider)
+           for provider in config.ACP_PROVIDERS if provider in providers}
+    return (acp_agent.Agents(codex_client, acp) if acp else codex_client), acp
+
+
 def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
     """Check commands left unfinished across a restart and tell their sessions what is known."""
     conn = db.connect(config.DB_PATH)
@@ -705,7 +726,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     started_at = db.now_iso()
     setup = config.setup()
-    # Before anything starts a process, so every session and run it starts belongs to this instance (SPEC SCOPE-6).
+    # Before anything starts a process, so every session and run it starts belongs to this instance (SPEC SCOPE-7).
     os.environ.update(config.instance_environment())
     config.private_data_dirs()
     settings = Settings(
@@ -739,10 +760,7 @@ def main() -> None:
         default_provider=setup.default_provider,
     )
     codex_client = codex_worker.WorkerClient(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
-    # The ACP agents (SPEC SESSION-26) and Codex behind one set of methods; None while only Claude is enabled.
-    acp = {provider: acp_agent.AcpAgent(config.DB_PATH, provider, getattr(setup, f"{provider}_command"))
-           for provider in config.ACP_PROVIDERS if provider in setup.providers}
-    agent = acp_agent.Agents(codex_client, acp) if codex_client is not None or acp else None
+    agent, acp = session_agents(setup.providers, codex_client)
     claude_cache = sessions.SessionCache(
         config.ACCOUNTS, lambda: moves.moved(config.DB_PATH), lambda: removals.listed(config.DB_PATH)
     ) if "claude" in setup.providers else None
@@ -770,7 +788,11 @@ def main() -> None:
     codex_index = codex.CodexIndex(config.CODEX_HOMES)
     # Before the app, whose start logs the deliveries and turns a restart cut off (SPEC TRACK-12).
     capture, capture_writer, capture_db = server_logs.install(config.DB_PATH, started_at)
-    app = create_app(settings, deliverer, session_cache, spend_index, codex_index, parts.installed())
+    view_pool = views.Pool(config.SETUP_PATH, parts.PACKAGE, sessions.PROJECTS_DIR)
+    app = create_app(settings, deliverer, session_cache, spend_index, codex_index, parts.installed(), view_pool.read)
+    for each in acp.values():
+        each.mark_interrupted()
+    usage_worker = spend_worker.start(spend_index)
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
     threading.Thread(target=fold_activity_forever, name="activity-fold", daemon=True).start()
@@ -785,7 +807,7 @@ def main() -> None:
         threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()
         threading.Thread(target=history_forever, args=(session_cache,), name="item-history", daemon=True).start()
         threading.Thread(target=resets.refresh_forever, args=(signed_in,), name="banked-resets", daemon=True).start()
-    threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
+    threading.Thread(target=spend.refresh_codex_forever, args=(codex_index,), name="codex-spend", daemon=True).start()
     threading.Thread(target=check_codex_forever, args=(codex_index, setup.codex_command), name="codex-accounts", daemon=True).start()
     threading.Thread(target=check_tools_forever, name="tool-versions", daemon=True).start()
     threading.Thread(
@@ -809,6 +831,8 @@ def main() -> None:
 
     def finish() -> None:
         """Writes the last minute's request counts and the log lines still queued."""
+        usage_worker.stop()
+        view_pool.stop()
         flush_requests(app.state.requests)
         capture_writer.stop()
 

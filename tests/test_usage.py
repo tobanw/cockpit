@@ -151,7 +151,7 @@ def test_a_broken_file_is_reported(tmp_path: Path, text: str) -> None:
 
 def test_the_state_carries_the_usage(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(machine, "read", lambda: {"level": "under"})
-    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": "", "codex": [], "machine": {"level": "under", "tasks_now": None}}
+    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": "", "codex": [], "gemini": None, "machine": {"level": "under", "tasks_now": None}}
     now = datetime.now(UTC).timestamp()
     limits = {"five_hour": {"used_percentage": 10, "resets_at": now + 3600}}
     save(world.claude_rate_limits, {"sam@example.com": record(ACCOUNT, limits, now)})
@@ -250,7 +250,7 @@ def test_banked_resets_and_windows_are_kept_by_address_so_a_folder_signed_in_ane
 def test_a_folder_signed_in_anew_while_its_usage_is_read_files_no_answer_under_the_old_address(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CODEX-267: the answer for the new address was kept under the address listed before the read."""
+    """Before this fix, the answer for the new address was kept under the address listed before the read."""
     work = config.Account(name="work", letter="K", folder=tmp_path, state=tmp_path / "claude-work.json", default=False)
     body = {"cedar_ember": {"eligible": True, "grants": [GRANT], "cooldown_until": None},
             "five_hour": None, "seven_day": {"utilization": 1.0, "resets_at": "2026-10-24T12:00:00+00:00"}}

@@ -7,7 +7,8 @@ use Google OAuth. Provider selection and browser authentication are independent.
 ## Local authentication
 
 `auth_mode = "local"` accepts only `http://127.0.0.1:<port>` or
-`http://localhost:<port>`, where `port` in the setup file defaults to 8790. The
+`http://localhost:<port>`, where `port` in the setup file is 8790, and only a named
+instance (below) may set another. The
 server binds IPv4 loopback on that port and disables proxy-header
 handling. Each request checks the socket peer and exact Host, including its port.
 Browser writes require the configured Origin, including sign-in and sign-out.
@@ -55,16 +56,18 @@ restarts it.
 
 The host must remain awake and online for Cockpit and its agents to work.
 On Linux, Claude commands run in their own systemd scope; on macOS they run
-directly. `claude_sockets_dir` overrides the platform socket directory if needed.
+directly. Cockpit writes to a live Claude session over the socket that session's
+`sessions/<pid>.json` names. For a Claude release that names none, Cockpit uses the
+platform socket directory, and `claude_sockets_dir` overrides that directory if needed.
 
 ## Separate instances
 
 One user can run separate Cockpits side by side, for example one for work and one
-for personal projects. Each instance has its own setup, database, inbox,
-priorities, sweeper, port and service, and its own Claude and Codex sign-ins, so
-nothing one does shows in the other. Choose an instance with `COCKPIT_INSTANCE`,
-a lowercase name such as `personal`. Leaving it unset is the instance a single
-Cockpit has always been, with the folders below in the first column.
+for personal projects (SPEC SCOPE-7). Each instance has its own setup, database,
+inbox, port, service, cookies, and Claude and Codex sign-ins, so nothing one does
+shows in the other. `COCKPIT_INSTANCE`, a lowercase name such as `personal`, picks
+the instance, and nothing else does. Leaving it unset is the instance a single
+Cockpit has always been, with the names in the first column.
 
 | | Unnamed | `COCKPIT_INSTANCE=personal` |
 | --- | --- | --- |
@@ -74,7 +77,7 @@ Cockpit has always been, with the folders below in the first column.
 | Codex accounts | `~/.codex`, `~/.codex-2` | `~/.codex-personal`, `~/.codex-personal-2` |
 | macOS LaunchAgent | `cockpit.server` | `cockpit.server.personal` |
 | Linux systemd unit | `cockpit` | `cockpit-personal` |
-| Local sign-in cookie | `cockpit_local_session` | `cockpit_local_session-personal` |
+| Browser cookies | `cockpit_local_session`, `__Host-cockpit_session`, ... | the same names ending in `-personal` |
 
 Set a second instance up with its own port:
 
@@ -86,18 +89,30 @@ cockpit service install                        # or run cockpit-server in this s
 cockpit login
 ```
 
-Commands that manage an instance (`setup`, `service`, `deploy`, `login`,
-`cockpit-server`) need `COCKPIT_INSTANCE` in their environment; `cockpit service install`
-writes it into the LaunchAgent, and a Linux unit `cockpit-personal.service` needs
-`Environment=COCKPIT_INSTANCE=personal`. Sessions don't:
-the server puts it in the environment of everything it starts, and a session that
-runs on one of an instance's Claude or Codex folders reaches that instance even
-when something else started it. Give the instance's Claude folder the same hooks
-and status line as `~/.claude/settings.json`; for the status line, pass
-`--file ~/.claude-personal/rate-limits.json` to the capture script. On Linux,
-`COCKPIT_INSTANCE=personal scripts/second-account.sh` sets up the instance's second
-Claude folder. Give each instance its own `checkouts` folder, and use a different
-browser profile or the separate cookie keeps both signed in in one browser.
+Every `cockpit` command for the instance needs `COCKPIT_INSTANCE` in its
+environment, and so does a `claude` you start by hand for it. `cockpit service
+install` writes it into the LaunchAgent; a Linux unit `cockpit-personal.service`
+needs `Environment=COCKPIT_INSTANCE=personal`. The server puts it in the
+environment of every session and program it starts, with `CODEX_HOME` set to the
+instance's first Codex folder in place of any the shell set. `setup --local` writes
+an `attach` command that carries the name.
+
+Give the instance's Claude folder the same hooks and status line as
+`~/.claude/settings.json` (`cockpit-standing-rules` run with `COCKPIT_INSTANCE`
+installs its rules there); the capture script writes to the instance's own
+`rate-limits.json` because its sessions carry `COCKPIT_INSTANCE`. A second Claude
+folder, `~/.claude-personal-2`, needs the shared entries `scripts/second-account.sh`
+makes for `~/.claude-work`, linked to `~/.claude-personal`. Give each instance its own
+`checkouts` folder. Instances may share one virtualenv: `cockpit deploy` takes one
+lock for all of them. Instances that share a virtualenv share code, though:
+deploying one changes what the other runs at its next restart and in its next
+Codex worker, so give each instance its own virtualenv when they should deploy
+independently. A credential file of any instance stays closed on every
+instance's permission card. The connector gateway (`/api/connectors/mcp`)
+answers only on port 8790, so an instance on another port has none. In Google
+mode, give each instance its own hostname: a browser sends a host's cookies to
+every port, so the cookie names keep the sign-ins apart, but each server would
+still receive the other's cookies.
 
 ## Updating the service
 
@@ -155,8 +170,10 @@ Completion, resolution and disconnects clear stale prompts. Replies enter item
 history with their turn timestamps.
 
 The worker starts on demand. On Linux it runs as a separate user service managed
-by systemd, named `cockpit-codex-<database-path-hash>`, so a systemd user session
-is required even when running the web server in the foreground. The caller's
+by systemd, named `cockpit-codex-<database-path-hash>-<launch-id>`, so a systemd
+user session is required even when running the web server in the foreground. The
+new service can start while the previous one exits. A lock lets only one worker
+use the database and own the socket at a time. The caller's
 environment is forwarded when the worker starts, including PATH and CODEX_HOME
 when set. Changes to that environment take effect when the worker next starts.
 The CLI keeps its configured login and model provider, including a configured
@@ -165,15 +182,15 @@ On macOS the worker starts as a separate launchd job, named `cockpit.codex.<id>`
 Its log is `~/.local/share/cockpit/logs/codex-worker.log`; Linux logs go to the journal.
 Worker warnings and errors also appear in Cockpit's server logs.
 
-The worker continues using a private copy of its Cockpit package across deploys.
-Copies live under `~/.local/share/cockpit/codex-worker-code`; remove old copies
-only after stopping their workers. Worker code updates take effect when that worker
-next starts. Before explicitly stopping or updating the worker, check that no
-Codex turn or request is active. On Linux, find its unit with
-`systemctl --user list-units 'cockpit-codex-*'` and stop that unit. The next request
-requiring Codex starts the worker with the newly installed code. On macOS, stop the worker
+The worker continues using a private copy of its Cockpit package across deploys,
+so a deploy cuts off no Codex turn. Copies live under `~/.local/share/cockpit/codex-worker-code`.
+When a start or message reaches a worker whose copy differs from the installed package,
+and no Codex turn or request is open, the worker refuses it, exits, and the caller sends it again
+to a new worker on the installed code. Each worker removes the other copies once it holds the worker lock.
+To stop the worker by hand, first check that no Codex turn or request is active. On Linux, find its unit with
+`systemctl --user list-units 'cockpit-codex-*'` and stop that unit. On macOS, stop it
 with `launchctl bootout gui/$(id -u)/cockpit.codex.<id>`, using its job label from
-`launchctl list`. Stopping only the web service leaves Codex work running. A machine reboot or worker loss interrupts
+`launchctl list`. The next request requiring Codex starts a worker. Stopping only the web service leaves Codex work running. A machine reboot or worker loss interrupts
 turns and clears pending approvals. Messages whose delivery status cannot be
 determined stay failed until an explicit retry. Database changes and the protocol between the web server and
 worker must remain compatible with a surviving worker.

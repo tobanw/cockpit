@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from cockpit import app, cli, config, local, parts
 from cockpit.app import create_app
+from cockpit.views import read as read_view
 from tests.test_setup import write_setup
 
 ORIGIN = "http://127.0.0.1:8790"
@@ -35,7 +36,7 @@ def sign_in(browser, origin):
 def client(world, peer="127.0.0.1", **changes):
     settings = dataclasses.replace(world.settings, **({"auth_mode": "local", "origin": ORIGIN, "google": None,
                                                       "local_login_token": LOGIN_TOKEN} | changes))
-    app = create_app(settings, world.deliverer, world.cache, world.spend_index, world.codex_index, [])
+    app = create_app(settings, world.deliverer, world.cache, world.spend_index, world.codex_index, [], read_view)
     return TestClient(app, base_url=settings.origin, client=(peer, 15432), follow_redirects=False)
 
 
@@ -294,7 +295,7 @@ def test_local_setup_preserves_unicode_in_toml(tmp_path, monkeypatch):
     monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
     config.setup.cache_clear()
     try:
-        local.initialize(repo, "codex", "Sam", "UTC")
+        local.initialize(repo, "codex", "Sam", "UTC", config.DEFAULT_PORT)
         setup = config.setup()
         assert setup.spec_repo == repo and setup.checkouts == repo.parent
         assert setup.name == "Sam"
@@ -368,8 +369,7 @@ def test_deploy_on_linux_restarts_the_systemd_service_apart(tmp_path, monkeypatc
     finally:
         config.setup.cache_clear()
     assert "restarts in" in said and "Reload" in said
-    assert calls[-1] == ("restart", ["/bin/sh", "-c", local.SYSTEMD_RESTART_SCRIPT, "sh", str(local.RESTART_DELAY_SECONDS),
-                                     "cockpit"])
+    assert calls[-1] == ("restart", ["/bin/sh", "-c", local.SYSTEMD_RESTART_SCRIPT, "sh", str(local.RESTART_DELAY_SECONDS)])
     assert [call[0] for call in calls].count("restart") == 1
 
 
@@ -595,7 +595,7 @@ def test_local_subresources_work_with_only_a_cookie_and_api_aliases_require_secr
                         headers=headers).json()
     assert browser.get(f"/pages/{page['id']}").status_code == 200
     assert browser.get(f"/pages/{page['id']}/figure").status_code == 200
-    for path in ("/", "/classic", "/spec", "/skills", "/writing", "/usage", "/server", "/briefing", "/pages", "/emergency"):
+    for path in ("/", "/spec", "/skills", "/writing", "/usage", "/server", "/briefing", "/pages", "/emergency"):
         response = browser.get(path)
         assert response.status_code == 200
         assert "local-auth.js" in response.text.split("<script", 1)[1].split("</script>", 1)[0]
@@ -651,3 +651,19 @@ def test_server_start_tightens_only_its_private_data_directories(tmp_path, monke
 def test_google_mode_keeps_its_browser_requests_unchanged(world):
     assert world.client.get("/static/local-auth.js").text == ""
     assert world.client.get("/api/state").status_code == 200
+
+
+def test_setup_refuses_another_port_without_an_instance_in_one_line(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "config"
+    monkeypatch.setattr(config, "CONFIG_DIR", folder)
+    monkeypatch.setattr(config, "SETUP_PATH", folder / "setup.toml")
+    monkeypatch.setattr(config, "LOCAL_LOGIN_PATH", folder / "local-login-token")
+    monkeypatch.setattr(local, "codex_command", lambda: "codex")
+    config.setup.cache_clear()
+    try:
+        repo = str(Path(__file__).resolve().parents[1])
+        assert cli.main(["setup", "--local", "--repo", repo, "--port", "8791"]) == 1
+        assert "port must be 8790 without COCKPIT_INSTANCE" in capsys.readouterr().err
+        assert not config.SETUP_PATH.exists()
+    finally:
+        config.setup.cache_clear()

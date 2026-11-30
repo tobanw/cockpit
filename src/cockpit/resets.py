@@ -137,7 +137,7 @@ def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:
 def refresh(account: Account, address: str, signed_in: Callable[[], list[tuple[Account, str]]], now: datetime) -> None:
     """Read the account's resets and windows and keep them under `address`, the address it was listed with, if the
     folder is still signed in with it once the answer is in: a sign-in with another address in between would file
-    that address's answer under this one (CODEX-267), as Codex's reading checks too (codex.AccountIndex.ask)."""
+    that address's answer under this one, as Codex's reading checks too (codex.AccountIndex.ask)."""
     body = fetch(account, now)
     if body is None:
         return
