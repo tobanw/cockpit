@@ -212,7 +212,7 @@ def test_a_part_adds_tags_to_the_usage_page(world: World) -> None:
 
 def test_the_base_app_has_only_its_own_state_fields(world: World) -> None:
     state = client(world, []).get("/api/state").json()
-    assert set(state["usage"]) == {"accounts", "error", "codex", "machine"}
+    assert set(state["usage"]) == {"accounts", "error", "codex", "gemini", "machine"}
 
 
 def test_base_install_sends_native_model_names() -> None:
@@ -260,7 +260,7 @@ def test_a_part_supplies_its_tables_and_hidden_items(monkeypatch: pytest.MonkeyP
         return {row[0] for row in conn.execute("SELECT item_id FROM hidden_items")}
 
     monkeypatch.setattr(parts.importlib.util, "find_spec", lambda package: True)
-    package = SimpleNamespace(create_tables=create_tables, HIDDEN_ITEMS=hidden)
+    package = SimpleNamespace(SETUP_TABLES={}, create_tables=create_tables, HIDDEN_ITEMS=hidden)
     monkeypatch.setattr(parts.importlib, "import_module", lambda name: package)
     conn = sqlite3.connect(":memory:")
     try:

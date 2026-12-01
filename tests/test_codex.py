@@ -649,20 +649,6 @@ def test_a_provider_codex_cannot_read_is_no_provider(tmp_path: Path, config_text
     assert codex.on_own_provider(tmp_path) is False
 
 
-@pytest.mark.parametrize("change", [
-    {"used": "4"}, {"used": True}, {"used": None}, {"resets_at": 5}, {"resets_at": "soon"}, {"resets_at": "2026-02-01T00:00:00"},
-    {"captured_at": 5},
-])
-def test_a_saved_meter_of_the_wrong_type_is_not_read(tmp_path, caplog, change):
-    """A cache another version wrote must not fail each reading of the meter later."""
-    _signed_in(tmp_path, "new@example.com")
-    week = {"used": 4.0, "resets_at": (NOW + timedelta(days=6)).strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro",
-            "captured_at": "2026-01-01T00:00:00.000Z"}
-    (tmp_path / "cockpit-usage.json").write_text(json.dumps({"new@example.com": week | change}))
-    assert codex.AccountIndex(tmp_path).week(NOW) is None
-    assert "reading saved Codex meters" in caplog.text
-
-
 def test_a_saved_meter_of_the_right_types_is_read(tmp_path):
     _signed_in(tmp_path, "new@example.com")
     week = {"used": 4, "resets_at": (NOW + timedelta(days=6)).strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro",

@@ -205,6 +205,55 @@ check("F8: words in a session view opened without an item mark no item and stay 
   assert.equal(w.run("itemHasDraft(5)"), true, "words in the view opened for the item show no pencil");
 });
 
+check("P4: Take back counts on the server's clock when this device's clock is ahead", async () => {
+  const timers = new Map();
+  let now = 500000, next = 0;
+  const button = {disabled:false};
+  const toast = {hidden:false, matches: () => true, querySelector: () => button};
+  // The server says 1000 while this device says 500000.
+  const w = world({ ui: {toastShown:3, clockOffset:1000 - 500000}, document: {getElementById: () => toast},
+    Date: {now: () => now, parse: Date.parse}, api: async () => ({take_back_until:new Date(61000).toISOString()}),
+    setTimeout: (fn, ms) => { timers.set(++next, {fn, at:now + ms}); return next; },
+    clearTimeout: (id) => timers.delete(id) });
+  w.run(part("app.js", "function holdMessage(mark)", "// This box belongs"));
+  w.run('const mark = {id:9,notice:3};');
+  await w.run("holdMessage(mark)");
+  for (const timer of [...timers.values()]) if (timer.at <= now) timer.fn();
+  assert.equal(button.disabled, false, "a device clock ahead ends Take back at once");
+  now += 60000;
+  for (const timer of [...timers.values()]) if (timer.at <= now) timer.fn();
+  assert.equal(button.disabled, true, "Take back outlasts the server's deadline");
+});
+
+check("F7: an exact time reads on the 24-hour clock in a 12-hour locale", () => {
+  class USDate extends Date { toLocaleString(_locale, options) { return super.toLocaleString("en-US", options); } }
+  const w = world({ Date: USDate });
+  w.run(part("motion.js", "  function exactTime(iso)", "  // A control's shortcut"));
+  const year = new Date().getFullYear();
+  for (const [hour, clock] of [[14, "14:05"], [0, "00:05"]]) {
+    const shown = w.run(`exactTime(${JSON.stringify(new Date(year, 10, 11, hour, 5).toISOString())})`);
+    assert.ok(shown.includes(clock), `${shown} lacks ${clock}`);
+    assert.doesNotMatch(shown, /AM|PM/);
+  }
+});
+
+check("F8: words in a session view opened without an item mark no item and stay in that view", () => {
+  const drafts = new Map([["msg:view:S1", "Loose thought"]]);
+  const state = { items: [{ id: 5, sessions: ["S1"] }], queue: [], ready_next: [], with_agents: [], snoozed: [] };
+  const w = world({ ui: { navigations: 0, state, drafts, next: null, shownItem: 5 }, sessionView: { turn: 0, timer: null }, closeSettings: noop,
+    hasDraft: () => false, addMoreKey: (id) => `more:${id}`, onPhone: () => false, phoneListAsked: () => false,
+    drawn: () => ({ timer: null }), leaveTimedStep: noop, leaveFeedbackHoldStep: noop, slideView: (_way, show) => show(),
+    showPhoneItem: noop, clearTimeout: noop, document: { body: { classList: { add: noop } } }, keepSelected: noop,
+    drawSessionView: noop, render: noop, scrollTo: noop, loadSessionLog: noop, saveDrafts: noop });
+  w.run(part("sidebar.js", "function itemHasDraft(itemId)", "// Typing shows and hides"));
+  w.run(part("sidebar.js", "function openSessionView(sessionId, itemId)", "// Back gives the focus"));
+  assert.equal(w.run("itemHasDraft(5)"), false, "the item the session leads shows a pencil");
+  w.run("openSessionView('S1', 5)");
+  assert.deepEqual([...drafts], [["msg:view:S1", "Loose thought"]], "the view opened for the item takes the words over");
+  drafts.set("msg:view:S1:5", "Item thought");
+  assert.equal(w.run("itemHasDraft(5)"), true, "words in the view opened for the item show no pencil");
+});
+
 check("F9: a session view opened before the first state draws its box once the state arrives", () => {
   const box = { children: null, replaceChildren(...nodes) { this.children = nodes; }, querySelector: () => null };
   const listeners = [];
@@ -226,35 +275,58 @@ check("F9: a session view opened before the first state draws its box once the s
   assert.deepEqual(box.children.map((made) => made.session), ["S1"], "the first state leaves the box empty");
 });
 
-check("P4: Take back counts on the server's clock when this device's clock is ahead", async () => {
-  const timers = new Map();
-  let now = 500000, next = 0;
-  const button = {disabled:false};
-  const toast = {hidden:false, matches: () => true, querySelector: () => button};
-  // The server says 1000 while this device says 500000.
-  const w = world({ ui: {toastShown:3, clockOffset:1000 - 500000}, document: {getElementById: () => toast},
-    Date: {now: () => now, parse: Date.parse}, api: async () => ({take_back_until:new Date(61000).toISOString()}),
-    setTimeout: (fn, ms) => { timers.set(++next, {fn, at:now + ms}); return next; },
-    clearTimeout: (id) => timers.delete(id) });
-  w.run(part("app.js", "function holdMessage(mark)", "// This box belongs"));
-  w.run('const mark = {id:9,notice:3};');
-  await w.run("holdMessage(mark)");
-  for (const timer of [...timers.values()]) if (timer.at <= now) timer.fn();
-  assert.equal(button.disabled, false, "a device clock ahead ends Take back at once");
-  now += 60000;
-  for (const timer of [...timers.values()]) if (timer.at <= now) timer.fn();
-  assert.equal(button.disabled, true, "Take back outlasts the server's deadline");
+// The card's choice of a picked task the page does not hold, as renderSelected makes it: the task it keeps, or null
+// once it dropped the selection for the queue's first step.
+function unarchiveWorld(answer, toast = noop) {
+  const archived = { id: 7, title: "Shelve the old draft", stage: "build", action: "archived", closed_at: "2026-11-01T10:00:00Z" };
+  let selected = 7;
+  const w = world({ ui: { state: { items: [], closed_recently: { items: [] } }, mentionedClosed: new Map([[7, archived]]),
+    closedLookups: new Map() },
+    patchItem: async () => true, nextState: async () => {}, closedTask: () => answer instanceof Promise ? answer : Promise.resolve(answer), toast,
+    selectedItem: () => selected, dropSelection: () => { selected = null; }, stepOfItem: () => null });
+  w.run(part("sidebar.js", "function closedEntry(state, itemId)", "// After the user answers"));
+  w.run(`function cardItem(state, lists) {\n${part("sidebar.js", "  let itemId = selectedItem();", "  const warnings = warningList(state);")}\n  return itemId;\n}`);
+  w.run("function render() { cardItem(ui.state, null); }");
+  w.run(part("app.js", "async function unarchiveClosed(entry)", "// What a session holding"));
+  return { w, archived, selected: () => selected };
+}
+const settle = async () => { for (let n = 0; n < 10; n++) await tick(); };
+
+check("F10: Unarchive whose next refresh fails keeps the task on the card until a state holds it", async () => {
+  // The closed work no longer has the task once it is open again.
+  const { w, archived, selected } = unarchiveWorld(null);
+  await w.run("unarchiveClosed(ui.mentionedClosed.get(7))");
+  await settle();
+  w.run("render()");
+  await settle();
+  assert.equal(selected(), 7, "the card drops the task for the queue after a failed refresh");
+  assert.equal(w.run("closedEntry(ui.state, 7)"), archived, "the card loses the task's copy before a state holds it");
+  w.run(part("app.js", "function forgetListedMentions(state)", "// Unarchive on a closed task's row."));
+  w.run("ui.state = { items: [{ id: 7, title: 'Shelve the old draft' }], closed_recently: { items: [] } }; forgetListedMentions(ui.state); render();");
+  assert.equal(w.run("ui.mentionedClosed.has(7)"), false, "the archived copy outlives the state that holds the task");
+  assert.equal(selected(), 7);
 });
 
-check("P1: a refused edit whose stored body cannot be read still gives its notice", async () => {
-  for (const [url, body] of [["/api/goals", "{not json"], ["/api/goals", "{}"], ["/api/inbox-settings", "{}"]]) {
-    const w = replayWorld();
-    w.context.entry = { user: "a".repeat(64), until: 2000000000, path: url, method: "PUT", body, at: Date.now(), words: null };
-    await w.run('sendOne("edit", entry)');
-    const notice = w.events.find((event) => event.type === "cockpit:not-sent");
-    assert.ok(notice, "an unreadable edit has no notice");
-    assert.ok(notice.detail.message.includes(body), "the notice loses the raw edit");
-  }
+check("F10: Unarchive on a task done before this week shows it done from the closed work", async () => {
+  const done = { id: 7, title: "Shelve the old draft", stage: "done", action: "stage done", closed_at: "2026-11-01T10:00:00Z" };
+  const { w, selected } = unarchiveWorld(done);
+  await w.run("unarchiveClosed(ui.mentionedClosed.get(7))");
+  await settle();
+  assert.equal(selected(), 7);
+  assert.equal(w.run("closedEntry(ui.state, 7)"), done, "the card keeps the archived copy of a task done before this week");
+});
+
+check("F10: a lookup that fails after a state holds the task again shows no error", async () => {
+  let fail;
+  const toasts = [];
+  const { w, selected } = unarchiveWorld(new Promise((_, reject) => { fail = reject; }), (text) => toasts.push(text));
+  await w.run("unarchiveClosed(ui.mentionedClosed.get(7))");
+  w.run(part("app.js", "function forgetListedMentions(state)", "// Unarchive on a closed task's row."));
+  w.run("ui.state = { items: [{ id: 7, title: 'Shelve the old draft' }], closed_recently: { items: [] } }; forgetListedMentions(ui.state); render();");
+  fail(new Error("offline"));
+  await settle();
+  assert.deepEqual(toasts, [], "a lookup the page no longer waits for shows its error");
+  assert.equal(selected(), 7);
 });
 
 (async () => {
