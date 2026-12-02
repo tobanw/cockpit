@@ -191,6 +191,19 @@ def _week_answered(answer: dict[str, Any], stamp: str, home: Path) -> dict[str, 
     return weeks[-1] if weeks else None
 
 
+def _quota_reset(answer: dict[str, Any]) -> datetime | None:
+    """The last reset of the exhausted standard Codex account windows, including the five-hour window."""
+    result = answer.get("result") or {}
+    limits = (result.get("rateLimitsByLimitId") or {}).get("codex") or result.get("rateLimits") or {}
+    resets = [
+        window["resetsAt"] for name in ("primary", "secondary")
+        if isinstance(window := limits.get(name), dict)
+        and isinstance(window.get("usedPercent"), (int, float)) and window["usedPercent"] >= 100
+        and isinstance(window.get("resetsAt"), (int, float)) and 0 < window["resetsAt"] < 253402300800
+    ]
+    return datetime.fromtimestamp(max(resets), UTC) if resets else None
+
+
 def _heaviest(row: dict[str, Any]) -> tuple[float, int]:
     """Sessions sort by their share of the week, then by their tokens, most first."""
     return -row["week_percent"], -(row["tokens"]["fresh"] + row["tokens"]["cached"] + row["tokens"]["output"])
@@ -215,7 +228,18 @@ def ask_limits(home: Path, command: str) -> dict[str, Any] | None:
         return None
     # `codex` starts the real server as its child, so stopping it takes the whole process group. That also ends the
     # reading below, which is how the time limit cuts a server that stays silent.
-    stop = lambda: os.killpg(server.pid, signal.SIGKILL)
+    def stop() -> None:
+        try:
+            os.killpg(server.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError as exc:
+            # macOS can refuse the group signal just as the app server exits.
+            try:
+                server.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                raise exc
+
     limit = threading.Timer(RESETS_TIMEOUT_SECONDS, stop)
     limit.start()
     try:
@@ -352,6 +376,7 @@ class AccountIndex:
         # The last banked resets read for each address (read_resets), so a folder signed in to another account starts
         # without the old account's.
         self._resets: dict[str, dict[str, Any]] = {}
+        self._quota_until: datetime | None = None
         # Every reading of the weekly meter: (time, share used, resets_at in epoch seconds).
         self._readings: list[tuple[str, float, int]] = []
         # Each call's share of the weekly limit, per session file in the order of its `added`, worked out again
@@ -459,6 +484,8 @@ class AccountIndex:
         """The account the folder holds now. A folder signed in to another account starts without the old account's
         meter: a session file names no account, so its readings cannot say whose they are."""
         with self._lock:
+            if address != self.email:
+                self._quota_until = None
             self.email = address
             if address and address != self._week_email:
                 self._week, self._week_email = self._weeks.get(address), address
@@ -693,10 +720,17 @@ class AccountIndex:
         with self._lock:
             if address != self.email:
                 return
+            if isinstance(answer.get("result"), dict):
+                self._quota_until = _quota_reset(answer) or now
             if week and (self._week is None or stamp >= self._week["captured_at"]):
                 self._week = week
                 self._weeks[address] = week
                 self._save_weeks()
+
+    def quota_until(self) -> datetime | None:
+        """Last reported account quota reset, or the time we confirmed headroom. None before a reading."""
+        with self._lock:
+            return self._quota_until
 
     def refused(self) -> bool:
         """Whether Codex last refused the sign-in the folder holds now."""

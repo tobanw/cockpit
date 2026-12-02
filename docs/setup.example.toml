@@ -56,6 +56,28 @@ timezone = "UTC"
 # Optional usage horizon per account. Empty uses each account's normal reset.
 last_use = {}
 
+# Optional dedicated PR review sweep. It checks direct review requests for the signed-in
+# GitHub CLI user every ten minutes, including while ordinary sweeps are paused. A
+# session pre-reviews each ready PR and puts it in the inbox once its summary and
+# draft are ready. The sweep runs in shadow mode and records which PRs it would
+# approve. Reply on the review step to continue in that session and ask it to post
+# the final review. The session verifies that GitHub assigns the PR back to its
+# author after it submits a review. Restart Cockpit after changing this list.
+# Set provider to an enabled provider for new sessions, or leave it out to use
+# default_provider. Set model to an exact model ID offered by that provider.
+# Omit model to use the provider's default. Existing review conversations keep
+# their provider and model.
+# A review waits while Codex reports an exhausted account window. Claude review
+# sessions use Cockpit's usual usage-limit recovery.
+# Repeat this table for each repository. The checkout must be offered for new sessions.
+# [[review_sweep]]
+# repo = "example-org/example-repo"
+# checkout = "~/dev/example-repo"
+# base = "main"
+# trusted_reviewers = ["example-reviewer[bot]"]
+# provider = "claude"
+# model = "claude-sonnet-5-5"
+
 # For HTTPS hosting, replace these three values above:
 # auth_mode = "google"
 # email = "sam@example.com"

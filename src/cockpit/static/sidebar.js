@@ -549,9 +549,12 @@ function renderSidebar(state) {
         // Held Add and hand-off rows return before sidebarRow's selection class is set.
         selected: ui.shownItem === step.item_id && !hand && !ui.addsHeld.has(step.item_id),
         build: () => {
-          const row = hand ? handHeldRow(items.get(step.item_id), hand) : sidebarRow(items.get(step.item_id), mark, sessions);
+          const item = items.get(step.item_id);
+          const inbox = mark === "queue" || mark === "ready";
+          const title = inbox ? inboxStepTitle(item.title, step.need) : item.title;
+          const row = hand ? handHeldRow(item, hand) : sidebarRow(item, mark, sessions, title);
           row.dataset.step = step.id;
-          if (!hand && step.expires_at && (mark === "queue" || mark === "ready")) markExpiry(row, step, items.get(step.item_id));
+          if (!hand && step.expires_at && inbox) markExpiry(row, step, title);
           return row;
         },
       };
@@ -1008,10 +1011,15 @@ function workingMark() {
   return h("span", { class: "sidebar-working", role: "img", "aria-label": "A session is working on this", title: "A session is working on this" });
 }
 
+function inboxStepTitle(title, need) {
+  if (!/^review(?:$|[:@-])/i.test(need ?? "")) return title;
+  return /^review\b/i.test(title) ? title.replace(/^review\b/i, "Review") : `Review · ${title}`;
+}
+
 // An item's line: the Cockpit key on Cockpit's own work, its title, a pulsing dot while a session works on it, and
 // how long ago it last changed, which keeps the list clean. Whose move it is shows in the group's heading. The item's
 // sessions open from the menu on the step's card (`stepMenu`), not from the row.
-function sidebarRow(item, group, sessions) {
+function sidebarRow(item, group, sessions, title = item.title) {
   const hold = ui.addsHeld.get(item.id);
   if (hold) return heldRow(item, hold);
   const closing = group === "done" ? closeHeld(item.id) : null;
@@ -1029,7 +1037,7 @@ function sidebarRow(item, group, sessions) {
       // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
       // A resting agent's row also says why its work picks up only then.
       title: (group === "busy" || group === "waiting") && workTip(item)
-        ? [clip(item.title, 100), item.why, clip(workTip(item), 60)].filter(Boolean).join("\n") : clip(item.title, 100),
+        ? [clip(title, 100), item.why, clip(workTip(item), 60)].filter(Boolean).join("\n") : clip(title, 100),
       // Search's filter belongs to the search that made it: picking another task here ends it, in this history entry
       // too, before the task's own entry, so Back and Forward show no filter its address does not hold.
       onclick: () => {
@@ -1038,7 +1046,7 @@ function sidebarRow(item, group, sessions) {
         selectItem(item.id);
       } },
     h("span", { class: "sidebar-lead" }, Icons.projectMark(item.project)),
-    h("span", { class: "sidebar-title", text: item.title }),
+    h("span", { class: "sidebar-title", text: title }),
     (group === "busy" || (group === "waiting" && item.wait === "blocked")) && item.activity
       && h("span", { class: "sidebar-activity", text: item.activity }),
     mergedSideMark(item),
@@ -1060,7 +1068,7 @@ function mergedSideMark(item) {
 // The Inbox row of a step useful only until a time (SPEC NEXT-60): while the time runs, a warning's red and pulse with
 // a stopwatch in the lead and the time left counting down in place of the row's age; once it passed, an ordinary row
 // with a small stopwatch after the title that says when the time ran out.
-function markExpiry(row, step, item) {
+function markExpiry(row, step, title) {
   const time = row.querySelector(".sidebar-age");
   if (!time) return;
   const until = clock(step.expires_at);
@@ -1071,7 +1079,7 @@ function markExpiry(row, step, item) {
   }
   row.classList.add("expiring-row");
   row.querySelector(".sidebar-lead").replaceChildren(icon("timer"));
-  row.querySelector(".side-row").title = `${clip(item.title, 100)}\nWorks until ${until}`;
+  row.querySelector(".side-row").title = `${clip(title, 100)}\nWorks until ${until}`;
   time.textContent = timerClock(secondsLeft(step.expires_at));
   time.dataset.expires = step.expires_at;
 }

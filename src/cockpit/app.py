@@ -87,6 +87,7 @@ from cockpit import (
     request_stats,
     resets,
     resources,
+    review_sweep,
     schedules,
     secret_files,
     server_logs,
@@ -2238,12 +2239,14 @@ def create_app(
         checkpoint("listing")
         sessions = listing.sessions
         dialogs = store.open_dialogs(sessions)
-        warnings = listing.warnings + schedules.warnings(conn)
+        review_repositories = config.setup().review_sweep
+        warnings = listing.warnings + schedules.warnings(conn) + review_sweep.warnings(conn, review_repositories)
         # The page worker builds the items and steps while this thread reads the figures that need none of them.
         pending = page_read(
             settings.db_path, request.state.me, sessions, warnings, settings.checkouts_dir, opened_items(request),
         )
         extra: dict[str, Any] = blocked_lists(conn, now, dialogs)
+        extra["review_sweep_repositories"] = review_sweep.covered(conn, review_repositories)
         extra["account_problems"] = [
             {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
         ]
@@ -2783,6 +2786,7 @@ def create_app(
         with db.transaction(conn):
             actor = request.state.actor
             stored = conn.execute("SELECT id, key, title, compared_on FROM items WHERE id = ?", (fields["item_id"],)).fetchone()
+            review_sweep.validate_step(conn, fields, actor, config.setup().review_sweep)
             store.refuse_long_stored_title(stored, {}, actor)
             store.refuse_answer_elsewhere(conn, fields, actor)
             store.refuse_second_card(conn, fields, actor)

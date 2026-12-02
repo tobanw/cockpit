@@ -63,7 +63,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, handovers, limits, moves, parts, patterns, rank, removals, store
+from cockpit import accounts, config, db, handovers, limits, moves, parts, patterns, rank, removals, review_sweep, store
 from cockpit.acp_agent import Agents
 from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.codex_worker import WorkerClient
@@ -236,6 +236,8 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     it that looks like a sender header is marked (`defused`): it cannot pass for the user's or Cockpit's.
     """
     text = prefixed(message["author"], message["text"])
+    if handoff := review_sweep.author_handoff(conn, message):
+        text += "\n\n---\nCockpit review handoff\n" + handoff
     if message.get("handover_context"):
         text += "\n\n---\nCockpit context: agent transfer\n" + message["handover_context"]
     if message["images"]:

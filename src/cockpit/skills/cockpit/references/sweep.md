@@ -87,6 +87,11 @@ Use generic repository policy for further reviews and shared actions.
 
 ### PRs the user reviews
 
+The dedicated review sweep prepares direct GitHub requests in the repositories listed in `review_sweep_repositories`
+in `cockpit get`. Rank the published review steps by updating only their score and reasons. The review session
+publishes the step once its summary and draft are ready, and handles replies on that step. Continue to handle
+requests through a team and other PR work there.
+
 Prepare a brief and draft review after CI passes, conflicts are resolved and required bot reviews finish.
 The brief covers behavior, size, risk, other reviews and links. Fold bot findings into it.
 For more than about 2,000 changed lines, offer a review session through the composer's controls.
@@ -205,6 +210,7 @@ Where authorized independent workers are available, split slow collection by sou
 - **Sessions:** read `.sessions` and `.waiting_sessions`, excluding the sweeper itself.
   Inspect unanswered questions and recent assistant conclusions. Use provider history for older linked sessions when available.
 - **GitHub:** check open PRs assigned to the signed-in user and PRs requesting their review, including light sweeps.
+  Leave collecting direct requests for `review_sweep_repositories` to the dedicated review sweep.
   In full collection, also check their drafts, requested changes, re-reviews and assigned open issues.
   Read latest checks, reviews and threads. Ignore cancelled runs replaced by newer checks.
   Refresh changed PRs and open steps after the previous sweep. Verify bot waits and sessions quiet for three hours against live GitHub.

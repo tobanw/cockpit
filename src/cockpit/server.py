@@ -47,6 +47,7 @@ from cockpit import (
     request_stats,
     resets,
     resources,
+    review_sweep,
     schedules,
     server_logs,
     sessions,
@@ -548,6 +549,27 @@ def check_schedules_forever(deliverer: delivery.Deliverer) -> None:
         time.sleep(schedules.CHECK_SECONDS)
 
 
+def check_reviews_forever(
+    deliverer: delivery.Deliverer, session_cache: codex_agent.ProviderSessions, codex_index: codex.CodexIndex,
+) -> None:
+    """The review queue stays current while ordinary sweeps are paused."""
+    while True:
+        began = time.monotonic()
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                reset = codex_index.accounts[0].quota_until() if codex_index.accounts else None
+                sent = review_sweep.check(conn, config.setup(), datetime.now(UTC),
+                                          listed=session_cache.last(), codex_reset=reset)
+            finally:
+                conn.close()
+            for message_id in sent:
+                deliverer.start(f"send-{message_id}", deliverer.send, message_id)
+        except Exception as exc:  # noqa: BLE001 -- keep polling and omit potentially private exception content
+            log.error("review sweep failed (%s)", type(exc).__name__)
+        time.sleep(max(0, review_sweep.POLL_SECONDS - (time.monotonic() - began)))
+
+
 def check_wakes_forever(deliverer: delivery.Deliverer) -> None:
     """Every wakes.CHECK_SECONDS, wake the items whose waits came: their time, or their check (SPEC STATE-8)."""
     while True:
@@ -802,6 +824,9 @@ def main() -> None:
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     threading.Thread(target=check_wakes_forever, args=(deliverer,), name="wakes", daemon=True).start()
     threading.Thread(target=check_schedules_forever, args=(deliverer,), name="schedules", daemon=True).start()
+    if setup.review_sweep:
+        threading.Thread(target=check_reviews_forever, args=(deliverer, session_cache, codex_index),
+                         name="review-sweep", daemon=True).start()
     if "claude" in setup.providers:
         threading.Thread(target=explain_forever, args=(session_cache,), name="explain-calls", daemon=True).start()
         threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()

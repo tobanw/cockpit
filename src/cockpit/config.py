@@ -270,6 +270,16 @@ HUB_RESTARTS = ("hub", "tunnel")
 
 
 @dataclass(frozen=True)
+class ReviewRepository:
+    repo: str
+    checkout: Path
+    base: str
+    trusted_reviewers: tuple[str, ...]
+    provider: str | None = None
+    model: str | None = None
+
+
+@dataclass(frozen=True)
 class Setup:
     """One install's user and folders, read from the setup file."""
 
@@ -316,6 +326,7 @@ class Setup:
     hub: HubSetup | None = None
     # The loopback port the server listens on; a second instance needs one of its own (SPEC SCOPE-7).
     port: int = DEFAULT_PORT
+    review_sweep: tuple[ReviewRepository, ...] = ()
 
 
 PATH_KEYS = {"checkouts", "spec_repo", "skills_repo"}
@@ -358,7 +369,7 @@ def read_setup(path: Path, tables: dict[str, TableReader]) -> Setup:
         )
     optional = {
         "auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir", "deploy_branch",
-        "public_origin", "last_use", "retired_accounts", "offload", "hub", "features", "port",
+        "public_origin", "last_use", "retired_accounts", "offload", "hub", "features", "port", "review_sweep",
     }
     missing = [key for key in keys if key not in values and key not in optional]
     unknown = sorted(set(values) - set(keys) - set(tables))
@@ -369,10 +380,11 @@ def read_setup(path: Path, tables: dict[str, TableReader]) -> Setup:
     values = {"auth_mode": "google", "providers": ["claude"], "default_provider": "claude",
               "codex_command": "codex", "claude_sockets_dir": "", "deploy_branch": "", "public_origin": "",
               "last_use": {}, "retired_accounts": [], "offload": None, "hub": None, "features": [], "port": DEFAULT_PORT,
+              "review_sweep": [],
               **values}
     may_be_empty = {"claude_sockets_dir", "deploy_branch", "public_origin"}
     wrong = [key for key in keys
-             if key not in {"providers", "last_use", "retired_accounts", "offload", "hub", "features", "port"}
+             if key not in {"providers", "last_use", "retired_accounts", "offload", "hub", "features", "port", "review_sweep"}
              and (not isinstance(values[key], str) or (not values[key].strip() and key not in may_be_empty))]
     if wrong:
         raise SetupError(f"{path}: {', '.join(wrong)} must be text that is not empty")
@@ -426,11 +438,50 @@ def read_setup(path: Path, tables: dict[str, TableReader]) -> Setup:
                          f" {sorted(others)}")
     checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "parts": part_tables, "providers": tuple(providers),
                                "features": tuple(features),
+                               "review_sweep": _read_review_sweep(
+                                   path, values["review_sweep"], providers, values["default_provider"],
+                               ),
                                "offload": _read_offload(path, values["offload"]),
                                "hub": _read_hub(path, values["hub"]),
                                "retired_accounts": tuple(retired_accounts),
                                "last_use": {address: end.timestamp() for address, end in last_use.items()}}
     return Setup(**checked)
+
+
+def _read_review_sweep(
+    path: Path, value: Any, providers: list[str], default_provider: str,
+) -> tuple[ReviewRepository, ...]:
+    if not isinstance(value, list):
+        raise SetupError(f"{path}: use [[review_sweep]] for each repository")
+    result: dict[str, ReviewRepository] = {}
+    keys = {"repo", "checkout", "base", "trusted_reviewers"}
+    for table in value:
+        if not isinstance(table, dict) or not keys <= table.keys() <= keys | {"provider", "model"}:
+            raise SetupError(f"{path}: each [[review_sweep]] takes repo, checkout, base, trusted_reviewers,"
+                             " and optionally provider and model")
+        repo, checkout, base, reviewers = (table[key] for key in ("repo", "checkout", "base", "trusted_reviewers"))
+        if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or repo.lower() in result:
+            raise SetupError(f"{path}: review sweep repositories must be distinct GitHub owner/name values")
+        if not isinstance(checkout, str) or not Path(checkout).expanduser().is_absolute():
+            raise SetupError(f"{path}: review sweep checkout must be an absolute path or start with ~/")
+        if (not isinstance(base, str) or not base or any(char.isspace() for char in base)
+                or not isinstance(reviewers, list) or any(not isinstance(name, str) or not name.strip() for name in reviewers)):
+            raise SetupError(f"{path}: review sweep base must be a branch and trusted_reviewers must list GitHub logins")
+        provider = table.get("provider")
+        if "provider" in table and provider not in providers:
+            raise SetupError(f"{path}: review sweep provider must be enabled in providers")
+        model = table.get("model")
+        if "model" in table and (not isinstance(model, str) or not model.strip()):
+            raise SetupError(f"{path}: review sweep model must be a non-empty model ID")
+        chosen_provider = provider or default_provider
+        # ACP providers can also advertise account-specific models at runtime.
+        if model is not None and chosen_provider not in ACP_PROVIDERS:
+            models = [name for name, _ in SESSION_OPTIONS[chosen_provider]["models"]]
+            if model not in models:
+                raise SetupError(f"{path}: configured model is unavailable for review sweep provider {chosen_provider};"
+                                 f" choose from {', '.join(models)}")
+        result[repo.lower()] = ReviewRepository(repo, Path(checkout).expanduser(), base, tuple(reviewers), provider, model)
+    return tuple(result.values())
 
 
 def _read_offload(path: Path, table: Any) -> Offload | None:
