@@ -209,7 +209,7 @@ def test_a_close_that_comes_after_the_scan_still_keeps_the_session_closed(
     world: World, transcripts: Path, claude_accounts: tuple[config.Account, config.Account],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CODEX-266: sync queued its message on what `lost` had read, so an agent's close in between was resumed."""
+    """Before this fix, sync queued its message on what `lost` had read, so an agent's close in between was resumed."""
     personal, _ = claude_accounts
     sign_in(personal, NOW - timedelta(minutes=1))
     world.cache.sessions = [make_session(SESSION_B, pid=None, state="stopped")]
@@ -227,6 +227,28 @@ def test_a_close_that_comes_after_the_scan_still_keeps_the_session_closed(
     monkeypatch.setattr(logins, "lost", scan_then_close)
     assert sync(world) == ([], None)
     assert messages(world) == []
+
+
+def test_a_close_after_the_scan_keeps_the_sweeper_from_a_full_sweep(
+    world: World, transcripts: Path, claude_accounts: tuple[config.Account, config.Account],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, _ = claude_accounts
+    sign_in(personal, NOW - timedelta(minutes=1))
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    transcript(transcripts, SESSION_A, login_expired(STOPPED))
+    scan = logins.lost
+
+    def scan_then_close(conn, sessions, now):
+        found = scan(conn, sessions, now)
+        conn.execute(
+            "INSERT INTO events (at, kind, actor, data) VALUES (?, 'session.closed', 'agent:sweep', ?)",
+            ((STOPPED + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ"), json.dumps({"session_id": SESSION_A})),
+        )
+        return found
+
+    monkeypatch.setattr(logins, "lost", scan_then_close)
+    assert sync(world, sweeper=SESSION_A) == ([], None)
 
 
 def test_the_sweeper_gets_a_full_sweep_in_place_of_the_wake_up_it_lost(
@@ -282,7 +304,7 @@ def test_a_wrong_code_says_what_claude_said_and_the_next_try_starts_over(
 def test_a_second_code_while_the_first_finishes_leaves_the_terminal_to_the_first(
     claude_accounts: tuple[config.Account, config.Account],
 ) -> None:
-    """CODEX-268: once the first code's process ended, a second code took the ended branch, kept the first's
+    """Before this fix, once the first code's process ended, a second code took the ended branch, kept the first's
     `finishing` and went on to close the same terminal a second time."""
     personal, _ = claude_accounts
     sign_ins = logins.SignIn(False)

@@ -565,8 +565,9 @@ def test_a_call_not_in_the_transcript_names_no_earlier_call(world: World, transc
     assert report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)["earlier_call"] is None
 
 
-def test_substitutions_nested_deep_are_read_once_and_still_found() -> None:
-    home = Path("/home/sam")
+def test_substitutions_nested_deep_are_read_once_and_still_found(tmp_path: Path) -> None:
+    # A real folder as home: on macOS a made-up /home/... path is slow to look up, which the timing would count.
+    home = tmp_path
     command = "echo " + "$(echo " * 24 + "$(cat ~/.ssh/id_rsa)" + ")" * 24
     began = time.monotonic()
     assert permissions.credentials_in({"command": command}, home) == ["~/.ssh/id_rsa"]

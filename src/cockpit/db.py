@@ -1613,6 +1613,240 @@ MIGRATIONS: list[str] = [
         checked_at TEXT NOT NULL
     );
     """,
+    # Cockpit's messages asking a session to make a call again that auto mode's checker gave no verdict on (SPEC
+    # PERM-32, checker.py): each names the refused calls it covers, with each call's refusal count when it was queued.
+    # A refusal's `no_verdict_since`: when the checker's refusals of the call began, while its latest refusal is one.
+    """
+    ALTER TABLE permission_requests ADD COLUMN no_verdict_since TEXT;
+    UPDATE permission_requests SET no_verdict_since = created_at WHERE reason = 'Classifier unavailable';
+    CREATE TABLE checker_tries (
+        request_id INTEGER NOT NULL REFERENCES permission_requests(id),
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        count INTEGER NOT NULL,
+        PRIMARY KEY (request_id, message_id)
+    );
+    """,
+    # Empty: it keeps the numbering of the databases where this migration created a part's tables, which the parts now
+    # create themselves (parts.create_tables).
+    "SELECT 1",
+    # The existing Codex worker attaches a thread to its message before sending its first prompt. Keep the
+    # ownership transfer in that transaction, including for workers that survive a web-server deployment.
+    """
+    CREATE TABLE session_handovers (
+        source_session_id TEXT PRIMARY KEY,
+        target_session_id TEXT,
+        message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id),
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE session_handover_items (
+        source_session_id TEXT NOT NULL REFERENCES session_handovers(source_session_id),
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        PRIMARY KEY (source_session_id, item_id)
+    );
+    CREATE TRIGGER handover_thread_attached AFTER UPDATE OF session_id ON messages
+    WHEN OLD.session_id IS NULL AND NEW.session_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM session_handovers WHERE message_id = NEW.id AND target_session_id IS NULL)
+    BEGIN
+        DELETE FROM session_handover_items WHERE source_session_id =
+            (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id)
+          AND item_id IN (SELECT i.id FROM items i WHERE i.archived = 1 OR i.stage = 'done' OR (
+              COALESCE(json_extract(i.sessions, '$[0]'), '') != session_handover_items.source_session_id
+              AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.item_id = i.id AND s.status = 'open'
+                  AND s.withdrawn_at IS NULL AND s.session_id = session_handover_items.source_session_id)));
+        SELECT RAISE(ABORT, 'The tasks no longer have unfinished work owned by this Claude session; no Codex prompt was sent')
+        WHERE NOT EXISTS (SELECT 1 FROM session_handover_items WHERE source_session_id =
+            (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id));
+        SELECT RAISE(ABORT, 'The task where handover was requested closed or changed owner; retry from an open task')
+        WHERE NOT EXISTS (SELECT 1 FROM session_handover_items WHERE item_id = NEW.item_id AND source_session_id =
+            (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id));
+        UPDATE session_handovers SET target_session_id = NEW.session_id WHERE message_id = NEW.id;
+        UPDATE items SET
+            sessions = json_insert(json_set(sessions, '$[0]', NEW.session_id), '$[#]',
+                (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id)),
+            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), updated_by = 'user'
+        WHERE id IN (SELECT item_id FROM session_handover_items WHERE source_session_id =
+            (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id))
+          AND json_extract(sessions, '$[0]') = (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id);
+        UPDATE items SET sessions = json_insert(sessions, '$[#]', NEW.session_id)
+        WHERE id IN (SELECT item_id FROM session_handover_items WHERE source_session_id =
+            (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id))
+          AND NOT EXISTS (SELECT 1 FROM json_each(items.sessions) WHERE value = NEW.session_id);
+        UPDATE items SET waiting_on = (
+            SELECT json_group_array(json(CASE
+                WHEN json_extract(value, '$.kind') = 'agent' AND json_extract(value, '$.who') =
+                    (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id)
+                THEN json_set(value, '$.who', NEW.session_id) ELSE value END)) FROM json_each(items.waiting_on)
+        ) WHERE id IN (SELECT item_id FROM session_handover_items WHERE source_session_id =
+            (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id));
+        UPDATE messages SET session_id = NEW.session_id
+        WHERE session_id = (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id)
+          AND ((state IN ('queued', 'failed') AND (item_id IS NULL OR item_id IN (
+              SELECT item_id FROM session_handover_items WHERE source_session_id =
+                  (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id)))) OR id IN (
+              SELECT handoff_message_id FROM steps WHERE status = 'open' AND withdrawn_at IS NULL
+              AND item_id IN (SELECT item_id FROM session_handover_items WHERE source_session_id =
+                  (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id))));
+        UPDATE steps SET session_id = NEW.session_id
+        WHERE status = 'open' AND withdrawn_at IS NULL
+          AND session_id = (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id)
+          AND item_id IN (SELECT item_id FROM session_handover_items WHERE source_session_id =
+              (SELECT source_session_id FROM session_handovers WHERE message_id = NEW.id));
+    END;
+    """,
+    # Keep the user's draft separate from the generated transfer instructions. Old Codex workers still attach
+    # their thread through the existing messages.session_id trigger before sending the composed prompt.
+    """
+    ALTER TABLE messages ADD COLUMN handover_context TEXT;
+    """,
+    # Automatic quota resumes are revalidated before delivery. User messages and account moves remain explicit
+    # requests. Tag pending retries from older servers too; an account-move continuation uses the same opening.
+    """
+    ALTER TABLE messages ADD COLUMN quota_recovery_stop TEXT;
+    UPDATE messages SET quota_recovery_stop = created_at WHERE author = 'cockpit' AND state IN ('queued', 'sending')
+        AND (text LIKE 'Claude''s model cooldown retry:%'
+          OR (text LIKE 'Claude''s usage works again:%' AND text NOT LIKE '% moved you to the % account%'));
+    CREATE TABLE item_agent_history (
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL,
+        PRIMARY KEY (session_id, item_id)
+    );
+    INSERT OR IGNORE INTO item_agent_history SELECT i.id, s.value FROM items i, json_each(i.sessions) s;
+    CREATE TRIGGER retain_item_agents AFTER UPDATE OF sessions, waiting_on ON items BEGIN
+        INSERT OR IGNORE INTO item_agent_history SELECT OLD.id, value FROM json_each(OLD.sessions);
+        INSERT OR IGNORE INTO item_agent_history
+            SELECT OLD.id, json_extract(value, '$.who') FROM json_each(OLD.waiting_on)
+            WHERE json_extract(value, '$.kind') = 'agent';
+    END;
+    """,
+    # Status reads look up user activity and session messages repeatedly. Metadata indexes keep attachment
+    # listings on their small fields, without walking the table records that also hold page and image content.
+    """
+    CREATE INDEX events_item_actor_kind_at ON events(item_id, actor, kind, at);
+    CREATE INDEX messages_author_created ON messages(author, created_at, item_id, step_id);
+    CREATE INDEX messages_session_state_id ON messages(session_id, state, id);
+    CREATE INDEX item_pages_metadata ON item_pages(
+        item_id, id, title, size, created_at, updated_at, revision, added_by, public_token, access
+    );
+    CREATE INDEX item_images_metadata ON item_images(item_id, id, content_type, size, created_at, added_by);
+    """,
+    # Finding a session's first launch reads only its launch messages, apart from later prompts and resumes.
+    """
+    CREATE INDEX messages_session_start ON messages(session_id, id) WHERE new_cwd IS NOT NULL;
+    """,
+    # The main page groups agent activity by session and item on every poll. Keep that read on its
+    # timestamps, apart from the message bodies, with the grouping already in index order.
+    """
+    CREATE INDEX messages_agent_activity ON messages(session_id, item_id, created_at) WHERE author LIKE 'agent:%';
+    """,
+    # The page's state reads each session's last sent message, the sweep's start and finish events, and the
+    # messages waiting or failed; these indexes cover those reads.
+    """
+    CREATE INDEX messages_sent_session ON messages(session_id, state, item_id, sent_at, id);
+    CREATE INDEX events_kind_at ON events(kind, at);
+    CREATE INDEX messages_state ON messages(state, dismissed_at, capacity_since, waits_since);
+    """,
+    # Sol and Astra run on their 6.2 versions; a resumed Codex thread runs on the model saved here.
+    """
+    UPDATE codex_threads SET model = 'gpt-6.2-sol' WHERE model = 'gpt-6.1-sol';
+    UPDATE codex_threads SET model = 'gpt-6.2-astra' WHERE model = 'gpt-6-astra';
+    """,
+    """
+    CREATE TABLE timer_page_presses (
+        page TEXT PRIMARY KEY,
+        sequence INTEGER NOT NULL,
+        at TEXT NOT NULL
+    );
+    """,
+    # A briefing is the morning briefing ('daily') or the weekly digest ('weekly', SPEC VIEW-37), one of each kind per
+    # day, so a Sunday holds both.
+    """
+    CREATE TABLE new_briefings (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('daily', 'weekly')),
+        day TEXT NOT NULL,
+        since TEXT NOT NULL,
+        until TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (kind, day)
+    );
+    INSERT INTO new_briefings (id, kind, day, since, until, body, created_by, created_at, updated_at)
+        SELECT id, 'daily', day, since, until, body, created_by, created_at, updated_at FROM briefings;
+    DROP TABLE briefings;
+    ALTER TABLE new_briefings RENAME TO briefings;
+    """,
+    # Sessions on the ACP agents, Gemini and Grok (SPEC SESSION-30, acp_agent.py). A message may ask for one, so
+    # messages.provider's check takes them too: the check only widens, every stored row still meets it, so the
+    # table's SQL is edited in place (SQLite's documented way to loosen a constraint), which keeps its columns,
+    # indexes and triggers as they are. acp_sessions holds the sessions Cockpit started, acp_log each one's
+    # conversation as the session view shows it, one part per row: ACP has no call that lists a session's past
+    # items, so Cockpit keeps them as they stream.
+    """
+    PRAGMA writable_schema = ON;
+    UPDATE sqlite_schema SET sql = replace(sql, "provider IN ('claude', 'codex')",
+        "provider IN ('claude', 'codex', 'gemini', 'grok')") WHERE type = 'table' AND name = 'messages';
+    PRAGMA writable_schema = RESET;
+    CREATE TABLE acp_sessions (
+        session_id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL CHECK (provider IN ('gemini', 'grok')),
+        name TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        model TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'stopped',
+        detail TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE acp_log (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES acp_sessions(session_id) ON DELETE CASCADE,
+        call_id TEXT,
+        part TEXT NOT NULL
+    );
+    CREATE INDEX acp_log_session ON acp_log(session_id, id);
+    """,
+    # The words waiting unsent in the page's boxes, so they follow the user between devices (drafts.py). An emptied
+    # box keeps its row with an empty value: its version tells a device that last saw the words that they went.
+    """
+    CREATE TABLE drafts (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX drafts_version ON drafts(version);
+    """,
+    # What Cockpit answered each request of drafts (drafts.py `put`): a page that never heard the answer sends the
+    # request again and learns which of its words were taken.
+    """
+    CREATE TABLE draft_answers (
+        id TEXT PRIMARY KEY,
+        taken TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX draft_answers_created ON draft_answers(created_at);
+    """,
+    # The keys a later request of the same page wrote before Cockpit received the earlier request it follows
+    # (drafts.py `put`): that earlier request's words for the key are older and are not taken.
+    """
+    CREATE TABLE draft_followed (
+        request TEXT NOT NULL,
+        key TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (request, key)
+    );
+    CREATE INDEX draft_followed_created ON draft_followed(created_at);
+    """,
+    # The model a to-do of a text run on several models runs on (SPEC SESSION-31), by the label its title starts
+    # with, else NULL. The limit on an agent's title leaves that label out (store.refuse_long_stored_title). Such
+    # to-dos made before this column are the ones whose text holds the note Add put on them.
+    """
+    ALTER TABLE items ADD COLUMN compared_on TEXT;
+    UPDATE items SET compared_on = substr(title, 1, instr(title, ' · ') - 1)
+    WHERE key LIKE 'todo-%' AND instr(title, ' · ') > 1
+      AND instr(summary, '(multiple agents are working on this with the exact same initial prompt') > 0;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
@@ -1813,6 +2047,22 @@ def kv_set(conn: sqlite3.Connection, key: str, value: Any) -> None:
         "INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, json.dumps(value)),
     )
+
+
+def models_key(provider: str) -> str:
+    """The kv key holding the models `provider`'s agent offered on its last session start or load."""
+    return f"models:{provider}"
+
+
+def session_models(conn: sqlite3.Connection, provider: str) -> list[tuple[str, str]]:
+    """The models a session on `provider` can run on, as (value, name): config's, then those its agent offered last
+    (Antigravity lists the ones the signed-in Google account has, acp_agent.AcpAgent._choose_model)."""
+    from cockpit import config
+
+    fixed = [tuple(each) for each in config.SESSION_OPTIONS[provider]["models"]]
+    known = {value for value, _ in fixed}
+    learned = [(value, name) for value, name in kv_get(conn, models_key(provider)) or [] if value not in known]
+    return fixed + learned
 
 
 def backup(conn: sqlite3.Connection, target: Path) -> None:

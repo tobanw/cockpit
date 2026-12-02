@@ -7,7 +7,7 @@ installer gets the key by trading the one-time code in the line the user pastes,
 
 Cockpit keeps each minute for `KEEP_DAYS`, then folds it into a daily total per app and site that stays for good.
 Each app and site has a category: work, neutral or distraction, from the user's choices on the page, else the
-defaults below, else unsorted. A site matches its own host first, then the host without its leading labels, so
+install's own categories, else the defaults below, else unsorted. A site matches its own host first, then the host without its leading labels, so
 gist.github.com takes github.com's category. A minute counts for a task when its middle falls inside one of the
 task's timer spans.
 """
@@ -23,7 +23,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from cockpit import db
+from cockpit import db, parts
 from cockpit.timesheet import MINUTE_FORMAT, Interval, _merged, _time
 
 KEEP_DAYS = 30
@@ -89,7 +89,7 @@ def claim(conn: sqlite3.Connection, code: str, now: datetime) -> str | None:
 
 
 def disconnect(conn: sqlite3.Connection) -> None:
-    """The Mac was uninstalled: its key stops working, and the page offers Connect a Mac again."""
+    """The Mac was uninstalled: its key stops working, and the page offers Install on your Mac again."""
     db.kv_set(conn, KEY_SHA, None)
 
 
@@ -97,11 +97,16 @@ def _sha(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
 
 
-def key_matches(conn: sqlite3.Connection, header: str | None) -> bool:
+# The Mac sends its key in a header of its own: the proxy in front of Cockpit drops Authorization, so a remote request
+# cannot use the agents' local token (docs/REASONING.md), and Cockpit reads that token from Authorization alone.
+MAC_KEY_HEADER = "x-cockpit-mac-key"
+
+
+def key_matches(conn: sqlite3.Connection, key: str | None) -> bool:
     stored = db.kv_get(conn, KEY_SHA)
-    if stored is None or header is None or not header.startswith("Bearer "):
+    if stored is None or key is None:
         return False
-    return hmac.compare_digest(_sha(header.removeprefix("Bearer ").strip()), stored)
+    return hmac.compare_digest(_sha(key.strip()), stored)
 
 
 def set_paused(conn: sqlite3.Connection, paused: bool, now: datetime) -> None:
@@ -183,9 +188,10 @@ def set_category(conn: sqlite3.Connection, name: str, category: str) -> None:
 
 
 def _known(conn: sqlite3.Connection, own_host: str) -> dict[str, str]:
-    """Every name with a category: the defaults, Cockpit's own host as work, then the user's choices."""
+    """Every name with a category: the defaults, then the install's own (parts.activity_categories), Cockpit's own
+    host as work, then the user's choices."""
     chosen = {row["name"]: row["category"] for row in conn.execute("SELECT name, category FROM activity_categories")}
-    return DEFAULT_CATEGORIES | {own_host: "work"} | chosen
+    return DEFAULT_CATEGORIES | parts.activity_categories() | {own_host: "work"} | chosen
 
 
 def category(known: dict[str, str], app: str, site: str | None) -> str:

@@ -1,5 +1,5 @@
 // A page opens over Cockpit's page (SPEC NEXT-47), and its choices go to the step (NEXT-48). From a step card on
-// Cockpit's main page (`/` at desktop width in light, `/classic` at phone width in dark) it checks:
+// Cockpit's main page, at desktop width in light and phone width in dark, it checks:
 // - a click on the step's link to its page opens the page in a layer over the main page, with no header or list,
 //   and the address stays the main page's;
 // - a radio button on the page is a choice: it is saved for the step, the layer says so, and the Comment button
@@ -11,7 +11,8 @@
 //   checks to start with, and a text box it fills in to start with, once cleared, are saved as cleared and stay
 //   clear when the page opens again, as does a select with no empty option that `cockpit.choose` clears
 //   (regression check);
-//   Escape closes it;
+//   a link within the page adds no history entry, and a link to a screen's address (`#/runs`) shows that screen
+//   without one (regression check); Escape closes it;
 // - opened again, the browser's Back closes it and stays on the main page;
 // - Send with an empty reply box hands the step off with the choices, and they show as sent, while a choice saved
 //   for another step failed (regression check);
@@ -57,9 +58,10 @@ body{font:16px/1.5 system-ui;margin:24px}label{display:block;margin:6px 0}.card{
 <label><input type="checkbox" name="notify" value="yes" checked> Tell the team</label>
 <label>Report title <input type="text" name="title" value="Exports"></label>
 <label>Size <select name="size"><option value="s">Small</option><option value="l">Large</option></select></label>
-<p><a href="#extra">To the extras</a></p>
+<p><a href="#extra">To the extras</a> <a href="#/runs">Runs</a> <a href="#">Home</a> <span id="screen">home</span></p>
 <div class="card" id="extra">Add the weekly chart</div>
-<script>document.getElementById("extra").addEventListener("click", () => cockpit.choose("extras", ["chart"], "Weekly chart"));</script>
+<script>addEventListener("hashchange", () => { document.getElementById("screen").textContent = location.hash || "home"; });
+document.getElementById("extra").addEventListener("click", () => cockpit.choose("extras", ["chart"], "Weekly chart"));</script>
 </body></html>`;
 
 const { chromium } = require(PLAYWRIGHT);
@@ -84,8 +86,8 @@ async function main() {
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const run = Date.now();
-    const sizes = [["desktop", 1280, 900, "light", "/"], ["phone", 390, 844, "dark", "/classic"]];
-    for (const [label, width, height, scheme, home] of sizes) {
+    const sizes = [["desktop", 1280, 900, "light"], ["phone", 390, 844, "dark"]];
+    for (const [label, width, height, scheme] of sizes) {
       const key = `note:overlay-${run}-${label}`;
       const item = await agent("PUT", "/api/items", { key, title: `Overlay test ${label}`, priority: "urgent", sessions: [SESSION_B] });
       const options = await agent("POST", `/api/items/${item.id}/pages`, { title: "Launch plans", html: OPTIONS });
@@ -112,17 +114,13 @@ async function main() {
       };
       watch(page);
       const shot = (name) => page.screenshot({ path: path.join(SHOTS, `${label}-${scheme}-${name}.png`) });
-      const at = `${label} (${scheme}, ${home})`;
+      const at = `${label} (${scheme})`;
 
-      // On `/` the main page shows one inbox entry at a time; the test's own item is the one it opens, whatever else
-      // the fixture has waiting (a permission request comes first).
-      await page.goto(`${info.origin}${home}${home === "/" ? `#home/item/${item.id}` : ""}`);
+      // The main page shows one inbox entry at a time; the test's own item is the one it opens, whatever else the
+      // fixture has waiting (a permission request comes first).
+      await page.goto(`${info.origin}/#home/item/${item.id}`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       await card.waitFor();
-      const openCard = async () => {
-        if (await card.evaluate((el) => el.classList.contains("step-row") && !el.classList.contains("open"))) await card.locator(".row-head").click();
-      };
-      await openCard();
       // The link in the step's text; the folded ⋯ menu holds another to the same page (VIEW-29).
       const link = card.locator(`a[href*="/pages?id=${options.id}&step=${stepId}"]:visible`).first();
       const before = page.url();
@@ -230,7 +228,7 @@ async function main() {
       check(`${at}: the X closes the layer`, (await dialog.count()) === 0, "still open");
       const onOverlayEntry = () => page.evaluate(() => Boolean(history.state && history.state.cockpitPageOverlay));
       check(`${at}: closing takes its history entry back`, !(await waitFor(onOverlayEntry, (on) => !on)) && page.url() === before, page.url());
-      await openCard();
+      await card.waitFor();
       const listed = await waitFor(() => card.locator(".page-comments-pending summary").allTextContents(), (texts) => texts.some((text) => text.includes("choice")));
       check(`${at}: the step card lists the choice`, listed.includes("1 choice on pages go with this answer"), JSON.stringify(listed));
 
@@ -269,6 +267,19 @@ async function main() {
       await figure2.locator("a[href='#extra']").click();
       const entries = await page.evaluate(() => history.length);
       check(`${at}: a link within the page adds no history entry`, entries === depth + 1, `${entries} entries, ${depth} before opening`);
+      // A screen's address in a page that draws its screens from the address after `#` shows that screen, again with
+      // no history entry (regression check: the click did nothing).
+      await figure2.locator("a[href='#/runs']").click();
+      const screen = await waitFor(() => figure2.locator("#screen").textContent(), (words) => words === "#/runs");
+      check(`${at}: a link to a screen's address shows that screen`, screen === "#/runs", screen);
+      const routed = await page.evaluate(() => history.length);
+      check(`${at}: and adds no history entry`, routed === depth + 1, `${routed} entries, ${depth} before opening`);
+      // A bare `#` Home link goes back to the first screen (regression check: it only scrolled to the top).
+      await figure2.locator("a[href='#']").click();
+      const home = await waitFor(() => figure2.locator("#screen").textContent(), (words) => words === "home");
+      check(`${at}: a bare # link goes back to the first screen`, home === "home", home);
+      const homed = await page.evaluate(() => history.length);
+      check(`${at}: and adds no history entry`, homed === depth + 1, `${homed} entries, ${depth} before opening`);
       await figure2.locator("h1").click();
       // A page that handles an Escape itself keeps it: the layer stays open.
       await figure2.evaluate(() => document.addEventListener("keydown", (event) => event.preventDefault(), { once: true }));
@@ -286,7 +297,7 @@ async function main() {
       check(`${at}: after a close, the page loads ahead again`, again, "no drawn layer loading ahead");
 
       // Again: Back closes and stays on the main page.
-      await openCard();
+      await card.waitFor();
       await link.click();
       await dialog.waitFor();
       await page.goBack();
@@ -296,7 +307,7 @@ async function main() {
       // Over the whole window, the comment column names the step's task above it. Its link opens the task on the main
       // page and closes the layer, rather than the whole of Cockpit loading inside the layer.
       if (!beside) {
-        await openCard();
+        await card.waitFor();
         await link.click();
         await dialog.waitFor();
         const headed = await openLayer(page);
@@ -316,13 +327,13 @@ async function main() {
         check(`${at}: the task's link above the page closes the layer and opens the task`, (await dialog.count()) === 0
           && Boolean(shown) && (shown.item === String(item.id) || shown.step === String(stepId)), JSON.stringify(shown));
         check(`${at}: and takes the layer's history entry back`, !(await waitFor(onOverlayEntry, (on) => !on))
-          && new URL(page.url()).pathname === home, page.url());
+          && new URL(page.url()).pathname === "/", page.url());
         await shot("4-task-link");
       }
 
       // A Ctrl click leaves the main page as it is.
       const opened = context.waitForEvent("page", { timeout: 5000 }).catch(() => null);
-      await openCard();
+      await card.waitFor();
       await link.click({ modifiers: ["Control"] });
       const tab = await opened;
       check(`${at}: a Ctrl click opens no layer`, (await dialog.count()) === 0, "a layer opened");
@@ -349,7 +360,7 @@ async function main() {
       };
       await page.route("**/api/state", slowState);
       await page.route(`**/pages/${options.id}/figure*`, heldFigure);
-      await openCard();
+      await card.waitFor();
       await dropAhead();
       const started = Date.now();
       await link.click();
@@ -390,7 +401,7 @@ async function main() {
         await route.continue().catch(() => {});
       };
       await page.route(`**/pages/${options.id}/figure*`, slowFigure);
-      await openCard();
+      await card.waitFor();
       await dropAhead();
       await link.focus();
       await link.press("Enter");
@@ -405,7 +416,7 @@ async function main() {
       await page.unroute(`**/pages/${options.id}/figure*`, slowFigure);
 
       // A slow save goes on after the X, and Send waits for it: the answer carries the choice just made.
-      await openCard();
+      await card.waitFor();
       await link.click();
       await dialog.waitFor();
       const figure3 = await figureIn(await openLayer(page), options.id);
@@ -421,8 +432,8 @@ async function main() {
       const refuse = (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ detail: "refused" }) });
       await page.route("**/api/item-pages/999999999/choices", refuse);
       await page.evaluate((id) => {
-        CockpitChoices.save(999999999, { name: "other", chosen: "x", label: "", step_id: 999999999 }, () => {});
-        CockpitChoices.save(999999998, { name: "gone", chosen: "x", label: "", step_id: id }, () => {});
+        CockpitChoices.save(999999999, { name: "other", chosen: "x", label: "", step_id: 999999999 }, () => {}, false);
+        CockpitChoices.save(999999998, { name: "gone", chosen: "x", label: "", step_id: id }, () => {}, false);
       }, stepId);
       const slow = async (route) => {
         // The saves for the other step and the removed page above keep their own answers.
@@ -434,7 +445,7 @@ async function main() {
       await figure3.locator("input[value=a]").check();
       await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
       await waitFor(() => dialog.count(), (count) => count === 0);
-      await openCard();
+      await card.waitFor();
       const send = card.locator(".button.send");
       check(`${at}: Send works with only choices`, !(await send.isDisabled()), "Send disabled");
       await shot("5-card");
