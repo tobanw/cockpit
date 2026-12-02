@@ -134,7 +134,7 @@ Leave out what the ask or the answer buttons already say.
 A few kinds of step need one more line on the card. Keep it to that line:
 
 - A posting step names the thread and where the text goes. A reply quotes the message in full with author, place and time; on a `reply:` step the quote counts toward neither visible limit.
-- A draft review says what the PR changes and what the review asks its author to do.
+- A draft review follows [Review cards](#review-cards).
 - A real choice gives the recommendation and at most one alternative, each with what it changes.
   Use option names that describe the choice, the same in ask, body, details and buttons.
 - When wording has two plausible meanings, say which reading you used.
@@ -149,6 +149,25 @@ Treat agreement on an unclear step as uncertain evidence of intent, and restate 
 
 For a PR over about 2,000 changed lines, offer a review session through the step's composer to explain it.
 Recommend the simplest outcome that improves what people get today. Put minor review points in details.
+
+### Review cards
+
+A step on a `review:` need asks the user to review someone else's PR. It reads as an executive briefing:
+the user should be able to decide from its top half in under a minute.
+
+1. **Status line.** The `why` says where the review stands and why, such as "Needs human review: it is a hotfix.".
+   For the review sweep, Cockpit writes it; elsewhere, write it in that form.
+2. **PR and ticket.** `core_links` holds the PR, labelled the way people say it, such as `app#10`, and the ticket it implements, labelled with its key, such as `ENG-123`.
+   The card shows them as chips right under the status line. Leave both out of the body.
+3. **What it does.** The body opens with "**What it does:**": the problem the PR solves and how it solves it, in one or two plain sentences.
+4. **Recommendation.** Then "**Recommendation:**": approve, request changes or a question for the user, and the one fact that decides it.
+   When the call is close, add one sentence naming the alternative and what it changes.
+
+Offer the choices as `answers`, the recommendation first, each naming what the session does when pressed:
+"Request changes as drafted", "Approve instead", "Ask the author about the retry limit". None of them closes.
+Put the rest in collapsed sections, in this order: "Why I recommend this" (blockers apart from optional simplifications, linked to their lines),
+"Risk if merged" (what could break for people, how likely, how easily undone) and "What I checked".
+The draft holds the exact review text.
 
 ### Wording on a card
 

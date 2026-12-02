@@ -4737,8 +4737,10 @@ function linkList(key, links, html) {
 // links ("On this task"), then the links written in its other steps and in the user's messages on it ("Mentioned
 // earlier"). A link shows once, in its first place; one the step's text holds is left out, except a page. A core link
 // to one of the task's pages opens as `itemLinks` opens a page. `full`: the step's item as `stepItem` finds it, or
-// null; `html`: the step's text. Null when the step has no links to show.
-function coreLinks(key, step, full, html) {
+// null; `html`: the step's text. `part`: "all", or on a review card, whose core links head the card beside its status
+// line (`briefHead`), "core" for those chips alone and "other" for the Other chip alone. Null when the step has no
+// links to show.
+function coreLinks(key, step, full, html, part = "all") {
   const pages = new Set(full ? full.pages.map((page) => page.id) : []);
   const seen = new Set();
   const unseen = (link) => {
@@ -4754,8 +4756,9 @@ function coreLinks(key, step, full, html) {
   });
   const task = shownLinks(full ? itemLinks(full, step) : step.item.links, html).filter(unseen);
   const mentioned = shownLinks(full ? full.mentioned_links.filter((link) => link.step_id !== step.id) : [], html).filter(unseen);
-  const count = task.length + mentioned.length;
-  if (core.length === 0 && count === 0) return null;
+  const count = part === "core" ? 0 : task.length + mentioned.length;
+  const chips = part === "other" ? [] : core;
+  if (chips.length === 0 && count === 0) return null;
   let other = null;
   if (count > 0) {
     const openKey = `${key}:links-other`;
@@ -4776,7 +4779,8 @@ function coreLinks(key, step, full, html) {
       if (over > 0) list.style.left = `${-over}px`;
     });
   }
-  return h("div", { class: "core-links" }, core.map((link) => linkAnchor(link, { class: "link-chip", title: link.label })), other);
+  return h("div", { class: part === "core" ? "core-links brief-links" : "core-links" },
+    chips.map((link) => linkAnchor(link, { class: "link-chip", title: link.label })), other);
 }
 
 function draftArea(key, placeholder, rows, initial) {
@@ -5617,6 +5621,18 @@ function draftBox(key, step) {
     }, folded ? `Show whole draft (${words} words)` : "Show less"));
 }
 
+// A step that asks the user to review someone's pull request, as the review sweep prepares it (review_sweep.py).
+function isReview(step) {
+  return /^review:/.test(step.need);
+}
+
+// The top of a review card's executive briefing (NEXT-68): the status line, such as "Needs human review: …", with the
+// PR and its ticket as chips under it. `why`: the status paragraph, or null; `links`: the core-link chips, or null.
+function briefHead(why, links) {
+  if (!why && !links) return null;
+  return h("div", { class: "brief-head" }, why, links);
+}
+
 // group: "next" (the Next up card), or the list of an expanded row: "queue", "ready" or "snoozed".
 function stepBody(step, state, group) {
   const isNext = group === "next";
@@ -5628,6 +5644,7 @@ function stepBody(step, state, group) {
   const item = step.item;
   const key = `step:${step.id}`;
   const replyKey = `msg:step:${step.id}`;
+  const briefing = isReview(step);
   const body = step.body_html ? labelledBody(`${key}:body`, step.body_html) : null;
   if (body) pageComments(body, step);
   // Next up shows the After line whole, so it needs no tooltip of the same words.
@@ -5681,16 +5698,20 @@ function stepBody(step, state, group) {
   const completes = finishesItem(step, state);
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
-  const content = [
-    historyFold(item, state, step.id, quoted, body ? [...body.querySelectorAll("blockquote")].filter((quote) => !quote.closest("details")).map((quote) => quote.textContent) : []),
-    // Steps from before the short line carry a why; it opens the content rather than sitting in the head (NEXT-49).
-    snoozeUnreadNote(step, state),
-    step.why_html && pageComments(h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }), step),
-    body && body.children.length > 0 && body,
+  const history = historyFold(item, state, step.id, quoted, body ? [...body.querySelectorAll("blockquote")].filter((quote) => !quote.closest("details")).map((quote) => quote.textContent) : []);
+  // Steps from before the short line carry a why; it opens the content rather than sitting in the head (NEXT-49).
+  const why = step.why_html && pageComments(h("p", { class: briefing ? "why brief-status" : "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }), step);
+  const shownBody = body && body.children.length > 0 && body;
+  // A review card reads as an executive briefing (NEXT-68): the status line with the PR and its ticket, then the
+  // summary and recommendation; the history, the collapsed sections and the draft follow for whoever wants more.
+  const content = (briefing
+    ? [briefHead(why, coreLinks(key, step, full, linkHtml, "core")), snoozeUnreadNote(step, state), shownBody, history]
+    : [history, snoozeUnreadNote(step, state), why, shownBody]
+  ).concat([
     strip,
     detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
-  ].filter(Boolean);
+  ]).filter(Boolean);
   const reasons = reasonChips(step);
   // Task done stands with the step's answers, as one more answer that completes the task (NEXT-53). Beside a closing
   // answer it would do the same thing, so it hides until the reply box holds a last message, when it is the one key
@@ -5740,8 +5761,9 @@ function stepBody(step, state, group) {
     live && step.signin && !step.signin.finished_at && signinBlock(step),
     lastRun(key, step),
     content,
-    // The links the step is about, and behind Other the task's others, sit under its text, above its answers.
-    coreLinks(key, step, full, linkHtml),
+    // The links the step is about, and behind Other the task's others, sit under its text, above its answers. A
+    // review card's own links head it instead, so only Other stays here.
+    coreLinks(key, step, full, linkHtml, briefing ? "other" : "all"),
     live && step.closes && closesBlock(step, state),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the

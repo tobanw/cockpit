@@ -1101,6 +1101,11 @@ summary.button::-webkit-details-marker { display: none; }
 /* The why: two lines at most, the rest in its tooltip. */
 .why { color: var(--text-2); margin: 0 0 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .next-card .why { font-size: var(--fs-read); line-height: 23px; margin-bottom: 14px; }
+/* A review card's executive briefing opens with its status line, in the text's own colour and weight so it reads as
+   the card's first sentence, with the PR and ticket chips right under it (NEXT-68). */
+.brief-head { margin: 0 0 14px; }
+.brief-head .brief-status { color: var(--text); font-weight: 600; margin-bottom: 8px; }
+.brief-head .core-links.brief-links { margin: 0; }
 
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px; }
 .next-card .chips { margin-bottom: 24px; }

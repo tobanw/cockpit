@@ -47,7 +47,8 @@ def setup_for(world: World) -> config.Setup:
 def publish(client, world: World, item_id: int, need: str, **overrides):
     fields = {"item_id": item_id, "need": need, "ask": "Review the documentation link",
               "session_id": SESSION_A, "body": "Would auto-approve. The diff adds a reference link.",
-              "draft": "The link correctly points to the owning documentation."}
+              "draft": "The link correctly points to the owning documentation.",
+              "answers": ["Approve as drafted", "Request changes instead"]}
     return client.post("/api/steps", json=fields | overrides, headers=world.agent("pr-review"))
 
 
@@ -283,3 +284,42 @@ def test_complete_review_withdrawn_by_an_earlier_sweep_is_restored_without_a_new
         store.step_action(conn, step["id"], "withdraw", {}, "agent:pr-review")
         assert not review_sweep.check(conn, setup, NOW + timedelta(hours=2))
         assert store.get_step(conn, step["id"])["withdrawn_at"]
+
+
+def test_review_card_opens_with_status_and_pr_and_offers_the_choices(world: World, monkeypatch) -> None:
+    setup = setup_for(world)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(review_sweep, "requested_numbers", lambda _repo: {42})
+    snapshot = pull()
+    snapshot["reviews"]["nodes"] = []
+    monkeypatch.setattr(review_sweep, "read_pull", lambda _repo, _number: snapshot)
+    with db.connect(world.db_path) as conn:
+        [first] = review_sweep.check(conn, setup, NOW)
+        assert review_sweep.BRIEFING in store.get_message(conn, first)["text"]
+        item = store.item_by_ref(conn, f"gh:{REPO}#42")
+        conn.execute("UPDATE messages SET state = 'sent', session_id = ?, created_at = ? WHERE id = ?",
+                     (SESSION_A, NOW.isoformat(), first))
+        client = agent_client(world)
+        bare = publish(client, world, item["id"], f"review:{HEAD}", answers=[])
+        assert bare.status_code == 400 and "answers" in bare.text
+        ticket = {"label": "ENG-7", "url": "https://tracker.example.com/ENG-7"}
+        card = publish(client, world, item["id"], f"review:{HEAD}",
+                       core_links=[ticket, {"label": "Pull request", "url": URL + "/"}])
+        assert card.status_code == 200, card.text
+        step = card.json()["step"]
+        assert step["why"] == "Needs human review: the review bot has not approved the latest commit."
+        assert step["core_links"] == [{"label": "example-repo#42", "url": URL}, ticket]
+        assert [answer["text"] for answer in step["answers"]] == ["Approve as drafted", "Request changes instead"]
+        revised = publish(client, world, item["id"], f"review:{HEAD}", draft="Keep the proposed link.")
+        assert revised.status_code == 200, revised.text
+        assert revised.json()["step"]["core_links"] == step["core_links"]
+
+
+def test_status_reasons_name_what_needs_a_person(world: World) -> None:
+    repo = setup_for(world).review_sweep[0]
+    assert review_sweep.route(pull() | {"headRepository": {"nameWithOwner": "someone/fork"}}, repo)[1] == \
+        "the branch comes from a fork."
+    assert review_sweep.route(pull() | {"baseRefName": "release"}, repo)[1] == "it targets release rather than main."
+    assert review_sweep.route(pull() | {"headRefName": "hotfix/login"}, repo)[1] == "it is a hotfix."
+    assert review_sweep._review_why({"route": "wait", "reason": "the PR is still a draft."}) == \
+        "Draft ready, not yet reviewable: the PR is still a draft."
