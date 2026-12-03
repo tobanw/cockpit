@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -930,7 +931,7 @@ def test_a_reorder_leaves_an_abandoned_sweep_behind(world: World) -> None:
     assert new["id"] != old["id"]
 
 
-def test_a_reorder_that_did_not_arrive_or_finish_is_sent_again_then_dropped(world: World) -> None:
+def test_a_reorder_that_did_not_arrive_or_finish_is_sent_again_then_dropped(world: World, caplog) -> None:
     restarted(world)
     first = reorder(world)
     assert first is not None
@@ -947,6 +948,37 @@ def test_a_reorder_that_did_not_arrive_or_finish_is_sent_again_then_dropped(worl
     assert third is not None
     mark_sent(world, third, store.CHECK_IN_MINUTES + 1)
     assert reorder(world) is None and due_now(world) is None
+    assert [record.levelno for record in caplog.records if "dropped a reorder" in record.message] == [logging.WARNING]
+
+
+def test_a_rejected_reorder_waits_before_retrying(world: World, monkeypatch) -> None:
+    restarted(world)
+    first = reorder(world)
+    assert first is not None
+    now = datetime.now(UTC)
+    created = now - timedelta(seconds=3)
+    sent = now - timedelta(seconds=2)
+    rejected = now - timedelta(seconds=1)
+    run_sql(world, "UPDATE messages SET state = 'sent', session_id = ?, created_at = ?, sent_at = ? WHERE id = ?",
+            (SESSION_B, iso(created), iso(sent), first["id"]))
+    monkeypatch.setattr(sweeper.sessions, "last_answer",
+                        lambda sid, since: (rejected, False) if sid == SESSION_B and rejected > since else None)
+    conn = db.connect(world.db_path)
+    try:
+        assert sweeper.launch_status(conn, now)["state"] == "failed"
+    finally:
+        conn.close()
+    assert reorder(world) is None
+    assert due_now(world)["sent"] == 1
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now + timedelta(minutes=sweeper.WAKE_GAP_MINUTES)
+
+    monkeypatch.setattr(sweeper, "datetime", Later)
+    assert reorder(world) is not None
+    assert due_now(world)["sent"] == 2
 
 
 def test_only_a_later_sweep_that_finished_well_and_scored_takes_the_reorder_s_place(world: World) -> None:

@@ -575,11 +575,15 @@ def _stopped_sweep(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | 
 
 
 def _launch_failed_within(conn: sqlite3.Connection, now: datetime, gap: timedelta) -> bool:
+    """Back off when delivery failed or the provider refused the turn after receiving it."""
     launch_record = db.kv_get(conn, "sweep_launch")
     if launch_record is None:
         return False
     launched = store.get_message(conn, launch_record["message_id"])
-    return launched["state"] == "failed" and now - rank.parse_time(launched["created_at"]) < gap  # ty: ignore[unsupported-operator]
+    attempted_at = rank.parse_time(launched["sent_at"] or launched["created_at"])
+    if attempted_at is None or now - attempted_at >= gap:
+        return False
+    return launched["state"] == "failed" or (launched["state"] == "sent" and launch_failure(conn, launched) is not None)
 
 
 def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
@@ -879,7 +883,7 @@ def reorder_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> 
     if _stopped_sweep(conn, now) is not None and paused(conn) is None:
         return None
     if due["sent"] >= REORDER_TRIES:
-        log.error("dropped a reorder after %d tries: %s", due["sent"], due["why"])
+        log.warning("dropped a reorder after %d tries: %s", due["sent"], due["why"])
         db.kv_set(conn, "reorder_due", None)
         return None
     try:
