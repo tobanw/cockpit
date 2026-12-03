@@ -552,17 +552,19 @@ def test_keychain_login_supplies_usage_meter_numbers(
 
 @pytest.mark.parametrize("platform", ["linux", "win32"])
 def test_missing_sign_in_file_uses_keychain_only_on_macos(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keychain: list[list[str]], platform: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keychain: list[list[str]], caplog: pytest.LogCaptureFixture,
+    platform: str,
 ) -> None:
     monkeypatch.setattr(resets.sys, "platform", platform)
     account = dataclasses.replace(_work_folder(tmp_path, "ana@example.com"), default=True)
     assert resets.fetch(account, NOW) is None
     assert keychain == []
+    assert caplog.records == []
 
 
 @pytest.mark.parametrize("contents", ["expired", "broken", "unreadable"])
 def test_existing_sign_in_file_takes_precedence_over_keychain(
-    tmp_path: Path, keychain: list[list[str]], contents: str,
+    tmp_path: Path, keychain: list[list[str]], caplog: pytest.LogCaptureFixture, contents: str,
 ) -> None:
     account = dataclasses.replace(_work_folder(tmp_path, "ana@example.com"), default=True)
     path = account.folder / ".credentials.json"
@@ -574,6 +576,8 @@ def test_existing_sign_in_file_takes_precedence_over_keychain(
         path.write_text(json.dumps({"claudeAiOauth": {"accessToken": "invented-file-token", "expiresAt": 0}}))
     assert resets.fetch(account, NOW) is None
     assert keychain == []
+    issue = {"expired": "expired", "broken": "JSONDecodeError", "unreadable": "IsADirectoryError"}[contents]
+    assert issue in caplog.text
 
 
 @pytest.mark.parametrize("error", [
@@ -612,10 +616,13 @@ def test_unusable_keychain_login_leaves_usage_unknown_and_logs_no_token(
     assert "invented-access-token" not in caplog.text
 
 
-def test_keychain_serves_only_the_default_folder_s_login(tmp_path: Path, keychain: list[list[str]]) -> None:
+def test_keychain_serves_only_the_default_folder_s_login(
+    tmp_path: Path, keychain: list[list[str]], caplog: pytest.LogCaptureFixture,
+) -> None:
     account = _work_folder(tmp_path, "ana@example.com")
     assert resets.fetch(account, NOW) is None
     assert keychain == []
+    assert caplog.records == []
 
 
 def last_use(monkeypatch: pytest.MonkeyPatch, ends: dict[str, float]) -> None:

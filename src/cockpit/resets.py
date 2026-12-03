@@ -156,16 +156,14 @@ def refresh(account: Account, address: str, signed_in: Callable[[], list[tuple[A
 
 
 def fetch(account: Account, now: datetime) -> dict[str, Any] | None:
-    """The account's answer from the usage endpoint now, or None, logged, while its access token has expired or
-    the endpoint fails."""
+    """The account's usage response, or None when its token is unavailable or the request fails."""
     try:
         try:
             credentials = (account.folder / ".credentials.json").read_text()
         except FileNotFoundError:
-            # Claude Code keeps the default folder's login in the macOS Keychain under this name; another folder's
-            # login sits under a name of its own, so it stays unknown here.
+            # Without the file, Cockpit can only read the default folder's macOS Keychain login.
             if sys.platform != "darwin" or not account.claude_default:
-                raise
+                return None
             credentials = subprocess.run(
                 ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=3,
