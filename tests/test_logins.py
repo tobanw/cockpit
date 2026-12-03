@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import accounts, config, db, logins, store
+from cockpit import accounts, config, db, history, logins, store
 from tests.conftest import FAKE_CLAUDE, SESSION_A, SESSION_B, World, make_session
 from tests.fake_claude import GOOD_CODE, LINK
 from tests.test_session_archive import _step
@@ -341,11 +341,19 @@ def test_the_link_counts_only_once_it_is_printed_in_full() -> None:
     assert logins.LINK.search(logins.ESCAPES.sub("", printed))[0] == LINK
 
 
+@pytest.mark.parametrize("history_reported", [False, True])
 def test_user_signs_an_account_in_from_the_page(
-    world: World, claude_accounts: tuple[config.Account, config.Account],
+    world: World, claude_accounts: tuple[config.Account, config.Account], history_reported: bool,
 ) -> None:
     _, work = claude_accounts
-    sign_in(work, STOPPED, emptied=True)
+    if history_reported:
+        conn = db.connect(world.db_path)
+        try:
+            history.wait_for_sign_in(conn, work.name, NOW)
+        finally:
+            conn.close()
+    else:
+        sign_in(work, STOPPED, emptied=True)
     [entry] = world.client.get("/api/state").json()["claude_sign_ins"]
     assert entry["account"] == "work" and entry["signed_out"] and not entry["waiting"]
     # Agents cannot sign an account in.

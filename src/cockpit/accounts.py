@@ -26,6 +26,7 @@ import logging
 import os
 import sqlite3
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -193,11 +194,13 @@ def usable(accounts: list[Account], now: datetime) -> list[Account]:
     return [account for account in accounts if not signed_out(account, now)]
 
 
-def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any]]:
+def sign_ins(
+    accounts: tuple[Account, ...], now: datetime, *, history_sign_ins: Collection[str] = (),
+) -> list[dict[str, Any]]:
     """For the top of the page, each account that is signed out (signed_out), or whose sign-in ends within
     SIGN_IN_WARNING (SPEC UI-37, UI-40): its name, whether it is signed out, when its sign-in ends or ended, what that
-    means in words, and the command that signs it in again from a terminal. None while the sign-ins go unused
-    (sign_ins_unused)."""
+    means in words, and the command that signs it in again from a terminal. A sign-in refused by the history
+    worker uses this same notice. None while the sign-ins go unused (sign_ins_unused)."""
     if sign_ins_unused():
         return []
     found = []
@@ -207,19 +210,23 @@ def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any
             continue
         expires = sign_in_expires(account)
         command = " ".join([*claude_env(account), "claude", "auth", "login"])
-        if signed_out(account, now):
+        out = signed_out(account, now)
+        if out:
             goes = "go to the other account" if others else "start nowhere until one is signed in"
             text = (
                 f"The {account.name} Claude account is signed out: its sessions answer \"Login expired\" and new"
                 f" sessions {goes}."
             )
+        elif account.name in history_sign_ins:
+            out = True
+            text = f"The {account.name} Claude account needs sign-in before Cockpit can use it for history summaries."
         elif expires is not None and expires - now <= SIGN_IN_WARNING:
             text = f"The {account.name} Claude account's sign-in ends {expires:%a %d %b %H:%M} UTC."
         else:
             continue
         found.append({
             "account": account.name,
-            "signed_out": signed_out(account, now),
+            "signed_out": out,
             "ends_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ") if expires else None,
             "text": text,
             "command": command,

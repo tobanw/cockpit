@@ -62,6 +62,10 @@ def parse(text: str) -> list[dict[str, Any]]:
     return list(groups.values())
 
 
+class QuotaUnavailable(RuntimeError):
+    """The signed-in Antigravity account lacks access to quota information."""
+
+
 def run_quota() -> str:
     """`agy -p /quota`'s output, with the environment Cockpit's Antigravity sessions start with. Raises RuntimeError
     when it fails."""
@@ -73,8 +77,11 @@ def run_quota() -> str:
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RuntimeError(f"agy -p /quota did not run: {error}") from error
     if done.returncode != 0:
-        said = (done.stderr.strip() or done.stdout.strip()).splitlines()
-        raise RuntimeError(f"agy -p /quota exited {done.returncode}: {said[-1][:200] if said else 'no output'}")
+        output = done.stderr.strip() or done.stdout.strip()
+        if "PERMISSION_DENIED" in output and "do not have a valid license" in output.lower():
+            raise QuotaUnavailable("The signed-in account has no valid Antigravity license for quota access.")
+        lines = output.splitlines()
+        raise RuntimeError(f"agy -p /quota exited {done.returncode}: {lines[-1][:200] if lines else 'no output'}")
     return done.stdout
 
 
@@ -93,6 +100,13 @@ class Quota:
     def _refresh(self) -> None:
         try:
             groups = parse(self._run())
+        except QuotaUnavailable as error:
+            with self._lock:
+                first = self._error != str(error)
+                self._error = str(error)
+            if first:
+                log.warning("Antigravity quota unavailable: %s", error)
+            return
         except (RuntimeError, ValueError) as error:
             log.error("Antigravity's usage limits could not be read: %s", error)
             with self._lock:

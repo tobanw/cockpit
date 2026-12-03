@@ -648,8 +648,12 @@ def history_forever(session_cache: codex_agent.ProviderSessions) -> None:
                 if not assembled:
                     log.info("assembled the history of %s items", history.backfill(conn, datetime.now(UTC)))
                     assembled = True
+                now = datetime.now(UTC)
+                history.recheck_sign_ins(conn, now)
+                excluded = history.sign_in_backoff(conn, now)
                 pause = history.summarize_waiting(
-                    conn, lambda: pick_account(session_cache)[0], history.ask_claude, pause, lambda: datetime.now(UTC)
+                    conn, lambda excluded=excluded: pick_account(session_cache, excluding=excluded)[0],
+                    history.ask_claude, pause, lambda: datetime.now(UTC),
                 )
             finally:
                 conn.close()
@@ -708,12 +712,16 @@ def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
     return match.session_id if match else None
 
 
-def pick_account(session_cache: codex_agent.ProviderSessions) -> tuple[config.Account, str]:
+def pick_account(
+    session_cache: codex_agent.ProviderSessions, *, excluding: set[str] | None = None,
+) -> tuple[config.Account, str]:
     """The account new work goes to now (accounts.pick), from the accounts in use that are not signed out
     (accounts.usable), their latest usage, the sessions running on each in the cache's last listing and the account
     the user prefers for now (which waits on a listing only while there is none yet, at Cockpit's start). Raises accounts.SignedOut when every one is signed out."""
     now = datetime.now(UTC)
     usable = accounts.usable(accounts.in_use(config.ACCOUNTS, []), now)
+    if excluding:
+        usable = [account for account in usable if account.name not in excluding]
     if not usable:
         raise accounts.SignedOut("every Claude account is signed out; sign one in again first")
     conn = db.connect(config.DB_PATH)

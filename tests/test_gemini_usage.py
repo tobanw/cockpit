@@ -100,6 +100,24 @@ def test_a_failed_reading_keeps_the_last_numbers_and_says_why(caplog: pytest.Log
     assert "could not be read" in caplog.text
 
 
+def test_license_denial_is_an_account_warning_and_a_later_read_can_recover(monkeypatch, caplog) -> None:
+    denied = gemini_usage.subprocess.CompletedProcess(
+        [], 1, stdout="", stderr="PERMISSION_DENIED (code 403): You do not have a valid license of this product.",
+    )
+    success = gemini_usage.subprocess.CompletedProcess([], 0, stdout=QUOTA, stderr="")
+    answers = iter([denied, denied, success])
+    monkeypatch.setattr(gemini_usage.subprocess, "run", lambda *args, **kwargs: next(answers))
+    quota = gemini_usage.Quota(gemini_usage.run_quota)
+
+    first = settled(quota, NOW)
+    interval = timedelta(seconds=gemini_usage.REFRESH_SECONDS)
+    assert first["groups"] == [] and "no valid Antigravity license" in first["error"]
+    assert settled(quota, NOW + interval)["error"] == first["error"]
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    recovered = settled(quota, NOW + interval * 2)
+    assert recovered["error"] == "" and recovered["groups"]
+
+
 def test_the_state_carries_geminis_limits_when_it_is_enabled(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(machine, "read", lambda: {"level": "under"})
     monkeypatch.setattr(gemini_usage, "run_quota", lambda: QUOTA)

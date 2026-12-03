@@ -88,6 +88,9 @@ STORY_SUMMARY = "Summary: "
 ATTEMPTS = 2
 # Summaries pause this long after a limit whose end Claude's answer does not name, such as a short model cooldown.
 LIMIT_PAUSE = timedelta(minutes=30)
+# Retry in case the account was signed in outside Cockpit, or the credential store recovered.
+SIGN_IN_RETRY = timedelta(minutes=5)
+SIGN_IN_STATUS_SECONDS = 10
 # claude -p runs here. Its empty --setting-sources keeps every CLAUDE.md, AGENTS.md and settings file out, also
 # ~/AGENTS.md above this folder.
 WORK_DIR = config.DATA_DIR / "summaries"
@@ -106,6 +109,10 @@ class SummaryError(Exception):
 class Stopped(SummaryError):
     """The run ended on SIGTERM, as every run does when Cockpit stops. The text is not at fault, so it keeps waiting
     for the next pass."""
+
+
+class SignInRequired(SummaryError):
+    """Claude rejected the account's local sign-in, so the text should stay waiting."""
 
 
 class Limited(SummaryError):
@@ -883,9 +890,10 @@ def ask_claude(account: Account, kind: str, text: str) -> str:
     model, timeout = {"story": (STORY_MODEL, STORY_TIMEOUT_SECONDS), "goals": (GOALS_MODEL, TIMEOUT_SECONDS)}.get(
         kind, (MODEL, TIMEOUT_SECONDS)
     )
+    server_flags = accounts.api_server_flags(config.CLAUDE_SETTINGS)
     args = [
         "claude", "-p", "--model", model, "--tools", "", "--setting-sources", "",
-        *accounts.api_server_flags(config.CLAUDE_SETTINGS), "--strict-mcp-config",
+        *server_flags, "--strict-mcp-config",
         "--no-session-persistence", "--output-format", "json", "--system-prompt", system_prompt(kind),
     ]
     try:
@@ -907,6 +915,8 @@ def ask_claude(account: Account, kind: str, text: str) -> str:
             ) from exc
         raise SummaryError(f"claude printed no JSON: {done.stdout.strip()[-400:]}") from exc
     line = result.get("result") if isinstance(result, dict) else None
+    if not server_flags and isinstance(result, dict) and result.get("api_error") == "no_credential":
+        raise SignInRequired(f"the {account.name} Claude account needs sign-in")
     if isinstance(result, dict) and result.get("api_error_status") == 429:
         words = str(line)
         raise Limited(
@@ -921,6 +931,71 @@ def ask_claude(account: Account, kind: str, text: str) -> str:
         return "\n".join(" ".join(part.split()) for part in line.splitlines() if part.strip())
     # The model sometimes quotes its sentence; the page shows it as plain text.
     return " ".join(line.split()).strip("\"“”")
+
+
+def sign_in_waits(conn: sqlite3.Connection) -> dict[str, str]:
+    """Each account that needs sign-in and when summaries may probe it again."""
+    return db.kv_get(conn, "history_sign_in_waits") or {}
+
+
+def sign_in_backoff(conn: sqlite3.Connection, now: datetime) -> set[str]:
+    waits = sign_in_waits(conn)
+    if waits and not accounts.sign_ins_unused():
+        return {name for name, until in waits.items() if _parse(until) > now}
+    return set()
+
+
+def wait_for_sign_in(conn: sqlite3.Connection, account: str, now: datetime) -> None:
+    with db.transaction(conn):
+        waits = sign_in_waits(conn)
+        first = account not in waits
+        waits[account] = _iso(now + SIGN_IN_RETRY)
+        db.kv_set(conn, "history_sign_in_waits", waits)
+    if first:
+        log.warning("history summaries are waiting for sign-in on the %s Claude account", account)
+
+
+def clear_sign_in_wait(conn: sqlite3.Connection, account: str) -> None:
+    with db.transaction(conn):
+        waits = sign_in_waits(conn)
+        if waits.pop(account, None) is not None:
+            db.kv_set(conn, "history_sign_in_waits", waits)
+
+
+def recheck_sign_ins(conn: sqlite3.Connection, now: datetime) -> None:
+    """Check accounts previously refused by Claude, including while the history queue is empty."""
+    waits = sign_in_waits(conn)
+    if not waits or accounts.sign_ins_unused():
+        return
+    for account in accounts.in_use(config.ACCOUNTS, []):
+        until = waits.get(account.name)
+        if until is None or _parse(until) > now:
+            continue
+        try:
+            status = subprocess.run(
+                sessions.claude_command(account, ["claude", "auth", "status", "--json"]),
+                capture_output=True, text=True, timeout=SIGN_IN_STATUS_SECONDS, check=False,
+            )
+            answer = json.loads(status.stdout)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            continue  # An inconclusive status leaves the account eligible for a real summary.
+        logged_in = answer.get("loggedIn") if isinstance(answer, dict) else None
+        if not isinstance(logged_in, bool) or (logged_in and status.returncode != 0):
+            continue
+        if logged_in and conn.execute(
+            "SELECT 1 FROM summaries WHERE summary IS NULL AND failed IS NULL LIMIT 1"
+        ).fetchone() is not None:
+            # When work can verify the sign-in, let the next successful summary clear the notice.
+            continue
+        with db.transaction(conn):
+            current = sign_in_waits(conn)
+            if current.get(account.name) != until:
+                continue  # A sign-in or a newer refusal happened while the check ran.
+            if logged_in:
+                del current[account.name]
+            else:
+                current[account.name] = _iso(now + SIGN_IN_RETRY)
+            db.kv_set(conn, "history_sign_in_waits", current)
 
 
 @dataclass(frozen=True)
@@ -938,8 +1013,13 @@ def summarize_waiting(
     """Write every waiting summary, newest first, on the account new work goes to now (`pick`), and return the pause
     in force afterwards. A limit (Limited) pauses them all, with one warning, until the limit's end, or LIMIT_PAUSE
     after the refusal (by `clock`) when Claude names none; they resume on their own once that time passes or new work
-    goes to another account."""
-    account = pick()
+    goes to another account. A missing local sign-in temporarily removes the account from selection, keeping its
+    queued summaries available to another account and its sign-in notice visible until it recovers."""
+    try:
+        account = pick()
+    except accounts.SignedOut:
+        return pause
+    check_sign_in = account.name in sign_in_waits(conn)
     if pause is not None:
         if (now := clock()) < pause.until and account.name == pause.account:
             return pause
@@ -949,7 +1029,12 @@ def summarize_waiting(
         )
     try:
         while summarize_next(conn, lambda kind, text: ask_on(account, kind, text)) is not None:
-            pass
+            if check_sign_in:
+                clear_sign_in_wait(conn, account.name)
+                check_sign_in = False
+    except SignInRequired:
+        wait_for_sign_in(conn, account.name, clock())
+        return None
     except Stopped as exc:
         log.warning("summaries stop for this pass, and the text is asked again on the next: %s", exc)
         return None
@@ -964,8 +1049,8 @@ def summarize_next(conn: sqlite3.Connection, ask: Ask) -> str | None:
     """Write the summary of the newest text that waits for one; the text's ref, or None when none waits. After
     ATTEMPTS failed tries it keeps the error and the time and raises SummaryError, so the texts still waiting are
     asked for at the next pass and an outage costs one text's tries a pass. On a limit (Limited) it raises at once
-    and the text keeps waiting, for the caller to pause every summary until the limit ends; on a stopped run
-    (Stopped) it raises at once and the text keeps waiting for the next pass."""
+    and the text keeps waiting, for the caller to pause every summary until the limit ends. A stopped run
+    (Stopped) or missing sign-in (SignInRequired) also keeps the text waiting for the next pass."""
     record = conn.execute(
         "SELECT ref, text FROM summaries WHERE summary IS NULL AND failed IS NULL ORDER BY at DESC LIMIT 1"
     ).fetchone()
@@ -981,7 +1066,7 @@ def summarize_next(conn: sqlite3.Connection, ask: Ask) -> str | None:
                     raise SummaryError(f"the story has no summary line first: {line[:200]}")
             if kind == "goals":
                 line = goals_label(line)
-        except (Limited, Stopped):
+        except (Limited, SignInRequired, Stopped):
             raise
         except SummaryError as exc:
             log.error("summarizing %s failed (try %s of %s): %s", record["ref"], attempt, ATTEMPTS, exc)

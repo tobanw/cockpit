@@ -2330,7 +2330,8 @@ def create_app(
         extra["top_cards"] = top_cards.showing(conn, now)
         waiting = claude_sign_in.waiting()
         extra["claude_sign_ins"] = [
-            entry | {"waiting": entry["account"] in waiting} for entry in accounts.sign_ins(settings.claude_accounts, now)
+            entry | {"waiting": entry["account"] in waiting}
+            for entry in accounts.sign_ins(settings.claude_accounts, now, history_sign_ins=history.sign_in_waits(conn))
         ] if "claude" in settings.providers else []
         extra["codex_sign_ins"] = codex_login.status(conn, codex_index, codex_sign_in, request.state.me == "user")
         extra["briefing"] = briefing.status(conn, config.setup())
@@ -3444,9 +3445,10 @@ def create_app(
         return claude_sign_in.start(account.name, [*accounts.claude_env(account), *settings.claude, "auth", "login", "--claudeai"])
 
     @app.post("/api/claude/{name}/code", dependencies=[Depends(user_only)])
-    def claude_code(name: str, body: ClaudeCode) -> dict[str, Any]:
+    def claude_code(name: str, body: ClaudeCode, conn: Conn) -> dict[str, Any]:
         account = claude_account(name)
         claude_sign_in.finish(account.name, body.attempt, body.code)
+        history.clear_sign_in_wait(conn, account.name)
         return {"account": account.name, "signed_out": accounts.signed_out(account, datetime.now(UTC))}
 
     def claude_account(name: str) -> Account:

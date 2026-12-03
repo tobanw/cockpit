@@ -762,6 +762,95 @@ def test_a_run_stopped_with_cockpit_keeps_its_text_waiting_with_a_warning(
     assert conn.execute("SELECT COUNT(*) FROM summaries WHERE summary IS NULL AND failed IS NULL").fetchone()[0] == 1
 
 
+def test_missing_claude_credentials_keep_summaries_waiting_for_another_account(
+    world: World, monkeypatch, tmp_path: Path, caplog,
+) -> None:
+    monkeypatch.setattr(history, "WORK_DIR", tmp_path / "summaries")
+    conn = connect(world)
+    history.goals_summary(conn, ["finish list sharing and reminder settings"])
+    personal, work = config.ACCOUNTS
+    clock = NOW
+    available = [work]
+    called = []
+    work_ready = False
+
+    def pick():
+        for account in available:
+            if account.name not in history.sign_in_backoff(conn, clock):
+                return account
+        raise history.accounts.SignedOut("no available account")
+
+    def run(args, **kwargs):
+        on_work = args[:2] == history.accounts.claude_env(work)
+        called.append("work" if on_work else "personal")
+        if on_work and not work_ready:
+            result = {"api_error": "no_credential", "is_error": True, "result": "Not logged in"}
+            return history.subprocess.CompletedProcess(args, 1, stdout=json.dumps(result), stderr="")
+        return history.subprocess.CompletedProcess(args, 0, stdout='{"result":"Sharing"}', stderr="")
+
+    def summarize():
+        return history.summarize_waiting(conn, pick, history.ask_claude, None, lambda: clock)
+
+    monkeypatch.setattr(history.subprocess, "run", run)
+    assert summarize() is None
+    assert called == ["work"]
+    assert tuple(conn.execute("SELECT summary, failed FROM summaries").fetchone()) == (None, None)
+
+    clock += timedelta(minutes=1)
+    assert summarize() is None
+    assert called == ["work"]
+    available.append(personal)
+    assert summarize() is None
+    assert called == ["work", "personal"]
+    assert conn.execute("SELECT summary FROM summaries").fetchone()[0] == "Sharing"
+    assert list(history.sign_in_waits(conn)) == ["work"]
+
+    history.goals_summary(conn, ["finish the date picker and add recurring reminders"])
+    clock += history.SIGN_IN_RETRY
+    with monkeypatch.context() as status:
+        status.setattr(history.accounts, "in_use", lambda accounts, warnings: [work])
+        status.setattr(history.subprocess, "run", lambda args, **kwargs:
+                       history.subprocess.CompletedProcess(args, 0, stdout='{"loggedIn":true}', stderr=""))
+        history.recheck_sign_ins(conn, clock)
+    assert list(history.sign_in_waits(conn)) == ["work"]
+    assert summarize() is None
+    assert called == ["work", "personal", "work"]
+    assert [record.levelname for record in caplog.records if record.name == "cockpit.history"] == ["WARNING"]
+
+    work_ready = True
+    clock += history.SIGN_IN_RETRY
+    assert summarize() is None
+    assert called == ["work", "personal", "work", "work"]
+    assert history.sign_in_waits(conn) == {}
+
+
+def test_an_external_sign_in_clears_the_notice_while_the_queue_is_empty(world: World, monkeypatch) -> None:
+    conn = connect(world)
+    work = config.ACCOUNTS[1]
+    monkeypatch.setattr(history.accounts, "in_use", lambda accounts, warnings: [work])
+    history.wait_for_sign_in(conn, work.name, NOW)
+    checked = []
+    logged_in = False
+
+    def run(args, **kwargs):
+        checked.append(args)
+        result = {"loggedIn": logged_in}
+        return history.subprocess.CompletedProcess(args, 0 if logged_in else 1, stdout=json.dumps(result), stderr="")
+
+    monkeypatch.setattr(history.subprocess, "run", run)
+    history.recheck_sign_ins(conn, NOW)
+    assert checked == []
+    due = NOW + history.SIGN_IN_RETRY
+    history.recheck_sign_ins(conn, due)
+    assert checked[0][-4:] == ["claude", "auth", "status", "--json"]
+    assert history.sign_in_backoff(conn, due) == {work.name}
+    logged_in = True
+    history.recheck_sign_ins(conn, due + history.SIGN_IN_RETRY)
+    assert len(checked) == 2
+    assert history.sign_in_waits(conn) == {}
+    assert conn.execute("SELECT COUNT(*) FROM summaries").fetchone()[0] == 0
+
+
 def test_a_one_shot_run_goes_to_the_api_server_sessions_use(monkeypatch, tmp_path: Path) -> None:
     # The run loads no settings file, so the API server's address and key helper are passed to it by themselves.
     monkeypatch.setattr(history, "WORK_DIR", tmp_path / "summaries")
