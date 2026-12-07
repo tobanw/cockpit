@@ -7,15 +7,19 @@ import logging
 import sqlite3
 import subprocess
 from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
 from typing import Any
 
 from cockpit import config, db, github, limits, sessions, store
+from cockpit.codex_agent import CodexError
 
 log = logging.getLogger(__name__)
 POLL_SECONDS = 600
 STARTS_PER_POLL = 4
 RETRY_AFTER = timedelta(minutes=30)
+MAX_ATTEMPTS = 2
 ACTOR = "cockpit"
+REVIEW_PROMPT_PREFIX = "Use the cockpit skill. Pre-review "
 AUTHOR_HANDOFF = (
     "After GitHub confirms any review you submit, including an approval or a request for changes, set the PR's "
     "sole assignee to its verified GitHub author and verify the assignment. The assignee owns the next move. "
@@ -158,8 +162,44 @@ def _key(repo: str) -> str:
 
 
 def warnings(conn: sqlite3.Connection, repositories: tuple[config.ReviewRepository, ...]) -> list[str]:
-    return [f"Review sweep could not refresh {repo.repo}. Check GitHub sign-in and the configured checkout."
-            for repo in repositories if (db.kv_get(conn, _key(repo.repo)) or {}).get("failed")]
+    result = []
+    for repo in repositories:
+        saved = db.kv_get(conn, _key(repo.repo)) or {}
+        if saved.get("failed"):
+            result.append(f"Review sweep could not refresh {repo.repo}. Check GitHub sign-in and the configured checkout.")
+        for number, entry in saved.get("entries", {}).items():
+            if entry.get("retry_exhausted") and entry["active"]:
+                result.append(f"Review sweep could not prepare a draft for {repo.repo}#{number} after retrying.")
+    return result
+
+
+def archive_finished_codex_reviews(conn: sqlite3.Connection, archive: Callable[[str], bool]) -> None:
+    """Archive completed review chats after their linked Cockpit work and deliveries have finished."""
+    finished = db.rows(conn.execute(
+        "SELECT t.session_id, COALESCE(i.archived_at, i.done_at, i.updated_at) AS finished"
+        " FROM codex_threads t JOIN messages m ON m.session_id = t.session_id"
+        " JOIN items i ON i.id = m.item_id"
+        " WHERE m.new_cwd IS NOT NULL AND m.author = ? AND m.text LIKE ?"
+        " AND (i.stage = 'done' OR i.archived = 1) AND t.state = 'done'"
+        " AND NOT EXISTS (SELECT 1 FROM messages pending WHERE pending.session_id = t.session_id"
+        " AND pending.state IN ('queued', 'sending'))"
+        " AND NOT EXISTS (SELECT 1 FROM items active WHERE active.archived = 0 AND active.stage IS NOT 'done' AND ("
+        " EXISTS (SELECT 1 FROM json_each(active.sessions) WHERE value = t.session_id) OR"
+        " EXISTS (SELECT 1 FROM messages related WHERE related.item_id = active.id AND related.session_id = t.session_id) OR"
+        " EXISTS (SELECT 1 FROM steps related WHERE related.item_id = active.id AND related.session_id = t.session_id)))",
+        (ACTOR, REVIEW_PROMPT_PREFIX + "%"),
+    ).fetchall())
+    for row in finished:
+        session_id = row["session_id"]
+        key = f"review_chat_archive:{session_id}"
+        if db.kv_get(conn, key) == row["finished"] or store.other_open_steps(conn, session_id, 0):
+            continue
+        try:
+            if archive(session_id):
+                with db.transaction(conn):
+                    db.kv_set(conn, key, row["finished"])
+        except CodexError as exc:
+            log.warning("review sweep could not archive a Codex chat (%s)", type(exc).__name__)
 
 
 def covered(conn: sqlite3.Connection, repositories: tuple[config.ReviewRepository, ...]) -> list[str]:
@@ -325,7 +365,7 @@ def _prompt(pull: dict[str, Any], entry: dict[str, Any], reason: str) -> str:
         if entry["route"] == "shadow" else f"Record 'Needs human review' because {reason}"
     )
     return (
-        f"Use the cockpit skill. Pre-review {pull['url']} at commit {pull['headRefOid']} "
+        f"{REVIEW_PROMPT_PREFIX}{pull['url']} at commit {pull['headRefOid']} "
         f"against base {pull['baseRefOid']}. On Cockpit item {entry['item']}, publish one step on need {entry['need']} "
         "only when the summary and draft are ready. Pass body, answers and draft with your own session_id in the "
         "same step put. The user can then reply on that card to keep talking to this session. "
@@ -396,6 +436,7 @@ def _record_pull(
     launched = previous.get("launched") or []
     launch_current = bool(launched and launched[0] == need)
     entry["launched"] = previous.get("launched")
+    entry["attempts"] = previous.get("attempts", int(bool(launched)))
     if step is not None and _prepared(step):
         fields = {"item_id": item["id"], "need": need, "why": _review_why(entry),
                   "changed": "Updated GitHub readiness without changing the draft."}
@@ -451,12 +492,16 @@ def _record_pull(
         conn, session, datetime.fromisoformat(old_message["created_at"]),
     ):
         return None
+    if launch_current and entry["attempts"] >= MAX_ATTEMPTS:
+        entry["retry_exhausted"] = True
+        return None
     target = ({"session_id": session} if session else
               {"new_cwd": str(repo.checkout), "provider": provider, "model": repo.model})
     message = store.create_message(conn, ACTOR, _prompt(pull, entry, reason), {"item_id": item["id"], **target},
                                    setup.checkouts)
     entry["message"] = message["id"]
     entry["launched"] = signature
+    entry["attempts"] = entry["attempts"] + 1 if launch_current else 1
     entry.pop("quota_reset", None)
     return message["id"]
 

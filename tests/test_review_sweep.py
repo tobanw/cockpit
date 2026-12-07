@@ -156,6 +156,48 @@ def test_existing_blank_review_leaves_queue_and_its_session_retries(world: World
         [retry] = review_sweep.check(conn, setup, NOW + timedelta(hours=1))
         assert store.get_message(conn, retry)["session_id"] == SESSION_A
         assert store.item_by_ref(conn, item["key"])["steps"][0]["withdrawn_at"]
+        conn.execute("UPDATE messages SET state = 'sent', created_at = ? WHERE id = ?",
+                     ((NOW + timedelta(hours=1)).isoformat(), retry))
+        assert not review_sweep.check(conn, setup, NOW + timedelta(hours=2))
+        assert review_sweep.warnings(conn, setup.review_sweep) == [
+            f"Review sweep could not prepare a draft for {REPO}#42 after retrying."
+        ]
+        monkeypatch.setattr(review_sweep, "read_pull", lambda _repo, _number: pull(NEXT_HEAD))
+        [next_message] = review_sweep.check(conn, setup, NOW + timedelta(hours=3))
+        assert f"review:{NEXT_HEAD}" in store.get_message(conn, next_message)["text"]
+        assert not review_sweep.warnings(conn, setup.review_sweep)
+
+
+def test_archiving_waits_for_linked_work_and_pending_delivery(world: World, monkeypatch) -> None:
+    setup = setup_for(world)
+    monkeypatch.setattr(review_sweep, "requested_numbers", lambda _repo: {42})
+    monkeypatch.setattr(review_sweep, "read_pull", lambda _repo, _number: pull())
+    archived = []
+
+    def archive(session_id: str) -> bool:
+        archived.append(session_id)
+        return True
+
+    with db.connect(world.db_path) as conn:
+        [message] = review_sweep.check(conn, setup, NOW)
+        item = store.item_by_ref(conn, f"gh:{REPO}#42")
+        conn.execute("INSERT INTO codex_threads (session_id, name, cwd, state, updated_at) VALUES (?, ?, ?, 'done', ?)",
+                     (SESSION_A, "Example review", str(world.checkout), NOW.isoformat()))
+        conn.execute("UPDATE messages SET session_id = ? WHERE id = ?", (SESSION_A, message))
+        review_sweep.archive_finished_codex_reviews(conn, archive)
+        assert not archived
+        conn.execute("UPDATE items SET stage = 'done', done_at = ? WHERE id = ?", (NOW.isoformat(), item["id"]))
+        review_sweep.archive_finished_codex_reviews(conn, archive)
+        assert not archived
+        conn.execute("UPDATE messages SET state = 'sent' WHERE id = ?", (message,))
+        followup = store.upsert_item(conn, {"key": "note:check-release", "title": "Check release",
+                                           "sessions": [SESSION_A]}, "user")
+        review_sweep.archive_finished_codex_reviews(conn, archive)
+        assert not archived
+        conn.execute("UPDATE items SET archived = 1 WHERE id = ?", (followup["id"],))
+        review_sweep.archive_finished_codex_reviews(conn, archive)
+        review_sweep.archive_finished_codex_reviews(conn, archive)
+        assert archived == [SESSION_A]
 
 
 def test_a_blocked_request_stays_out_of_the_inbox(world: World, monkeypatch) -> None:

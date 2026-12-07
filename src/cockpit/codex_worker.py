@@ -29,9 +29,9 @@ from cockpit.codex_agent import CodexAgent, CodexError, CodexThreadGone, WorkerR
 from cockpit.sessions import Session
 
 log = logging.getLogger(__name__)
-METHODS = {"sessions", "lookup", "start", "start_for_message", "send", "stop", "requests", "answer", "log"}
+METHODS = {"sessions", "lookup", "start", "start_for_message", "send", "stop", "archive", "requests", "answer", "log"}
 # The calls that give Codex new work. Before each, an idle worker on older Cockpit code than is installed retires.
-NEW_WORK = {"start", "start_for_message", "send"}
+NEW_WORK = {"start", "start_for_message", "send", "archive"}
 MAX_REQUEST = 4 * 1024 * 1024
 # How long a caller waits for room in the worker's full listen queue before the call fails.
 CONNECT_WAIT = 5
@@ -243,6 +243,9 @@ class WorkerClient:
 
     def stop(self, session_id: str) -> None:
         self._call("stop", [session_id])
+
+    def archive(self, session_id: str) -> bool:
+        return self._call("archive", [session_id])
 
     def requests(self) -> list[dict]:
         return self._call("requests", [])

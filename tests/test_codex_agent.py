@@ -265,6 +265,37 @@ def test_saved_threads_resume_after_restart_and_send_now_interrupts(world, agent
     assert [m for m, _ in restarted.rpc.calls][-2:] == ["turn/interrupt", "turn/start"]
 
 
+def test_archived_review_can_be_reopened_in_cockpit(world, agent):
+    agent.start(world.checkout, "Review", "Prepare a draft", "gpt-6.2-sol", "high", "standard")
+    assert not agent.archive(SESSION_B)
+    finish(agent)
+    request = agent.rpc.request
+    archived = False
+
+    def app_server(method, params):
+        nonlocal archived
+        result = request(method, params)
+        if method == "thread/read":
+            directory = "archived_sessions" if archived else "sessions"
+            return {"thread": {"path": str(world.checkout / directory / "rollout.jsonl"), "status": {"type": "idle"}}}
+        if method == "thread/archive":
+            archived = True
+        if method == "thread/resume" and archived:
+            raise CodexError(f"session {SESSION_B} is archived. Unarchive it first.")
+        if method == "thread/unarchive":
+            archived = False
+        return result
+
+    agent.rpc.request = app_server
+    assert agent.archive(SESSION_B)
+    assert agent.archive(SESSION_B)
+    assert [method for method, _ in agent.rpc.calls].count("thread/archive") == 1
+    agent.send(SESSION_B, "Revisit the draft")
+    assert [method for method, _ in agent.rpc.calls][-4:] == [
+        "thread/resume", "thread/unarchive", "thread/resume", "turn/start",
+    ]
+
+
 def test_a_gone_codex_thread_reports_one_failed_wake_and_is_not_retried(world, agent):
     agent.start(world.checkout, "test", "hello", "gpt-6.2-sol", "high", "standard")
     finish(agent)

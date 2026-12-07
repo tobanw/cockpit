@@ -479,9 +479,14 @@ class CodexAgent:
             loaded = self._loaded.get(session_id) is connection
         if not loaded:
             try:
-                result = self.rpc.request_on(connection, "thread/resume", {
-                    "threadId": session_id, **_thread_params(model, effort, speed),
-                })
+                params = {"threadId": session_id, **_thread_params(model, effort, speed)}
+                try:
+                    result = self.rpc.request_on(connection, "thread/resume", params)
+                except CodexError as exc:
+                    if not str(exc).startswith(f"session {session_id} is archived."):
+                        raise
+                    self.rpc.request_on(connection, "thread/unarchive", {"threadId": session_id})
+                    result = self.rpc.request_on(connection, "thread/resume", params)
             except CodexError as exc:
                 if str(exc) != f"no rollout found for thread id {session_id}":
                     raise
@@ -552,6 +557,27 @@ class CodexAgent:
                 self.rpc.request_on(connection, "thread/unsubscribe", {"threadId": session_id})
                 with self._lock:
                     self._loaded.pop(session_id, None)
+
+    def archive(self, session_id: str) -> bool:
+        """Hide a finished Cockpit thread from active Codex chats without discarding its conversation."""
+        with self._sending:
+            self._refuse_if_retired()
+            with self._lock:
+                if session_id in self._active or any(
+                    pending["params"].get("threadId") == session_id for pending in self._pending.values()
+                ):
+                    return False
+            connection = self.rpc.start()
+            params = {"threadId": session_id}
+            thread = self.rpc.request_on(connection, "thread/read", params)["thread"]
+            if thread["status"]["type"] == "active":
+                return False
+            path = thread.get("path")
+            if not path or Path(path).parent.name != "archived_sessions":
+                self.rpc.request_on(connection, "thread/archive", params)
+            with self._lock:
+                self._loaded.pop(session_id, None)
+            return True
 
     def log(self, session_id: str) -> dict[str, Any]:
         """The end of a Cockpit thread's conversation in sessions.session_log's shape, for the session view (SPEC
