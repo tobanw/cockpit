@@ -65,6 +65,67 @@ def test_only_exact_head_trusted_bot_approval_qualifies_for_shadow_triage(world:
     assert review_sweep.route(pull() | {"isDraft": True}, repo)[0] == "wait"
 
 
+def rerequested_pull(head: str = NEXT_HEAD) -> dict:
+    data = pull(head, "second")
+    data["reviewDecision"] = "CHANGES_REQUESTED"
+    data["latestOpinionatedReviews"] = {
+        "nodes": [
+            {"state": "CHANGES_REQUESTED", "viewerDidAuthor": True, "commit": {"oid": HEAD},
+             "submittedAt": (NOW - timedelta(days=1)).isoformat()},
+            {"state": "APPROVED", "viewerDidAuthor": False, "commit": {"oid": head},
+             "submittedAt": NOW.isoformat()},
+        ],
+        "pageInfo": {"hasNextPage": False},
+    }
+    return data
+
+
+def test_rereview_requires_a_new_request_and_only_the_viewers_changes_request(world: World) -> None:
+    repo = setup_for(world).review_sweep[0]
+    data = rerequested_pull()
+    review = data["latestOpinionatedReviews"]["nodes"][0]
+    assert review_sweep.route(data, repo)[0] == "rereview"
+    assert review_sweep.route(data | {"request": {"createdAt": review["submittedAt"]}}, repo)[0] == "wait"
+    assert review_sweep.route(data | {"request": {}}, repo)[0] == "wait"
+    assert review_sweep.route(data | {"mergeable": "CONFLICTING"}, repo)[0] == "wait"
+    commit = data["commits"]["nodes"][0]["commit"]
+    commit["statusCheckRollup"]["state"] = "PENDING"
+    assert review_sweep.route(data, repo)[0] == "wait"
+    commit["statusCheckRollup"]["state"] = "SUCCESS"
+    data["latestOpinionatedReviews"]["pageInfo"]["hasNextPage"] = True
+    assert review_sweep.route(data, repo)[0] == "wait"
+    data["latestOpinionatedReviews"]["pageInfo"]["hasNextPage"] = False
+    review["viewerDidAuthor"] = False
+    assert review_sweep.route(data, repo)[0] == "wait"
+
+
+@pytest.mark.parametrize("head", [HEAD, NEXT_HEAD])
+def test_rereview_launches_with_previous_commit_and_can_publish(world: World, monkeypatch, head: str) -> None:
+    setup = setup_for(world)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(review_sweep, "requested_numbers", lambda _repo: {42})
+    snapshot = rerequested_pull(head)
+    monkeypatch.setattr(review_sweep, "read_pull", lambda _repo, _number: snapshot)
+    with db.connect(world.db_path) as conn:
+        [message_id] = review_sweep.check(conn, setup, NOW)
+        message = store.get_message(conn, message_id)
+        assert f"at commit {head}" in message["text"]
+        assert f"({HEAD}) to the current head" in message["text"]
+        item = store.item_by_ref(conn, f"gh:{REPO}#42")
+        conn.execute("UPDATE messages SET state = 'sent', session_id = ? WHERE id = ?", (SESSION_A, message_id))
+        other_review = snapshot["latestOpinionatedReviews"]["nodes"][1]
+        other_review["state"] = "CHANGES_REQUESTED"
+        assert not review_sweep.check(conn, setup, NOW + timedelta(minutes=10))
+        client = agent_client(world)
+        body = "The latest changes address the earlier findings."
+        assert publish(client, world, item["id"], f"review:{head}", body=body).status_code == 409
+        other_review["state"] = "APPROVED"
+        assert not review_sweep.check(conn, setup, NOW + timedelta(minutes=20))
+        card = publish(client, world, item["id"], f"review:{head}", body=body)
+        assert card.status_code == 200, card.text
+        assert card.json()["step"]["why"] == "Needs human review: you were asked to review again after requesting changes."
+
+
 def test_reuses_item_and_session_and_withdraws_stale_steps(world: World, monkeypatch) -> None:
     setup = setup_for(world)
     monkeypatch.setattr(config, "setup", lambda: setup)
@@ -282,9 +343,12 @@ def test_complete_review_survives_readiness_changes_and_a_different_delivery_ses
         item = store.item_by_ref(conn, f"gh:{REPO}#42")
         conn.execute("UPDATE messages SET state = 'sent', session_id = ?, created_at = ? WHERE id = ?",
                      (SESSION_A, NOW.isoformat(), first))
+        snapshot["mergeable"] = "UNKNOWN"
+        assert not review_sweep.check(conn, setup, NOW + timedelta(minutes=10))
         ready = publish(agent_client(world), world, item["id"], f"review:{HEAD}")
         assert ready.status_code == 200, ready.text
         step = ready.json()["step"]
+        assert step["why"].startswith("Draft ready, not yet reviewable:")
         conn.execute("UPDATE messages SET session_id = ? WHERE id = ?", (SESSION_B, first))
         for attempt, mergeable in enumerate(("UNKNOWN", "MERGEABLE", "CONFLICTING", "MERGEABLE"), start=1):
             snapshot["mergeable"] = mergeable

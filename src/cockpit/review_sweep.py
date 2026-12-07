@@ -6,8 +6,8 @@ import json
 import logging
 import sqlite3
 import subprocess
-from datetime import UTC, datetime, timedelta
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from cockpit import config, db, github, limits, sessions, store
@@ -56,6 +56,10 @@ query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
       reviews(last: 100) {
         nodes { author { __typename login } commit { oid } state }
         pageInfo { hasPreviousPage }
+      }
+      latestOpinionatedReviews(first: 100) {
+        nodes { state viewerDidAuthor submittedAt commit { oid } }
+        pageInfo { hasNextPage }
       }
       reviewThreads(first: 100, after: $endCursor) {
         nodes { isResolved }
@@ -124,6 +128,21 @@ def _login(name: str) -> str:
     return name.lower().removesuffix("[bot]")
 
 
+def _rereview_commit(pull: dict[str, Any]) -> str | None:
+    if pull["reviewDecision"] != "CHANGES_REQUESTED":
+        return None
+    reviews = pull["latestOpinionatedReviews"]
+    changes = [review for review in reviews["nodes"] if review["state"] == "CHANGES_REQUESTED"]
+    if reviews["pageInfo"]["hasNextPage"] or len(changes) != 1:
+        return None
+    review = changes[0]
+    requested_at = pull["request"].get("createdAt")
+    submitted_at = review["submittedAt"]
+    if review["viewerDidAuthor"] and requested_at and submitted_at and requested_at > submitted_at:
+        return (review["commit"] or {}).get("oid")
+    return None
+
+
 def route(pull: dict[str, Any], repo: config.ReviewRepository) -> tuple[str, str]:
     """The server's gates for preparation and for considering a PR in shadow mode. The reason is a plain clause that
     finishes the card's status line (`_review_why`), such as "Needs human review: it is a hotfix."."""
@@ -136,6 +155,8 @@ def route(pull: dict[str, Any], repo: config.ReviewRepository) -> tuple[str, str
     if commit.get("oid") != pull["headRefOid"] or (commit.get("statusCheckRollup") or {}).get("state") != "SUCCESS":
         return "wait", "checks on the latest commit are missing, pending or failing."
     if pull["reviewDecision"] == "CHANGES_REQUESTED":
+        if _rereview_commit(pull):
+            return "rereview", "you were asked to review again after requesting changes."
         return "wait", "a reviewer has already requested changes."
     if (pull["headRepository"] or {}).get("nameWithOwner", "").lower() != repo.repo.lower():
         return "manual", "the branch comes from a fork."
@@ -221,7 +242,7 @@ def _review_why(entry: dict[str, Any]) -> str:
     """The status line that opens the card's executive summary: where the review stands and why, in one line."""
     if entry["route"] == "wait":
         return f"Draft ready, not yet reviewable: {entry['reason']}"
-    if entry["route"] == "manual":
+    if entry["route"] in {"manual", "rereview"}:
         return f"Needs human review: {entry['reason']}"
     return f"Shadow triage: {entry['reason']}"
 
@@ -298,6 +319,8 @@ def validate_step(
         launched = entry.get("launched") or []
         if old is not None and _prepared(old):
             session = old["session_id"]
+        elif launched == [need, "rereview"] and entry["route"] == "wait":
+            raise store.Conflict("This re-review is waiting. Check the live pull request.")
         elif entry["message"] is not None and launched and launched[0] == need:
             session = store.get_message(conn, entry["message"])["session_id"]
         else:
@@ -364,6 +387,14 @@ def _prompt(pull: dict[str, Any], entry: dict[str, Any], reason: str) -> str:
         "recommendation with 'Would auto-approve' or 'Needs human review' and give the deciding evidence."
         if entry["route"] == "shadow" else f"Record 'Needs human review' because {reason}"
     )
+    reviewed_commit = _rereview_commit(pull)
+    if reviewed_commit:
+        instruction += (
+            f" This is a re-review. Compare the changes from the commit in the user's previous changes request "
+            f"({reviewed_commit}) to the current head. Verify how each requested change was addressed. If the commits "
+            "are identical, say that no new commits were pushed and check whether the earlier findings still hold. "
+            "If you cannot compare the two commits, state that limit and verify what you can of the earlier findings."
+        )
     return (
         f"{REVIEW_PROMPT_PREFIX}{pull['url']} at commit {pull['headRefOid']} "
         f"against base {pull['baseRefOid']}. On Cockpit item {entry['item']}, publish one step on need {entry['need']} "
