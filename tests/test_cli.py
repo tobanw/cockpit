@@ -82,6 +82,18 @@ def test_summary_and_lean_json(world: World) -> None:
     assert all("last_message_html" not in session for session in lean["waiting_sessions"])
 
 
+def test_sweep_start_shows_a_closing_answer_and_keeps_the_id_on_stdout(monkeypatch, capsys) -> None:
+    result = {"id": "sweep-id", "closing_answers": [
+        {"item_id": 12, "step_id": 34, "title": "Export meeting notes", "ask": "Export the notes?", "answer": "Yes"},
+    ]}
+    monkeypatch.setattr(cli, "call", lambda *_args: result)
+    assert cli.main(["sweep", "start", "--as", "sweep"]) == 0
+    output = capsys.readouterr()
+    assert output.out == "sweep-id\n"
+    assert "item 12, step 34 (Export meeting notes): 'Yes'" in output.err
+    assert "Step asked: 'Export the notes?'" in output.err
+
+
 def test_get_lists_items_user_added_first_while_they_wait_for_the_sweeper(world: World) -> None:
     head = (
         "Items Sam added whose session did not start. Add normally starts one. Start one for each"

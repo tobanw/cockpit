@@ -1941,7 +1941,14 @@ def run(args: argparse.Namespace) -> Any:
             call("POST", "/api/sweeps/request", {"reason": args.reason}, args.agent)
             return "requested; Cockpit wakes the sweeper once changes have been quiet for a minute, and waits while sweeps are paused"
         if args.action == "start":
-            return call("POST", "/api/sweeps/start", {"reorder": args.reorder}, args.agent)["id"]
+            sweep = call("POST", "/api/sweeps/start", {"reorder": args.reorder}, args.agent)
+            for answer in sweep.get("closing_answers", []):
+                print(
+                    f"Closing answer on item {answer['item_id']}, step {answer['step_id']} ({answer['title']}):"
+                    f" {answer['answer']!r}\n  Step asked: {answer['ask']!r}",
+                    file=sys.stderr,
+                )
+            return sweep["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}
         finished = call("POST", "/api/sweeps/finish", body, args.agent)
         if finished["warning"]:
