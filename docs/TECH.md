@@ -357,6 +357,25 @@ time, or a resume waits for the next slot. After downtime, only the latest misse
 slot runs, once. A run that cannot be queued keeps its error on the schedule, logs
 it, shows it as a page warning, and is tried again on the next check.
 
+Set optional `provider` and `model` fields in the `cockpit schedule put` JSON
+to choose a model for that schedule's new sessions. New schedules use the
+defaults when the fields are omitted. On updates, an omitted field keeps its
+setting and `null` restores the default. The selected provider receives the
+schedule prompt and the evidence the session reads. Use a provider approved for
+that data. This example updates
+the weekly feedback job while keeping its timing and agent name:
+
+```sh
+cockpit schedule list --json |
+  jq '.[] | select(.name == "weekly-review-feedback") |
+      {name, prompt, cwd, title, project, every, day, at,
+       provider: "codex", model: "gpt-6.2-sol"}' |
+  cockpit schedule put --as review-feedback
+```
+
+The [weekly review feedback workflow](weekly-review-feedback.md) can use this
+scheduler independently of the pull request review sweep.
+
 ## 5. Sessions, messages and delivery
 
 ### Session listing (`sessions.py`)

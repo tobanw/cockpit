@@ -1847,6 +1847,10 @@ MIGRATIONS: list[str] = [
     WHERE key LIKE 'todo-%' AND instr(title, ' · ') > 1
       AND instr(summary, '(multiple agents are working on this with the exact same initial prompt') > 0;
     """,
+    """
+    ALTER TABLE schedules ADD COLUMN provider TEXT;
+    ALTER TABLE schedules ADD COLUMN model TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

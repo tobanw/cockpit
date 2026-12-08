@@ -144,21 +144,30 @@ def put(
     every, weekday, at = _timing(body)
     stamp = db.now_iso()
     with db.transaction(conn):
-        held = conn.execute("SELECT every, weekday, at FROM schedules WHERE name = ?", (name,)).fetchone()
+        held = conn.execute(
+            "SELECT every, weekday, at, provider, model FROM schedules WHERE name = ?", (name,),
+        ).fetchone()
+        previous = dict(held) if held is not None else {}
+        provider = body.get("provider", previous.get("provider"))
+        model = body.get("model", previous.get("model"))
+        if model is not None and (not isinstance(model, str) or not model.strip()):
+            raise store.Invalid("a schedule's model must be a non-empty model ID")
+        store.start_options(conn, provider, {"model": model})
         timing = {"every": every, "weekday": weekday, "at": at}
         last_slot = _stamp(latest_slot(timing, now, zone))
         if held is None:
             conn.execute(
                 "INSERT INTO schedules (name, prompt, cwd, every, weekday, at, title, project, author, created_at,"
-                " updated_at, last_slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (name, prompt, cwd, every, weekday, at, title, found, author, stamp, stamp, last_slot),
+                " updated_at, last_slot, provider, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, prompt, cwd, every, weekday, at, title, found, author, stamp, stamp, last_slot, provider, model),
             )
         else:
-            moved = dict(held) != timing
+            moved = any(held[key] != timing[key] for key in timing)
             conn.execute(
                 "UPDATE schedules SET prompt = ?, cwd = ?, every = ?, weekday = ?, at = ?, title = ?, project = ?,"
-                " author = ?, updated_at = ?, last_slot = CASE WHEN ? THEN ? ELSE last_slot END WHERE name = ?",
-                (prompt, cwd, every, weekday, at, title, found, author, stamp, moved, last_slot, name),
+                " author = ?, updated_at = ?, provider = ?, model = ?,"
+                " last_slot = CASE WHEN ? THEN ? ELSE last_slot END WHERE name = ?",
+                (prompt, cwd, every, weekday, at, title, found, author, stamp, provider, model, moved, last_slot, name),
             )
     return get(conn, name, now, zone)
 
@@ -212,7 +221,10 @@ def start_run(conn: sqlite3.Connection, name: str, checkouts_dir: Path, now: dat
             f" {slot:%a %d %b %Y %H:%M}. It was set with `cockpit schedule put`.\n\n{schedule['prompt']}"
         )
         message = store.create_message(
-            conn, schedule["author"], text, {"item_id": item["id"], "new_cwd": schedule["cwd"]}, checkouts_dir,
+            conn, schedule["author"], text,
+            {"item_id": item["id"], "new_cwd": schedule["cwd"],
+             "provider": schedule["provider"], "model": schedule["model"]},
+            checkouts_dir,
         )
         conn.execute(
             "UPDATE schedules SET last_slot = ?, last_message_id = ?, last_item_id = ?, error = NULL WHERE name = ?",

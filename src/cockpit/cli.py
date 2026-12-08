@@ -29,7 +29,7 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from cockpit import attach, config, moves, parts, permissions, rank, removals, sessions, store
+from cockpit import attach, config, moves, parts, permissions, rank, removals, review_feedback, sessions, store
 from cockpit.auth import read_or_create_secret
 from cockpit.config import user_name
 
@@ -1593,7 +1593,8 @@ def main(argv: list[str] | None = None) -> int:
     schedule_put_help = (
         'create or change a schedule by its name, JSON on stdin: {"name": "weekly-review", "prompt": ...,'
         ' "cwd": "<checkout>", "title": "<item title; each run adds its date>", "project": "<existing project>",'
-        ' "every": "weekly", "day": "monday", "at": "09:00"}; a daily one leaves out "day". A new or changed'
+        ' "every": "weekly", "day": "monday", "at": "09:00"}; a daily one leaves out "day". Optional "provider"'
+        ' and "model" select the model for new runs. A new or changed'
         " time first runs at its next slot, never at once"
     )
     schedule_commands.add_parser("put", parents=[agent], help=schedule_put_help, description=schedule_put_help)
@@ -1601,6 +1602,12 @@ def main(argv: list[str] | None = None) -> int:
     schedule_remove.add_argument("name")
     schedule_list = schedule_commands.add_parser("list", help="every schedule, its next run and its last run")
     schedule_list.add_argument("--json", action="store_true")
+
+    review = commands.add_parser("review-feedback", help="review conversations and submitted GitHub reviews as JSON")
+    review.add_argument("--repo", action="append", default=[], metavar="OWNER/REPO",
+                        help="repository to include, repeatable; defaults to the configured review sweep repositories")
+    review.add_argument("--days", type=int, default=review_feedback.DEFAULT_DAYS, help="lookback in days (default 28)")
+    review.add_argument("--cockpit-only", action="store_true", help="omit GitHub reviews")
 
     time_parser = commands.add_parser(
         "time", help=f"one day of {help_user}'s time on Cockpit as stretches, and when they last used the page",
@@ -1927,6 +1934,11 @@ def run(args: argparse.Namespace) -> Any:
             return command.run(args, call)
     if args.command == "schedule":
         return schedule_command(args)
+    if args.command == "review-feedback":
+        try:
+            return review_feedback.collect(args.repo, args.days, args.cockpit_only)
+        except store.Invalid as exc:
+            raise CockpitError(str(exc)) from exc
     if args.command == "inbox-settings":
         return call("GET", "/api/inbox-settings/text", None, None)["text"]
     if args.command == "progress":
@@ -1999,6 +2011,8 @@ def schedule_command(args: argparse.Namespace) -> Any:
             f"{each['id']} {each['name']}: {when} in {each['cwd']}, "
             + ("paused" if each["paused"] else f"next {each['next_at']}")
         )
+        if each.get("provider") or each.get("model"):
+            lines.append(f"  model: {each.get('provider') or 'default provider'} / {each.get('model') or 'default model'}")
         run = each["last_run"]
         if run:
             lines.append(
