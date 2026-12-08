@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -137,33 +137,24 @@ def test_step_switch_waits_for_take_back_and_retries_existing_message(world, age
     conn.close()
 
 
-def test_claude_changes_use_commands_without_copy_or_model_turn(world, agent):
+def test_claude_changes_model_and_effort_before_one_resume(world, agent):
     item = source(world)
     stopped = replace(world.cache.sessions[0], effort="high")
     world.cache.sessions = [stopped]
     account = config.account(stopped.account)
     path = account.jobs / stopped.id / "state.json"
     path.parent.mkdir(parents=True)
-    flags = ["--model", config.MAIN_MODEL, "--effort", "high"]
-    path.write_text(json.dumps({"respawnFlags": flags}))
+    path.write_text(json.dumps({"sessionId": SESSION_A, "respawnFlags": [
+        "--model", config.MAIN_MODEL, "--effort", "high",
+    ]}))
 
     def run(account, args, cwd):
-        current = world.cache.sessions[0]
-        if args[:2] == ["claude", "stop"]:
-            world.cache.sessions = [replace(current, pid=None, state="stopped", status="")]
-        elif args[:3] == ["claude", "--bg", "--resume"]:
-            assert args[3] == SESSION_A and len(args) == 5
-            effort = current.effort
-            if args[-1].startswith("/"):
-                save_default(account, args[-1])
-            if args[-1].startswith("/model "):
-                flags[1] = args[-1].split()[1]
-                path.write_text(json.dumps({"respawnFlags": flags}))
-            if args[-1].startswith("/effort "):
-                effort = args[-1].split()[1]
-            world.cache.sessions = [replace(current, pid=32, state="blocked", status="idle", effort=effort)]
-        result = world.runner(account, args, cwd)
-        return replace_result(result, "backgrounded · " + SESSION_A[:8])
+        assert args[:4] == ["claude", "--bg", "--resume", SESSION_A] and len(args) == 5
+        assert json.loads(path.read_text())["respawnFlags"] == [
+            "--model", "claude-sonnet-5-5", "--effort", "max",
+        ]
+        world.cache.sessions = [replace(stopped, pid=32, state="blocked", status="idle", effort="max")]
+        return replace_result(world.runner(account, args, cwd), "backgrounded · " + SESSION_A[:8])
 
     world.deliverer.run = run
     account.folder.mkdir(parents=True, exist_ok=True)
@@ -171,11 +162,9 @@ def test_claude_changes_use_commands_without_copy_or_model_turn(world, agent):
     sent = post(world, "The actual requested work", {"item_id": item["id"], "session_id": SESSION_A,
                                                    "provider": "claude", "model": "claude-sonnet-5-5", "effort": "max"})
     assert sent["state"] == "sent" and sent["session_id"] == SESSION_A
-    # Neither command changed the user's defaults for new sessions.
-    assert json.loads((account.folder / "settings.json").read_text()) == {"model": "opus", "theme": "dark"}
-    prompts = [args[-1] for args, _ in world.runner.calls if args[:2] == ["claude", "--bg"]]
-    assert prompts[:2] == ["/model claude-sonnet-5-5", "/effort max"]
-    assert len(prompts) == 3 and prompts[-1].count("The actual requested work") == 1
+    assert json.loads((account.folder / "settings.json").read_text()) == {"model": "opus"}
+    assert len(world.runner.calls) == 1
+    assert world.runner.calls[0][0][-1].count("The actual requested work") == 1
     conn = db.connect(world.db_path)
     assert store.chosen_effort(conn, SESSION_A) == "max"
     assert store.started_models(conn)[SESSION_A] == "claude-sonnet-5-5"
