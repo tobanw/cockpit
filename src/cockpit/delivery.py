@@ -729,8 +729,8 @@ class Deliverer:
 
     def drain(self, seconds: float) -> int:
         """Wait until no delivery is under way, `seconds` at most; returns how many still were. Cockpit calls it when
-        it stops, so a restart does not cut a message off mid-send (SPEC MSG-5): `cockpit deploy` restarts Cockpit
-        3 s after it ends, while the Run that started it is still delivering its start message or its result."""
+        it stops, so a restart does not cut a message off mid-send (SPEC MSG-5). The Run that started a deploy may
+        still be delivering its start message or result when the restart begins."""
         deadline = time.monotonic() + seconds
         with self._sends_done:
             while self._sending and (left := deadline - time.monotonic()) > 0:

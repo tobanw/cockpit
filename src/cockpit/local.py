@@ -22,8 +22,9 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import IO
+from xml.parsers.expat import ExpatError
 
-from cockpit import auth, cli, config, parts
+from cockpit import auth, cli, config, parts, sessions
 
 LABEL = "cockpit.server" + (f".{config.INSTANCE}" if config.INSTANCE else "")
 # The setup's `attach`: a named instance's `cockpit attach` has to reach that instance.
@@ -117,14 +118,12 @@ def service(action: str) -> str:
     return launchctl("print", f"{target}/{LABEL}").stdout
 
 
-# `cockpit deploy` restarts the service this long after it returns, so the agent that ran it (a Codex
-# agent is a child of the server it restarts) can finish its report first.
-RESTART_DELAY_SECONDS = 3
-# $1 the delay, $2 the service, $3 the launchd domain, $4 the plist: load the service if it is not, then restart it.
-RESTART_SCRIPT = ('sleep "$1"; launchctl print "$2" >/dev/null 2>&1 || launchctl bootstrap "$3" "$4";'
-                  ' exec launchctl kickstart -k "$2"')
-# $1 the delay: restart the systemd user unit of TECH.md section 13.
-SYSTEMD_RESTART_SCRIPT = f'sleep "$1"; exec systemctl --user restart {SYSTEMD_UNIT}'
+# Two idle observations span the server's Claude listing cache. The first request
+# can start a refresh while returning the previous listing.
+RESTART_POLL_SECONDS = sessions.CACHE_SECONDS + 1
+RESTART_WAIT_SECONDS = 3600
+RESTART_SCRIPT = ('if launchctl print "$1" >/dev/null 2>&1; then exec launchctl kickstart -k "$1";'
+                  ' else exec launchctl bootstrap "$2" "$3"; fi')
 
 
 def _plist() -> Path:
@@ -135,11 +134,114 @@ def _systemd_unit() -> Path:
     return Path.home() / ".config" / "systemd" / "user" / f"{SYSTEMD_UNIT}.service"
 
 
-def service_python() -> Path:
-    """The Python the service runs: the LaunchAgent's when one is installed, else this command's."""
-    if sys.platform == "darwin" and _plist().is_file():
-        return Path(plistlib.loads(_plist().read_bytes())["ProgramArguments"][0])
-    return Path(sys.executable)
+def _deploy_agent() -> tuple[Path, dict] | None:
+    """Find the generated LaunchAgent, or one unambiguous older label serving this instance."""
+    default = _plist()
+    if default.is_file():
+        return default, plistlib.loads(default.read_bytes())
+    matches = []
+    for path in default.parent.glob("*.plist"):
+        try:
+            data = plistlib.loads(path.read_bytes())
+        except (ValueError, OSError, plistlib.InvalidFileException, ExpatError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        args = data.get("ProgramArguments")
+        environment = data.get("EnvironmentVariables", {})
+        if (isinstance(data.get("Label"), str) and isinstance(args, list) and len(args) == 3
+                and isinstance(args[0], str) and args[1:] == ["-m", "cockpit.server"]
+                and isinstance(environment, dict) and environment.get("COCKPIT_INSTANCE", "") == config.INSTANCE):
+            service = f"gui/{os.getuid()}/{data['Label']}"
+            loaded = subprocess.run(["launchctl", "print", service], capture_output=True, timeout=10, check=False)
+            if loaded.returncode == 0:
+                matches.append((path, data))
+    if len(matches) > 1:
+        raise ValueError("Multiple LaunchAgents run this Cockpit instance. Configure one service before deploying.")
+    return matches[0] if matches else None
+
+
+def _restart_commands(agent: tuple[Path, dict] | None) -> tuple[list[str], list[str]] | None:
+    if agent is not None:
+        path, data = agent
+        domain = f"gui/{os.getuid()}"
+        service = f"{domain}/{data['Label']}"
+        return ["launchctl", "print", service], ["/bin/sh", "-c", RESTART_SCRIPT, "sh", service, domain, str(path)]
+    if sys.platform.startswith("linux") and _systemd_unit().is_file():
+        return ["systemctl", "--user", "is-active", SYSTEMD_UNIT], ["systemctl", "--user", "restart", SYSTEMD_UNIT]
+    return None
+
+
+def _service_stopped(check: list[str]) -> bool:
+    result = subprocess.run(check, capture_output=True, text=True, timeout=10, check=False)
+    if check[0] == "launchctl":
+        return result.returncode == 113 or (
+            result.returncode == 0 and "\n\tstate = not running\n" in result.stdout
+        )
+    return result.stdout.strip() in {"inactive", "failed"}
+
+
+def _restart_blockers(state: dict) -> int:
+    # An earlier server returns its full state and only exposes listing failures in warnings.
+    if state.get("listing_failed") or any(warning.startswith("Listing the ") for warning in state["warnings"]):
+        raise ValueError("a Claude account listing failed")
+    # The separate Codex worker survives a web restart. Sessions without a Claude job ID are terminal sessions,
+    # independent of the web service. ACP sessions and Claude background jobs can depend on the service.
+    return sum(
+        bool(session["busy_with"]) or (session["provider"] == "claude" and session["alive"] and not session["job_state"])
+        for session in state["sessions"]
+        if session["provider"] != "codex" and (session["provider"] != "claude" or session["id"])
+    )
+
+
+def _wait_for_idle(check: list[str], *, after_install: bool = False) -> None:
+    """Poll the running service. Unreadable state never means idle."""
+    deadline = time.monotonic() + RESTART_WAIT_SECONDS
+    previous = ""
+    idle = False
+    while time.monotonic() < deadline:
+        try:
+            try:
+                state = cli.call("GET", "/api/state?background=1&fresh_sessions=1", None, "deploy")
+                active = _restart_blockers(state)
+            except cli.CockpitUnreachable:
+                if _service_stopped(check):
+                    return
+                raise
+            if active == 0 and (idle or (after_install and "listing_failed" in state)):
+                return
+            idle = active == 0
+            note = (f"Waiting for {active} active session(s) before restarting."
+                    if active else "Sessions look idle. Checking again before restarting.")
+        except (cli.CockpitError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+            idle = False
+            note = f"Waiting for Cockpit to report session state before restarting ({type(exc).__name__})."
+        after_install = False
+        if note != previous:
+            print(note, flush=True)
+            previous = note
+        time.sleep(RESTART_POLL_SECONDS)
+    raise TimeoutError("Cockpit could not confirm idle sessions within one hour. Run cockpit deploy again when idle.")
+
+
+def restart_when_idle(check: list[str], command: list[str], install: list[str], folder: str) -> None:
+    """Finish the staged deploy after active sessions have finished."""
+    try:
+        _wait_for_idle(check)
+        print("Installing the staged Cockpit build.", flush=True)
+        _run(install, "installing the staged Cockpit build")
+        # A session may have begun work during installation.
+        try:
+            _wait_for_idle(check, after_install=True)
+        except TimeoutError as exc:
+            raise TimeoutError(
+                "The new build is installed, but Cockpit could not confirm idle sessions for restart within one hour."
+                " The current server is still running. Run cockpit deploy again when idle."
+            ) from exc
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    print("Restarting Cockpit.", flush=True)
+    subprocess.run(command, check=True)
 
 
 def _run(args: list[str], what: str) -> bytes:
@@ -151,12 +253,13 @@ def _run(args: list[str], what: str) -> bytes:
 
 
 def _detach(args: list[str], lock: IO) -> None:
-    """Start `args` in a new session, so it outlives this command and the server whose children may have run it.
-    It holds the deploy lock until it ends, so the next deploy waits for this restart. Started by a Codex agent under
-    the server, it is stopped with the service it restarts, which frees the lock while the service starts; a deploy
-    that slips into that gap restarts the service again after it installs."""
-    subprocess.Popen(args, start_new_session=True, pass_fds=(lock.fileno(),),
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """Start `args` in a new session so it outlives the deploy command.
+    It holds the deploy lock until it ends, so another deploy cannot replace the staged build while it waits."""
+    logs = config.DATA_DIR / "logs"
+    logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (logs / "deploy.log").open("a") as output:
+        subprocess.Popen(args, start_new_session=True, pass_fds=(lock.fileno(),),
+                         stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
 
 
 def _uv() -> str:
@@ -169,8 +272,8 @@ def _uv() -> str:
 
 def deploy() -> str:
     """Bring deploy_branch up to origin's, install its last commit into the service's venv, push the branch, and
-    restart the service. One deploy runs at a time, so two sessions deploying at once cannot leave the older commit
-    installed last.
+    restart the service. Managed services finish installation and restart in a detached process after sessions go idle.
+    Only one deploy runs at a time.
 
     The fast-forward lets a session in a worktree of its own deploy what it merged on origin: Claude Code refuses
     such a session any git command in the deploy checkout. It runs only while the checkout is on the
@@ -182,7 +285,10 @@ def deploy() -> str:
     The restart changes the page's build version, so open pages offer Reload (SPEC UI-13).
     """
     with open(config.deploy_lock(config.DATA_DIR), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("A Cockpit deploy is already in progress. Check logs/deploy.log.") from exc
         return _deploy(lock)
 
 
@@ -228,9 +334,14 @@ def _deploy(lock: IO) -> str:
     elif has_origin:
         _catch_up(git, repo, branch)
     commit = _run([*git, "rev-parse", "--verify", f"{branch}^{{commit}}"], f"finding {branch}").decode().strip()
-    uv, python = _uv(), service_python()
-    with tempfile.TemporaryDirectory(prefix="cockpit-deploy-") as folder:
-        source, scratch = Path(folder) / "src", Path(folder) / "venv"
+    agent = _deploy_agent() if sys.platform == "darwin" else None
+    python = Path(agent[1]["ProgramArguments"][0]) if agent else Path(sys.executable)
+    uv = _uv()
+    restart_commands = _restart_commands(agent)
+    folder = Path(tempfile.mkdtemp(prefix="cockpit-deploy-"))
+    detached = False
+    try:
+        source, scratch = folder / "src", folder / "venv"
         source.mkdir()
         archive = _run([*git, "archive", "--format=tar", commit], "git archive")
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
@@ -252,19 +363,23 @@ def _deploy(lock: IO) -> str:
                 if current != branch or not _origin_moved_past(git, branch, commit):
                     raise
                 notes.append(f"origin's {branch} moved past {commit[:12]} during the install; deploy again to run it.")
-        _run([uv, "pip", "install", "-q", "--reinstall-package", "cockpit", "--python", str(python), str(source)],
-             f"installing {branch} into {python.parent.parent}")
-    if sys.platform == "darwin" and _plist().is_file():
-        target = f"gui/{os.getuid()}"
-        _detach(["/bin/sh", "-c", RESTART_SCRIPT, "sh", str(RESTART_DELAY_SECONDS), f"{target}/{LABEL}", target,
-                 str(_plist())], lock)
-        restart = f"Cockpit restarts in {RESTART_DELAY_SECONDS} s; open pages then offer Reload."
-    elif sys.platform.startswith("linux") and _systemd_unit().is_file():
-        _detach(["/bin/sh", "-c", SYSTEMD_RESTART_SCRIPT, "sh", str(RESTART_DELAY_SECONDS)], lock)
-        restart = f"Cockpit restarts in {RESTART_DELAY_SECONDS} s; open pages then offer Reload."
-    else:
-        restart = f"Restart cockpit-server (systemctl --user restart {SYSTEMD_UNIT} on Linux) to run it."
-    return " ".join([f"Deployed {branch} at {commit[:12]}.", restart, *notes])
+        install = [uv, "pip", "install", "-q", "--reinstall-package", "cockpit", "--python", str(python), str(source)]
+        if restart_commands:
+            check, command = restart_commands
+            # The deploy controller belongs to the invoking CLI, including when the target commit is older.
+            controller = folder / "deploy_controller.py"
+            shutil.copyfile(__file__, controller)
+            _detach([str(scratch / "bin" / "python"), "-I", "-c",
+                     "import json, runpy, sys; runpy.run_path(sys.argv[1])['restart_when_idle'](*json.loads(sys.argv[2]))",
+                     str(controller), json.dumps([check, command, install, str(folder)])], lock)
+            detached = True
+            restart = "Cockpit will install and restart after active sessions go idle. Open pages then offer Reload."
+            return " ".join([f"Prepared {branch} at {commit[:12]}.", restart, *notes])
+        _run(install, f"installing {branch} into {python.parent.parent}")
+        return " ".join([f"Deployed {branch} at {commit[:12]}.", "Restart cockpit-server after active sessions go idle.", *notes])
+    finally:
+        if not detached:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def main(argv: list[str]) -> int:
@@ -281,7 +396,7 @@ def main(argv: list[str]) -> int:
         parser.add_argument("action", choices=("install", "start", "stop", "status"))
     elif argv[0] == "deploy":
         parser.description = ("Fast-forward deploy_branch (setup.toml) to origin's, install its last commit into the"
-                              " service's venv, push the branch, and restart the service; open pages then offer"
+                              " service's venv, push the branch, and restart the service when sessions go idle; open pages then offer"
                               " Reload. Uncommitted changes are not deployed, and a branch that split from origin's or"
                               " a commit that does not import is refused.")
     args = parser.parse_args(argv[1:])

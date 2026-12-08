@@ -748,6 +748,18 @@ class ProviderSessions:
         codex = self._codex(keep_last=not wait)
         return Listing(claude.sessions + codex, claude.warnings, claude.account_problems, claude.failed)
 
+    def restart_listing(self) -> Listing:
+        """Refresh the sessions a web-service restart can interrupt."""
+        from cockpit.acp_agent import Agents
+
+        if self.claude is None:
+            claude = Listing([], [], [], frozenset())
+        else:
+            self.claude.invalidate()
+            claude = self.claude.snapshot(wait=True)
+        acp = [session for agent in self.codex.acp.values() for session in agent.sessions()] if isinstance(self.codex, Agents) else []
+        return Listing(claude.sessions + acp, claude.warnings, claude.account_problems, claude.failed)
+
     def _codex(self, keep_last: bool) -> list[Session]:
         if self.codex is None:
             return []

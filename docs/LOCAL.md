@@ -124,7 +124,7 @@ they can commit and push changes, so use repositories you intend to edit.
 
 `cockpit deploy` updates the branch from its remote, builds its committed tree in
 a scratch environment and checks that `cockpit.server` imports. It then pushes the
-branch and reinstalls that tree into the service's Python environment: on macOS
+branch. The deploy installs that tree into the service's Python environment: on macOS
 the Python the LaunchAgent runs, and otherwise the Python that runs the command.
 On Linux, run the service environment's own `cockpit`, for example
 `~/.local/share/cockpit/venv/bin/cockpit deploy`. A push the remote rejects stops
@@ -133,12 +133,19 @@ branch only moved ahead of the deployed commit during the build, the deploy
 finishes and says to deploy again. Uncommitted changes are excluded; a
 divergent branch or a commit that fails to import is refused.
 
-The command schedules a service restart after it returns: the LaunchAgent on
-macOS, or on Linux the systemd user service `cockpit` (`cockpit-<name>` for a named
-instance) when its unit file in `~/.config/systemd/user` exists. Without either, it says to
-restart the server yourself. Open pages offer Reload when the build version
-changes. For other service arrangements, reinstall into the service environment
-and restart it using your service manager.
+The command stages the build and waits before installing or restarting a managed
+service. Active turns, dialogs waiting for an answer, and background work in
+Claude and ACP sessions delay both. An idle check runs again after installation.
+The detached wait reports progress in the instance's `logs/deploy.log` and stops waiting after an hour without confirming idle. If a
+turn begins during installation, the current server keeps running while the installed build waits
+for the next idle restart. While one deploy waits, a new deploy reports that it
+is already in progress. The separate Codex worker keeps running across the restart.
+On macOS this uses the LaunchAgent for the instance. On Linux it uses the systemd
+user service `cockpit` (`cockpit-<name>` for a named instance) when its unit file in
+`~/.config/systemd/user` exists. Without either, wait for idle and restart the
+server yourself. Open pages offer Reload when the build version changes. For
+other service arrangements, reinstall into the service environment and restart
+it using your service manager.
 
 ## Providers and threads
 

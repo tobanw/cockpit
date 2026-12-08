@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import dataclasses
 import fcntl
+import json
 import plistlib
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -337,7 +339,14 @@ def deploy_world(tmp_path, monkeypatch, *, imports=True):
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
     monkeypatch.setattr(local.subprocess, "run", run)
-    monkeypatch.setattr(local, "_detach", lambda args, lock: calls.append(("restart", args)))
+    def detach(args, lock):
+        _, _, install, folder = json.loads(args[-1])
+        assert "def restart_when_idle" in Path(args[-2]).read_text()
+        calls.append(("staged-install", install[install.index("--python") + 1], (Path(install[-1]) / "app.txt").read_text()))
+        calls.append(("restart", args))
+        shutil.rmtree(folder)
+
+    monkeypatch.setattr(local, "_detach", detach)
     return calls
 
 
@@ -347,12 +356,16 @@ def test_deploy_installs_the_committed_branch_checked_first_then_restarts_apart(
         said = local.deploy()
     finally:
         config.setup.cache_clear()
-    assert said.startswith("Deployed release at ") and "Reload" in said
-    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+    assert said.startswith("Prepared release at ") and "Reload" in said
+    assert [call[0] for call in calls] == ["venv", "install", "import", "staged-install", "restart"]
     scratch, live, restart = calls[1], calls[3], calls[4]
     assert scratch[1].endswith("/venv/bin/python") and scratch[2] == "committed\n"
     assert live[1] == "/service/venv/bin/python" and live[2] == "committed\n"
-    assert restart[1][2] == local.RESTART_SCRIPT and restart[1][-1] == str(tmp_path / "agent.plist")
+    assert restart[1][0].endswith("/venv/bin/python") and restart[1][1:3] == ["-I", "-c"]
+    check, command, install, folder = json.loads(restart[1][-1])
+    assert install[-1] == str(Path(folder) / "src")
+    assert check[:2] == ["launchctl", "print"] and command[-1] == str(tmp_path / "agent.plist")
+    assert command[2] == local.RESTART_SCRIPT
 
 
 def test_deploy_on_linux_restarts_the_systemd_service_apart(tmp_path, monkeypatch):
@@ -368,9 +381,103 @@ def test_deploy_on_linux_restarts_the_systemd_service_apart(tmp_path, monkeypatc
         said = local.deploy()
     finally:
         config.setup.cache_clear()
-    assert "restarts in" in said and "Reload" in said
-    assert calls[-1] == ("restart", ["/bin/sh", "-c", local.SYSTEMD_RESTART_SCRIPT, "sh", str(local.RESTART_DELAY_SECONDS)])
+    assert "install and restart after active sessions go idle" in said and "Reload" in said
+    assert calls[-1][0] == "restart"
+    assert json.loads(calls[-1][1][-1])[:2] == [
+        ["systemctl", "--user", "is-active", local.SYSTEMD_UNIT],
+        ["systemctl", "--user", "restart", local.SYSTEMD_UNIT],
+    ]
     assert [call[0] for call in calls].count("restart") == 1
+
+
+def test_restart_waits_for_active_sessions_and_two_idle_readings(monkeypatch):
+    def session(provider, busy, job_id="background", job_state="done"):
+        return {"provider": provider, "busy_with": busy, "id": job_id, "alive": True, "job_state": job_state}
+
+    codex = session("codex", ["a turn under way"])
+    foreground = session("claude", ["a turn under way"], "")
+    idle = {"warnings": [], "sessions": [codex, foreground, session("claude", [])]}
+    readings = iter([
+        idle,
+        {"warnings": ["Listing the test account's Claude sessions failed"], "sessions": []},
+        idle,
+        {"warnings": [], "sessions": [
+            session("claude", ["a command running in the background"]),
+            session("gemini", ["a dialog that waits for an answer"]),
+        ]},
+        idle,
+        {"warnings": [], "sessions": [session("claude", [], job_state="")]},
+        idle,
+        idle,
+    ])
+    pauses = []
+    monkeypatch.setattr(local.cli, "call", lambda *_: next(readings))
+    monkeypatch.setattr(local.time, "sleep", pauses.append)
+    local._wait_for_idle(["check"])
+    assert pauses == [local.RESTART_POLL_SECONDS] * 7
+
+
+def test_restart_checks_manager_when_cockpit_is_unreachable(monkeypatch):
+    def unreachable(*_):
+        raise local.cli.CockpitUnreachable("not answering")
+
+    monkeypatch.setattr(local.cli, "call", unreachable)
+    observed = iter([False, True])
+    monkeypatch.setattr(local, "_service_stopped", lambda _: next(observed))
+    pauses = []
+    monkeypatch.setattr(local.time, "sleep", pauses.append)
+    local._wait_for_idle(["check"])
+    assert pauses == [local.RESTART_POLL_SECONDS]
+
+
+def test_staged_install_waits_for_idle_then_checks_again_before_restart(tmp_path, monkeypatch):
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    sequence = []
+    idle = {"warnings": [], "sessions": []}
+    busy = {"warnings": [], "sessions": [
+        {"provider": "claude", "id": "job", "alive": True, "job_state": "working", "busy_with": ["a turn"]},
+    ]}
+    states = iter([busy, idle, idle, busy, idle, idle])
+
+    def state(*_):
+        value = next(states)
+        sequence.append("busy" if value == busy else "idle")
+        return value
+
+    monkeypatch.setattr(local.cli, "call", state)
+    monkeypatch.setattr(local.time, "sleep", lambda _: None)
+    monkeypatch.setattr(local, "_run", lambda args, what: sequence.extend(args))
+    monkeypatch.setattr(local.subprocess, "run", lambda args, **kwargs: sequence.extend(args))
+    local.restart_when_idle(["check"], ["restart"], ["install"], str(staged))
+    assert sequence == ["busy", "idle", "idle", "install", "busy", "idle", "idle", "restart"]
+    assert not staged.exists()
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_deploy_rechecks_idle_with_the_running_servers_listing_contract(monkeypatch, fresh):
+    state = {"warnings": [], "sessions": []}
+    if fresh:
+        state["listing_failed"] = False
+    polls = []
+    monkeypatch.setattr(local.cli, "call", lambda *_: state)
+    monkeypatch.setattr(local.time, "sleep", polls.append)
+    local._wait_for_idle(["check"], after_install=True)
+    assert polls == ([] if fresh else [local.RESTART_POLL_SECONDS])
+
+
+def test_deploy_finds_older_launch_agent_for_same_instance(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "_plist", lambda: tmp_path / "configured.plist")
+    older = tmp_path / "old.plist"
+    agent_data = plistlib.loads(local.launch_agent(Path("/env/bin/python"), tmp_path, "/bin"))
+    agent_data["Label"] = "example.old-service"
+    older.write_bytes(plistlib.dumps(agent_data))
+    (tmp_path / "other.plist").write_text('<?xml version="1.0"?><plist><dict><key>Label</key>')
+    monkeypatch.setattr(local.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0))
+    agent = local._deploy_agent()
+    assert agent is not None and agent[0] == older
+    commands = local._restart_commands(agent)
+    assert commands is not None and commands[0][-1].endswith("/example.old-service")
 
 
 def test_deploy_leaves_the_service_alone_when_the_commit_does_not_import(tmp_path, monkeypatch):
@@ -416,7 +523,7 @@ def with_origin(tmp_path, *, merged=True, own=False, pushed=True):
 
 def deployed(calls):
     """The app.txt installed into the scratch venv and into the service's venv."""
-    return [call[2] for call in calls if call[0] == "install"]
+    return [call[2] for call in calls if call[0] in {"install", "staged-install"}]
 
 
 def test_deploy_first_brings_the_branch_up_to_origin(tmp_path, monkeypatch):
@@ -428,10 +535,10 @@ def test_deploy_first_brings_the_branch_up_to_origin(tmp_path, monkeypatch):
     finally:
         config.setup.cache_clear()
     merged = git_in(origin, "rev-parse", "release")
-    assert said.startswith(f"Deployed release at {merged[:12]}.")
+    assert said.startswith(f"Prepared release at {merged[:12]}.")
     assert deployed(calls) == ["merged from a worktree\n"] * 2
     assert git_in(tmp_path / "cockpit", "rev-parse", "HEAD") == merged
-    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+    assert [call[0] for call in calls] == ["venv", "install", "import", "staged-install", "restart"]
 
 
 def test_deploy_refuses_a_branch_that_split_from_origin(tmp_path, monkeypatch):
@@ -484,15 +591,15 @@ def test_deploy_refuses_an_off_branch_checkout_behind_origin(tmp_path, monkeypat
 
 
 def test_the_restart_holds_the_deploy_lock_until_it_ends(tmp_path, monkeypatch):
-    """A second deploy waits for the first one's restart, which runs after the first deploy returns."""
+    """Refuse a second deploy immediately so it cannot keep an active turn open."""
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    tmp_path.joinpath("deploy.lock").touch()
-    with open(tmp_path / "deploy.lock", "a") as lock:
+    lock_path = config.deploy_lock(tmp_path)
+    with open(lock_path, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         local._detach(["/bin/sh", "-c", "sleep 1"], lock)
-    with open(tmp_path / "deploy.lock", "a") as other:
-        with pytest.raises(BlockingIOError):
-            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with pytest.raises(ValueError, match="already in progress"):
+        local.deploy()
+    with open(lock_path, "a") as other:
         fcntl.flock(other, fcntl.LOCK_EX)
 
 
@@ -505,7 +612,7 @@ def test_deploy_pushes_local_commits_origin_lacks(tmp_path, monkeypatch):
     finally:
         config.setup.cache_clear()
     assert git_in(origin, "rev-parse", "release") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
-    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+    assert [call[0] for call in calls] == ["venv", "install", "import", "staged-install", "restart"]
 
 
 def test_deploy_installs_the_commit_when_origin_moves_on_during_the_install(tmp_path, monkeypatch):
@@ -529,8 +636,8 @@ def test_deploy_installs_the_commit_when_origin_moves_on_during_the_install(tmp_
         said = local.deploy()
     finally:
         config.setup.cache_clear()
-    assert said.startswith(f"Deployed release at {started[:12]}.") and "moved past" in said
-    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+    assert said.startswith(f"Prepared release at {started[:12]}.") and "moved past" in said
+    assert [call[0] for call in calls] == ["venv", "install", "import", "staged-install", "restart"]
 
 
 def test_deploy_publishes_a_branch_origin_does_not_have(tmp_path, monkeypatch):

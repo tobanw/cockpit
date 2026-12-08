@@ -2263,6 +2263,13 @@ def create_app(
         # A tab in the background asks with ?background=1: it keeps its cards current, but the user is not looking.
         if request.state.me == "user" and "background" not in request.query_params:
             sweeper.user_seen(conn, now)
+        if "fresh_sessions" in request.query_params and isinstance(session_cache, ProviderSessions):
+            listing = session_cache.restart_listing()
+            return {"sessions": [
+                {"id": session.id, "provider": session.provider, "alive": session.alive,
+                 "job_state": session.job_state, "busy_with": session.busy_with}
+                for session in listing.sessions
+            ], "listing_failed": bool(listing.failed), "warnings": []}
         listing = session_cache.snapshot(wait=False)
         checkpoint("listing")
         sessions = listing.sessions
