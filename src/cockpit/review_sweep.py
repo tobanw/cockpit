@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from cockpit import config, db, github, limits, sessions, store
+from cockpit import config, db, github, limits, rank, sessions, store
 from cockpit.codex_agent import CodexError
 
 log = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
         pageInfo { hasPreviousPage }
       }
       latestOpinionatedReviews(first: 100) {
-        nodes { state viewerDidAuthor submittedAt commit { oid } }
+        nodes { author { __typename } state viewerDidAuthor submittedAt commit { oid } url }
         pageInfo { hasNextPage }
       }
       reviewThreads(first: 100, after: $endCursor) {
@@ -128,7 +128,7 @@ def _login(name: str) -> str:
     return name.lower().removesuffix("[bot]")
 
 
-def _rereview_commit(pull: dict[str, Any]) -> str | None:
+def _rereview(pull: dict[str, Any]) -> dict[str, Any] | None:
     if pull["reviewDecision"] != "CHANGES_REQUESTED":
         return None
     reviews = pull["latestOpinionatedReviews"]
@@ -136,10 +136,17 @@ def _rereview_commit(pull: dict[str, Any]) -> str | None:
     if reviews["pageInfo"]["hasNextPage"] or len(changes) != 1:
         return None
     review = changes[0]
+    reviewed_commit = (review["commit"] or {}).get("oid")
+    if not reviewed_commit:
+        return None
+    # read_pull already verified the viewer's open request. A bot may have reviewed the previous head while
+    # that request was open, so its review timestamp does not need to predate the request.
+    if (review.get("author") or {}).get("__typename") == "Bot" and reviewed_commit != pull["headRefOid"]:
+        return review
     requested_at = pull["request"].get("createdAt")
     submitted_at = review["submittedAt"]
     if review["viewerDidAuthor"] and requested_at and submitted_at and requested_at > submitted_at:
-        return (review["commit"] or {}).get("oid")
+        return review
     return None
 
 
@@ -155,8 +162,11 @@ def route(pull: dict[str, Any], repo: config.ReviewRepository) -> tuple[str, str
     if commit.get("oid") != pull["headRefOid"] or (commit.get("statusCheckRollup") or {}).get("state") != "SUCCESS":
         return "wait", "checks on the latest commit are missing, pending or failing."
     if pull["reviewDecision"] == "CHANGES_REQUESTED":
-        if _rereview_commit(pull):
-            return "rereview", "you were asked to review again after requesting changes."
+        review = _rereview(pull)
+        if review is not None:
+            if review["viewerDidAuthor"]:
+                return "rereview", "you were asked to review again after requesting changes."
+            return "rereview", "the bot requested changes on an earlier version of the PR."
         return "wait", "a reviewer has already requested changes."
     if (pull["headRepository"] or {}).get("nameWithOwner", "").lower() != repo.repo.lower():
         return "manual", "the branch comes from a fork."
@@ -290,11 +300,14 @@ def _item(conn: sqlite3.Connection, ref: str, url: str, title: str) -> dict[str,
                                     "links": [{"url": url, "label": "Pull request"}]}, ACTOR)
 
 
-def _withdraw(conn: sqlite3.Connection, entry: dict[str, Any]) -> None:
+def _withdraw(conn: sqlite3.Connection, entry: dict[str, Any]) -> bool:
     step = conn.execute("SELECT id, handoff_message_id FROM steps WHERE item_id = ? AND need = ?"
                         " AND status = 'open' AND withdrawn_at IS NULL", (entry["item"], entry["need"])).fetchone()
-    if step is not None and step["handoff_message_id"] is None:
-        store.step_action(conn, step["id"], "withdraw", {}, ACTOR)
+    if step is None:
+        return True
+    if step["handoff_message_id"] is not None:
+        return False
+    return bool(store.step_action(conn, step["id"], "withdraw", {}, ACTOR)["withdrawn_at"])
 
 
 def validate_step(
@@ -387,11 +400,14 @@ def _prompt(pull: dict[str, Any], entry: dict[str, Any], reason: str) -> str:
         "recommendation with 'Would auto-approve' or 'Needs human review' and give the deciding evidence."
         if entry["route"] == "shadow" else f"Record 'Needs human review' because {reason}"
     )
-    reviewed_commit = _rereview_commit(pull)
-    if reviewed_commit:
+    review = _rereview(pull)
+    if review is not None:
+        reviewer = "the user's previous" if review["viewerDidAuthor"] else "the review bot's"
+        if not review["viewerDidAuthor"]:
+            instruction += f" Read the bot's changes request at {review['url']}."
         instruction += (
-            f" This is a re-review. Compare the changes from the commit in the user's previous changes request "
-            f"({reviewed_commit}) to the current head. Verify how each requested change was addressed. If the commits "
+            f" This is a re-review. Compare the changes from the commit in {reviewer} changes request "
+            f"({review['commit']['oid']}) to the current head. Verify how each requested change was addressed. If the commits "
             "are identical, say that no new commits were pushed and check whether the earlier findings still hold. "
             "If you cannot compare the two commits, state that limit and verify what you can of the earlier findings."
         )
@@ -432,18 +448,30 @@ def _record_pull(
     head = pull["headRefOid"]
     request = pull["request"]
     request_id = request.get("id")
-    changed = previous.get("head") != head or (request_id is not None and request_id != previous.get("request"))
+    state, reason = route(pull, repo)
+    review = _rereview(pull) if state == "rereview" else None
+    bot_review = review["url"] if review and not review["viewerDidAuthor"] else None
+    new_bot_review = bot_review is not None and bot_review != previous.get("bot_review")
+    refresh_bot_draft = new_bot_review and previous.get("head") == head
+    changed = (previous.get("head") != head or (request_id is not None and request_id != previous.get("request"))
+               or new_bot_review)
     base = pull["baseRefName"]
     if previous and (changed or previous.get("base") != base or not previous.get("active")):
-        _withdraw(conn, previous)
-    # A re-request or retarget on the same head is a fresh review even if the user closed the old card.
+        if refresh_bot_draft:
+            old_step = _review_step(conn, previous)
+            if old_step and old_step["status"] == "open" and not old_step["withdrawn_at"]:
+                snoozed_until = rank.parse_time(old_step["snoozed_until"])
+                if snoozed_until is not None and snoozed_until > now:
+                    return None
+        if not _withdraw(conn, previous) and refresh_bot_draft:
+            return None
+    # New review evidence, a re-request or a retarget can require a new draft on the same head.
     renewed = previous.get("head") == head and (changed or previous.get("base") != base or not previous.get("active"))
     need = f"review:{head}"
     if renewed:
         need = f"{need}:{now:%Y%m%d%H%M%S%f}"
     elif previous.get("head") == head:
         need = previous["need"]
-    state, reason = route(pull, repo)
     item = None if state == "wait" and not previous.get("item") else _item(
         conn, f"{repo.repo}#{number}", pull["url"], pull["title"],
     )
@@ -454,6 +482,8 @@ def _record_pull(
              "message": previous.get("message")}
     if previous.get("quota_reset"):
         entry["quota_reset"] = previous["quota_reset"]
+    if bot_review or previous.get("bot_review"):
+        entry["bot_review"] = bot_review or previous["bot_review"]
     entries[key] = entry
     if item is None or item["stage"] == "done" or item["archived"]:
         return None

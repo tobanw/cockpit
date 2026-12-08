@@ -80,6 +80,16 @@ def rerequested_pull(head: str = NEXT_HEAD) -> dict:
     return data
 
 
+def stale_bot_pull() -> dict:
+    data = rerequested_pull()
+    # The direct request can already be open when the bot reviews the previous version.
+    data["latestOpinionatedReviews"]["nodes"][0].update({
+        "author": {"__typename": "Bot"}, "viewerDidAuthor": False,
+        "submittedAt": (NOW - timedelta(hours=12)).isoformat(), "url": f"{URL}#pullrequestreview-12",
+    })
+    return data
+
+
 def test_rereview_requires_a_new_request_and_only_the_viewers_changes_request(world: World) -> None:
     repo = setup_for(world).review_sweep[0]
     data = rerequested_pull()
@@ -99,18 +109,30 @@ def test_rereview_requires_a_new_request_and_only_the_viewers_changes_request(wo
     assert review_sweep.route(data, repo)[0] == "wait"
 
 
-@pytest.mark.parametrize("head", [HEAD, NEXT_HEAD])
-def test_rereview_launches_with_previous_commit_and_can_publish(world: World, monkeypatch, head: str) -> None:
+@pytest.mark.parametrize(("author", "commit"), [("Bot", NEXT_HEAD), ("User", HEAD), (None, HEAD), ("Bot", None)])
+def test_only_a_bot_review_on_a_previous_commit_can_pass_the_gate(world: World, author, commit) -> None:
+    data = stale_bot_pull()
+    review = data["latestOpinionatedReviews"]["nodes"][0]
+    review["author"] = {"__typename": author} if author else None
+    review["commit"] = {"oid": commit} if commit else None
+    assert review_sweep.route(data, setup_for(world).review_sweep[0])[0] == "wait"
+
+
+@pytest.mark.parametrize(("head", "stale_bot"), [(HEAD, False), (NEXT_HEAD, False), (NEXT_HEAD, True)])
+def test_rereview_launches_with_previous_commit_and_can_publish(world: World, monkeypatch, head: str, stale_bot: bool) -> None:
     setup = setup_for(world)
     monkeypatch.setattr(config, "setup", lambda: setup)
     monkeypatch.setattr(review_sweep, "requested_numbers", lambda _repo: {42})
-    snapshot = rerequested_pull(head)
+    snapshot = stale_bot_pull() if stale_bot else rerequested_pull(head)
     monkeypatch.setattr(review_sweep, "read_pull", lambda _repo, _number: snapshot)
     with db.connect(world.db_path) as conn:
         [message_id] = review_sweep.check(conn, setup, NOW)
         message = store.get_message(conn, message_id)
         assert f"at commit {head}" in message["text"]
         assert f"({HEAD}) to the current head" in message["text"]
+        if stale_bot:
+            assert f"Read the bot's changes request at {URL}#pullrequestreview-12" in message["text"]
+            assert "Record 'Needs human review'" in message["text"]
         item = store.item_by_ref(conn, f"gh:{REPO}#42")
         conn.execute("UPDATE messages SET state = 'sent', session_id = ? WHERE id = ?", (SESSION_A, message_id))
         other_review = snapshot["latestOpinionatedReviews"]["nodes"][1]
@@ -123,7 +145,50 @@ def test_rereview_launches_with_previous_commit_and_can_publish(world: World, mo
         assert not review_sweep.check(conn, setup, NOW + timedelta(minutes=20))
         card = publish(client, world, item["id"], f"review:{head}", body=body)
         assert card.status_code == 200, card.text
-        assert card.json()["step"]["why"] == "Needs human review: you were asked to review again after requesting changes."
+        reason = ("the bot requested changes on an earlier version of the PR." if stale_bot else
+                  "you were asked to review again after requesting changes.")
+        assert card.json()["step"]["why"] == f"Needs human review: {reason}"
+
+
+@pytest.mark.parametrize(("prepared", "snoozed"), [(False, False), (True, False), (True, True)])
+def test_a_late_bot_review_refreshes_the_draft_on_the_same_head(
+    world: World, monkeypatch, prepared: bool, snoozed: bool,
+) -> None:
+    setup = setup_for(world)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(review_sweep, "requested_numbers", lambda _repo: {42})
+    snapshot = pull(NEXT_HEAD, "second")
+    monkeypatch.setattr(review_sweep, "read_pull", lambda _repo, _number: snapshot)
+    with db.connect(world.db_path) as conn:
+        [first] = review_sweep.check(conn, setup, NOW)
+        item = store.item_by_ref(conn, f"gh:{REPO}#42")
+        conn.execute("UPDATE messages SET state = 'sent', session_id = ? WHERE id = ?", (SESSION_A, first))
+        old_need = f"review:{NEXT_HEAD}"
+        client = agent_client(world)
+        if prepared:
+            card = publish(client, world, item["id"], old_need)
+            assert card.status_code == 200, card.text
+        snapshot = stale_bot_pull()
+        if snoozed:
+            step_id = card.json()["step"]["id"]
+            action = world.client.post(f"/api/steps/{step_id}/snooze", json={"until": "2099-01-01T00:00:00Z"},
+                                       headers=world.user())
+            assert action.status_code == 200, action.text
+            assert not review_sweep.check(conn, setup, NOW + timedelta(minutes=1))
+            assert not store.get_step(conn, step_id)["withdrawn_at"]
+            conn.execute("UPDATE steps SET snoozed_until = '2026-01-02T00:01:00Z' WHERE id = ?", (step_id,))
+        [second] = review_sweep.check(conn, setup, NOW + timedelta(minutes=2))
+        message = store.get_message(conn, second)
+        assert message["session_id"] == SESSION_A
+        assert "#pullrequestreview-12" in message["text"]
+        entry = db.kv_get(conn, review_sweep._key(REPO))["entries"]["42"]
+        assert entry["need"] != old_need
+        if prepared:
+            assert store.get_step(conn, card.json()["step"]["id"])["withdrawn_at"]
+        assert publish(client, world, item["id"], old_need).status_code == 409
+        conn.execute("UPDATE messages SET state = 'sent' WHERE id = ?", (second,))
+        refreshed = publish(client, world, item["id"], entry["need"], body="The new commit addresses the bot's findings.")
+        assert refreshed.status_code == 200, refreshed.text
 
 
 def test_reuses_item_and_session_and_withdraws_stale_steps(world: World, monkeypatch) -> None:

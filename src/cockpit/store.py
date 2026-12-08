@@ -3675,10 +3675,11 @@ def step_action(
         elif step["status"] != "open":
             raise Conflict(f"step {step_id} is {step['status']}")
         elif action == "withdraw":
-            if step["snoozed_until"]:
+            if _snoozed(step, now_moment):
                 raise Conflict(f"step {step_id} has {user_name()}'s snooze; update its text instead")
             conn.execute(
-                "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL, held_at = NULL WHERE id = ?",
+                "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, handoff_message_id = NULL, held_at = NULL,"
+                " snoozed_until = NULL WHERE id = ?",
                 (now, step_id),
             )
         elif action == "take":
