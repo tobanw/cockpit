@@ -31,15 +31,35 @@ body[data-layout="sidebar"] .layout > .side { display: none; }
 .rail-top { display: flex; align-items: center; gap: 2px; min-height: 32px; }
 .rail .brand-menu { margin: 0 4px 0 0; }
 .rail .brand { margin: 0; }
+/* Home and the menu are two keys (UI-59): the logo goes home and stays the logo; the menu's key beside it is the
+   three lines, a plain key like Back and Forward. On the phone's list screen, which is already home, the logo stays
+   out and the menu's key is the brand tile with the three lines (sidebar.js). */
+.rail .brand-menu > summary.brand > .icon { display: none; }
+@media (min-width: 1001px) {
+  .rail .rail-home { margin-right: 2px; }
+  .rail .brand-menu { margin: 0; }
+  .rail .brand-menu > summary.brand { position: relative; justify-content: center; width: 30px; height: 30px; padding: 5px; color: var(--text-2); }
+  .rail .brand-menu > summary.brand > .brand-mark { display: none; }
+  .rail .brand-menu > summary.brand > .icon { display: block; width: 16px; height: 16px; }
+  .rail .brand-menu[open] > summary.brand { background: var(--hover); color: var(--text); }
+}
+@media (hover: hover) and (pointer: fine) and (min-width: 1001px) {
+  .rail .brand-menu > summary.brand:hover { background: var(--hover); color: var(--text); }
+}
+@media (max-width: 1000px) {
+  .rail .rail-home { display: none; }
+  :root .rail summary.brand .brand-mark::after { --glyph: var(--mark-menu); width: 20px; height: 20px; }
+}
 /* The menu under the logo lists every page at every width, with Feedback beside it in the top line. */
 :root .rail .brand-menu .menu-list > a.phone-only { display: flex; }
 :root .rail .brand-menu .menu-list > #feedback-menu { display: none; }
 .rail .brand-menu .menu-list > a[href="/skills"] { margin-bottom: 4px; box-shadow: 0 1px 0 0 var(--margin-line); }
-/* The logo turns into the menu's three lines while the pointer is on it, it has the keyboard's focus or the menu is
-   open; an unread briefing lights its corner, as the menu's Briefing entry does. */
-:root .rail .brand:is(:hover, :focus-visible) .brand-mark::after, :root .rail .brand-menu[open] .brand-mark::after { --glyph: var(--mark-menu); width: 20px; height: 20px; }
+/* An unread briefing lights the menu key's corner, as the menu's Briefing entry does. */
 .rail .brand-mark { position: relative; }
-body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand-amber); }
+body[data-briefing-unread] .rail summary.brand .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand-amber); }
+@media (min-width: 1001px) {
+  body[data-briefing-unread] .rail summary.brand::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand-amber); }
+}
 .rail-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 /* Feedback is the same square key as +: its count of notes for the sweep stays in its hover. */
 .rail-actions > #feedback-mode .feedback-count { display: none; }

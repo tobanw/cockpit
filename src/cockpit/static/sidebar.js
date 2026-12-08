@@ -10,7 +10,7 @@ const SESSION_LOG_IDLE_MS = 15000;
 
 const sidebar = { restored: false };
 
-// The rail holds the brand menu, Reload while a newer Cockpit runs, Add, Feedback, priorities, Search, pinned work
+// The rail holds the logo (Home), the menu's key, Reload while a newer Cockpit runs, Add, Feedback, priorities, Search, pinned work
 // and item list. Its foot shows account usage, connection status and paused sweeps with a Restart key. Existing element ids
 // keep their behavior when moved here, and the hidden header keeps page navigation state.
 function buildRail() {
@@ -22,6 +22,25 @@ function buildRail() {
     return el;
   };
   const brand = document.querySelector(".brand-menu");
+  // Home and the menu are two keys (UI-59). The logo goes home: it shows Inbox's first card, as a link to / would,
+  // and still opens / in a new tab on a modified click. The menu's key beside it is the three lines; on the phone's
+  // list screen, which is already home, the logo stays out and the menu's key is the brand tile (sidebar.css).
+  const home = document.createElement("a");
+  home.className = "brand rail-home";
+  home.href = "/";
+  home.title = "Inbox";
+  home.setAttribute("aria-label", "Cockpit home: Inbox");
+  home.append(Object.assign(document.createElement("span"), { className: "brand-mark" }));
+  home.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    brand.open = false;
+    selectItem(null);
+  });
+  const menuKey = brand.querySelector("summary.brand");
+  menuKey.title = "Menu";
+  menuKey.setAttribute("aria-label", "Menu");
+  menuKey.append(Icons.icon("menu"));
   // Reload while a newer Cockpit runs, then Feedback, then Add. Reload sits here so the foot's usage keeps one line
   // (UI-13). Feedback and Add both make a tracked item, Feedback with a part of the page picked first, and Feedback is
   // styled as the +. A session on no item starts from Search; while its message box is open, an x beside them closes
@@ -53,7 +72,7 @@ function buildRail() {
   rail.className = "rail";
   rail.setAttribute("aria-label", "Menu, priorities and your items");
   rail.append(
-    div("rail-top", brand, div("rail-actions", byId("reload"), feedback, offlineNoteKey(), add)),
+    div("rail-top", home, brand, div("rail-actions", byId("reload"), feedback, offlineNoteKey(), add)),
     byId("goals"),
     div("rail-search", document.querySelector(".command-trigger")),
     byId("pinned"), byId("sidebar"),

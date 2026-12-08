@@ -3,7 +3,8 @@
 // - the header key shows the marker (icons.js's brand mask) on the graphite tile;
 // - the key keeps the logo's colours while steps wait for the user: the synthetic database has
 //   some, and the check says so;
-// - on the rail, pointing at the key turns it into the menu's three lines on the same tile;
+// - on the rail, Home and the menu are two keys (UI-59): pointing at the logo leaves it the logo, the logo is a
+//   link to / that shows Inbox's first card, and the menu's own key beside it is the three lines and opens the menu;
 // - on a phone the list screen's key is the menu's three lines in amber on the graphite tile;
 // - the tab icon is Graphite marker's drawing;
 // - the Cockpit tag (UI-43) shows the amber marker on the graphite tile;
@@ -83,12 +84,36 @@ async function main() {
       }
       check(`${tag}: the marker is amber`, quiet.glyph.includes("rgb(255, 190, 92)"), quiet.glyph);
       await shoot("quiet");
-      if (width > 640 && await page.locator(".rail .brand").count()) {
-        await page.locator(".rail .brand").hover({ force: true });
+      if (width > 640 && await page.locator(".rail .rail-home").count()) {
+        const home = page.locator(".rail .rail-home");
+        await home.hover();
         await sleep(250);
         const hover = await look();
-        check(`${tag}: pointing at the key shows the menu on the same tile`, hover.image === quiet.image && hover.mask !== quiet.mask, hover.image);
+        check(`${tag}: pointing at the logo leaves it the logo`, hover.image === quiet.image && hover.mask === quiet.mask, JSON.stringify(hover));
         await shoot("hover");
+        check(`${tag}: the logo is a link home`, await home.getAttribute("href") === "/", await home.getAttribute("href"));
+        const menuKey = page.locator(".rail .brand-menu > summary");
+        const keyLook = await menuKey.evaluate((element) => ({
+          left: element.getBoundingClientRect().left,
+          homeRight: document.querySelector(".rail .rail-home").getBoundingClientRect().right,
+          icon: getComputedStyle(element.querySelector(".icon")).display,
+          tile: getComputedStyle(element.querySelector(".brand-mark")).display,
+          label: element.getAttribute("aria-label"),
+        }));
+        check(`${tag}: the menu key is the three lines beside the logo`, keyLook.icon !== "none" && keyLook.tile === "none"
+          && keyLook.left >= keyLook.homeRight && keyLook.label === "Menu", JSON.stringify(keyLook));
+        await menuKey.click();
+        check(`${tag}: the menu key opens the menu`, await page.locator(".rail .brand-menu").evaluate((element) => element.open), "closed");
+        await shoot("menu");
+        await page.locator(".rail .brand-menu").evaluate((element) => { element.open = false; });
+        // An item picked in the list, then the logo: the card shows Inbox's first card and no item stays picked.
+        const row = page.locator("#sidebar li[data-item] .side-row").nth(3);
+        let picked = null;
+        if (await row.count()) { await row.click(); await sleep(300); picked = await page.evaluate(() => ui.selItem); }
+        await home.click();
+        await sleep(300);
+        const after = await page.evaluate(() => ({ selected: ui.selItem, open: document.querySelector(".rail .brand-menu").open }));
+        check(`${tag}: the logo shows Inbox's first card`, picked !== null && after.selected === null && !after.open, JSON.stringify({ picked, ...after }));
       }
       const chip = await page.evaluate(() => {
         const made = window.Icons.cockpitTag("cockpit");
