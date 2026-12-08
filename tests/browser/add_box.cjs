@@ -8,7 +8,7 @@
 // - Add's arrow menu offers Leave feedback instead, which moves the words after any draft in the feedback box for the
 //   part picked next;
 // - focus stays in the dialog and goes back to Add when it closes;
-// - Enter adds the item and closes the dialog;
+// - Enter starts a new line and Cmd/Ctrl+Enter adds the item and closes the dialog;
 // - on a phone (touch, no hover), Enter starts a new line and the Add key adds the item with both lines.
 // Saves a screenshot of the open dialog per width in the work dir.
 //
@@ -156,7 +156,11 @@ async function main() {
       await addKey.click();
       await area.fill(`Dialog add ${width}`);
       await area.press("Enter");
-      check(`${width} px: Enter adds it and closes the dialog`, await dialog.isHidden(), "still open");
+      await area.pressSequentially("second line");
+      const draft = await area.inputValue();
+      check(`${width} px: Enter starts a new line`, draft === `Dialog add ${width}\nsecond line`, draft);
+      await area.press("ControlOrMeta+Enter");
+      check(`${width} px: Cmd/Ctrl+Enter adds it and closes the dialog`, await dialog.isHidden(), "still open");
       // The Add goes out once its Undo is over, 6 s on (CONTROL-18).
       const made = await waitFor(() => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.some((item) => item.title === title), `Dialog add ${width}`), Boolean, 10000);
       check(`${width} px: the item exists`, made, "no item");
@@ -164,7 +168,7 @@ async function main() {
       await context.close();
     }
 
-    // A phone's keyboard has no Shift+Enter: there Enter starts a new line, and the Add key adds the item.
+    // On touch devices, type with Enter and tap the Add button to submit.
     {
       const context = await browser.newContext({ viewport: { width: 390, height: 900 }, isMobile: true, hasTouch: true });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });

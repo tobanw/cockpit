@@ -83,7 +83,7 @@ function gate() {
     const area = page.locator('#add-box textarea[data-key="add:new"]');
     await area.waitFor();
     await area.fill(title);
-    await area.press("Enter");
+    await area.press("ControlOrMeta+Enter");
     await page.waitForFunction((title) => {
       const row = [...document.querySelectorAll("#sidebar li[data-item]")].find((one) => one.textContent.includes(title));
       return row && !row.classList.contains("held");

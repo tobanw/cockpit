@@ -31,7 +31,11 @@ let browser, page;
   }
   const executablePath = process.env.BROWSER_EXECUTABLE;
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-  const context = await browser.newContext({ extraHTTPHeaders: { Cookie: cookie }, viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const separator = cookie.indexOf("=");
+  // Chromium accepts Secure cookies on loopback, but setting a __Host- cookie via CDP requires an HTTPS URL.
+  const cookieOrigin = origin.replace(/^http:/, "https:");
+  await context.addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: cookieOrigin }]);
   page = await context.newPage();
   page.setDefaultTimeout(8000);
   const errors = [], csp = [], sends = [];
@@ -173,6 +177,44 @@ let browser, page;
   assert.equal(await editor.isVisible(), true);
   await page.unroute("**/api/messages");
   console.log("PASS Sending from Normal mode uses the same delivery path; a refused send restores the edited draft");
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator(".sidebar-add:visible").click();
+  const addEditor = page.getByRole("textbox", { name: "New item", exact: true });
+  const addArea = page.locator('#add-box textarea[data-key="add:new"]');
+  const addStatus = page.locator("#add-box .cm-vim-panel");
+  assert.equal(await addEditor.evaluate((node) => node === document.activeElement), true);
+  await press("i");
+  await page.keyboard.type("Write a grocery list");
+  await press("Enter");
+  await page.keyboard.type("Include rice and beans");
+  assert.equal(await addArea.inputValue(), "Write a grocery list\nInclude rice and beans");
+  for (const type of ["paste", "drop"]) {
+    await addEditor.evaluate((node, type) => {
+      const data = new DataTransfer();
+      const pixel = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=");
+      data.items.add(new File([Uint8Array.from(pixel, (byte) => byte.charCodeAt(0))], `${type}.png`, { type: "image/png" }));
+      const event = type === "paste" ? new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true })
+        : new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true });
+      node.dispatchEvent(event);
+    }, type);
+  }
+  assert.equal(await page.locator("#add-box .thumb-remove").count(), 2);
+  assert.equal(await addArea.inputValue(), "Write a grocery list\nInclude rice and beans");
+  assert.equal(await addEditor.evaluate((node) => node === document.activeElement), true);
+  assert.match(await addStatus.innerText(), /INSERT/);
+  await press("Escape");
+  assert.match(await addStatus.innerText(), /NORMAL/);
+  await press("w");
+  assert.equal(await page.locator("#add-box").isVisible(), true);
+  await page.locator("#add-box .add-panel").screenshot({ path: path.join(work, "add-vim-editor.png") });
+  const added = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/items/add"), { timeout: 15000 });
+  await press(`${mod}+Enter`);
+  assert.equal(await page.locator("#add-box").isHidden(), true);
+  const addResponse = await added;
+  assert.equal(addResponse.ok(), true);
+  assert.equal(addResponse.request().postDataJSON().text, "Write a grocery list\nInclude rice and beans");
+  console.log("PASS Add supports Vim, keeps focus and mode when images are pasted or dropped, and submits with Cmd/Ctrl+Enter");
 
   const blocked = await context.newPage();
   await blocked.addInitScript(() => {

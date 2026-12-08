@@ -122,7 +122,7 @@ async function up(work, server) {
         addEventListener("scroll", look, { capture: true, passive: true });
       }, title);
       const pressed = Date.now();
-      await page.keyboard.press("Enter");
+      await page.keyboard.press("ControlOrMeta+Enter");
       await page.locator("#sidebar li.side-item", { hasText: title }).first().waitFor({ state: "attached" });
       // Busy's heading is lit with its name and new count, its Undo at the right, with the bar running down and the
       // seconds left, and nothing sent yet.
@@ -169,7 +169,7 @@ async function up(work, server) {
           && (width === 390 ? heldNow.wasOpacity === 0 && heldNow.nowAnim === "none"
             : (heldLater.wasOpacity < heldNow.wasOpacity || heldLater.wasOpacity === 0) && /count-pulse/.test(heldLater.nowAnim)), JSON.stringify([heldNow, heldLater]));
       check(`${width}: its bar runs down`, heldNow.animation === "undo-run-down" && heldLater.scale < heldNow.scale - 0.05 && heldLater.scale > 0,
-        `${heldNow.scale} then ${heldLater.scale}, first read ${heldNow.at} ms after Enter`);
+        `${heldNow.scale} then ${heldLater.scale}, first read ${heldNow.at} ms after submitting`);
       check(`${width}: its seconds count down`, secs(heldNow) >= 2 && secs(heldNow) <= 6 && secs(heldLater) < secs(heldNow) && secs(heldLater) >= 1,
         `${heldNow.secs} then ${heldLater.secs}`);
       check(`${width}: nothing sent while Undo is on offer`, posts.length === 0, posts.length);
@@ -223,7 +223,7 @@ async function up(work, server) {
       // offers the Undo at its right (UI-24), with no notice.
       await page.locator(width === 390 ? ".phone-add" : ".sidebar-add").click();
       await page.locator('#add-box textarea[data-key="add:new"]').fill(undone);
-      await page.keyboard.press("Enter");
+      await page.keyboard.press("ControlOrMeta+Enter");
       if (width === 390) {
         const barUndo = page.locator(".phone-items.holding > .busy-undo");
         await barUndo.waitFor();
@@ -256,7 +256,7 @@ async function up(work, server) {
         const moved = `Undo into a new to-do ${width}`;
         await page.locator(".phone-add").click();
         await page.locator('#add-box textarea[data-key="add:new"]').fill(moved);
-        await page.keyboard.press("Enter");
+        await page.keyboard.press("ControlOrMeta+Enter");
         const into = await page.evaluate(() => {
           const other = ui.state.items.find((item) => /^todo-/.test(item.key) && typeof item.id === "number");
           openAddMore(other);
@@ -271,7 +271,7 @@ async function up(work, server) {
         const sentBefore = posts.length;
         await page.locator(".phone-add").click();
         await page.locator('#add-box textarea[data-key="add:new"]').fill(hidden);
-        await page.keyboard.press("Enter");
+        await page.keyboard.press("ControlOrMeta+Enter");
         await page.locator(".phone-items.holding > .busy-undo").waitFor();
         await page.evaluate(() => {
           Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
@@ -291,7 +291,7 @@ async function up(work, server) {
         const sentBefore = posts.length;
         await page.locator(".sidebar-add").click();
         await page.locator('#add-box textarea[data-key="add:new"]').fill(third);
-        await page.keyboard.press("Enter");
+        await page.keyboard.press("ControlOrMeta+Enter");
         await page.locator(`#sidebar .busy-undo[aria-label*="${third}"]`).waitFor();
         // The fold arrow after the heading's Undo, at the heading's right end, still opens Busy, and its row is the Undo
         // there; folded again, the heading is the Undo again.
@@ -328,7 +328,7 @@ async function up(work, server) {
         for (let i = 0; i < 2; i++) {
           await page.locator(".sidebar-add").click();
           await page.locator('#add-box textarea[data-key="add:new"]').fill(twin);
-          await page.keyboard.press("Enter");
+          await page.keyboard.press("ControlOrMeta+Enter");
         }
         for (let i = 0; i < 12; i++) { await sleep(800); await page.evaluate(() => refresh()); }
         await page.waitForFunction((twin) => [...document.querySelectorAll("#sidebar li.side-item")]

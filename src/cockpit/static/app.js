@@ -11666,8 +11666,7 @@ function closeLightbox() {
 }
 
 // The Add dialog (CONTROL-8): a panel over the dimmed page that makes a tracked item, set apart from feedback,
-// which only leaves a note for the next sweep. Enter adds and closes it, Shift+Enter starts a new line; on a touch
-// screen, whose keyboard has no Shift+Enter, Enter starts a new line and the Add key adds (CONTROL-8). Escape,
+// which only leaves a note for the next sweep. Enter starts a new line and Cmd/Ctrl+Enter adds (CONTROL-29). Escape,
 // × or a press beside the panel closes it; the draft stays. Images pasted, dropped or picked from files wait beside the
 // text and go up once the item exists. A long text goes whole on the item as a page, and the item's summary
 // keeps its start (store.add_item); ADD_MAX is store.ADD_MAX_CHARS.
@@ -11860,7 +11859,9 @@ function renderAddBox() {
   }
   const opening = box.hidden;
   // A redraw replaces the control that has focus; the one with the same name takes it back.
-  const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+  const active = document.activeElement;
+  const focusedField = active?.closest("#add-box .prompt-field");
+  const focused = box.contains(active) ? active.getAttribute("aria-label") : null;
   const target = ui.addTo;
   const unsent = !target && ui.state ? unsentAddMore(drawn(ui.state)) : null;
   const submit = target ? addMore : () => addItem(false);
@@ -11871,17 +11872,20 @@ function renderAddBox() {
   // A phone's keyboard then shows its return key, which starts a new line.
   if (TOUCH.matches) area.setAttribute("enterkeyhint", "enter");
   area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !TOUCH.matches) { event.preventDefault(); submit(); }
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); }
     else if (event.key === "Escape") {
       event.preventDefault();
       if (lightboxOpen()) closeLightbox();
       else if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox();
     }
   });
-  area.addEventListener("paste", (event) => {
+  const field = window.CockpitEditor?.create(area, { submit }) || h("div", { class: "prompt-field" }, area);
+  // Handle attachments before CodeMirror consumes the event as a text edit.
+  field.addEventListener("paste", (event) => {
     const files = imageFiles(event.clipboardData);
     if (files.length) { event.preventDefault(); stageImages(files); }
-  });
+  }, true);
   const staged = ui.addImages.length > 0 && h("div", { class: "thumbs small" }, ui.addImages.map((entry) => h("span", { class: "thumb" },
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open image", "aria-label": "Open image full size", onclick: (event) => openLightbox(entry.url, event.currentTarget) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove image", "aria-label": "Remove this image",
@@ -11921,7 +11925,7 @@ function renderAddBox() {
     ...head.filter(Boolean),
     h("div", { class: "add-inner" },
       !target && ui.addPart && addPartBox(ui.addPart),
-      area,
+      field,
       staged),
     h("div", { class: "add-foot" },
       iconButton("image", "Add images from your files; you can also paste or drop them into the box", {
@@ -11937,7 +11941,7 @@ function renderAddBox() {
       }),
       !target && addStarts(),
       target
-        ? h("button", { class: "button primary", type: "button", "data-key": "Enter", onclick: submit },
+        ? h("button", { class: "button primary", type: "button", "data-key": "Ctrl+Enter", onclick: submit },
           icon("plus"), h("span", { class: "label", text: "Add to it" }))
         : addSplit(submit)));
   if (panel.parentElement !== box) box.replaceChildren(panel);
@@ -11948,9 +11952,10 @@ function renderAddBox() {
   box.hidden = false;
   Pick.mark("attached", part && part.el, part ? part.target.replace(/^page:/, "") : null);
   Pick.dock(panel, part && part.el, pickTop());
-  const again = focused && [...panel.querySelectorAll("[aria-label]")].find((el) => el.getAttribute("aria-label") === focused);
-  if (again) again.focus();
-  else if (focused !== null || opening) area.focus();
+  const again = !focusedField && focused && [...panel.querySelectorAll("[aria-label]")].find((el) => el.getAttribute("aria-label") === focused);
+  if (field.contains(active)) active.focus();
+  else if (again) again.focus();
+  else if (focusedField || focused !== null || opening) focusDraft(area);
 }
 
 // Add's line of picks: the priority, the main session's settings and the other models it also runs on. A pick on the
@@ -12115,7 +12120,7 @@ function addSplit(submit) {
       onclick: () => { ui.open.delete(menuKey); ways.open = false; addAsFeedback(); },
     }, h("span", { class: "menu-label" }, icon("feedback"), "Leave feedback instead"), h("span", { class: "when", text: "a note for the sweep" }))));
   return h("div", { class: "send-split add-split" },
-    h("button", { class: "button primary send", type: "button", "data-key": "Enter", onclick: submit },
+    h("button", { class: "button primary send", type: "button", "data-key": "Ctrl+Enter", onclick: submit },
       icon("plus"), h("span", { class: "label", text: "Add" })),
     ways);
 }
@@ -12129,8 +12134,7 @@ function lightboxOpen() {
 document.addEventListener("focusin", (event) => {
   if (!ui.adding || ui.picking || ui.pick || lightboxOpen()) return;
   if (event.target.closest && event.target.closest("#add-box, #lightbox, #pick-bar, #pick-box, #toast, #time-dialog")) return;
-  const area = document.querySelector(`#add-box [data-key="${ADD_KEY}"]`);
-  if (area) area.focus();
+  focusDraft(document.querySelector("#add-box .add-inner textarea"));
 });
 
 // The server's item for an Add in `state`, or null: the item it answered with or, while that answer is on the way, a
@@ -14467,17 +14471,17 @@ function dropZone(event) {
   const carriesFiles = event.dataTransfer && [...event.dataTransfer.types].includes("Files");
   return carriesFiles && event.target.closest ? event.target.closest("[data-drop-item], #add-box") : null;
 }
-document.addEventListener("dragover", (event) => {
+function showDropZone(event) {
   const zone = dropZone(event);
   if (!zone) return;
   event.preventDefault();
   zone.classList.add("drop-over");
-});
+}
 document.addEventListener("dragleave", (event) => {
   const zone = dropZone(event);
   if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove("drop-over");
 });
-document.addEventListener("drop", (event) => {
+function dropImages(event) {
   const zone = dropZone(event);
   if (!zone) return;
   event.preventDefault();
@@ -14485,7 +14489,12 @@ document.addEventListener("drop", (event) => {
   const files = imageFiles(event.dataTransfer);
   if (zone.id === "add-box") stageImages(files);
   else attachImages(Number(zone.dataset.dropItem), files);
-});
+}
+// In Add, claim file drops before CodeMirror treats their contents as text.
+document.getElementById("add-box").addEventListener("dragover", showDropZone, true);
+document.getElementById("add-box").addEventListener("drop", dropImages, true);
+document.addEventListener("dragover", showDropZone);
+document.addEventListener("drop", dropImages);
 
 async function openKeyboardItem(itemId) {
   const item = ui.state?.items.find((entry) => entry.id === itemId);

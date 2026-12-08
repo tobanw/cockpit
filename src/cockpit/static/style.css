@@ -2926,8 +2926,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
 }
 
-/* Add (CONTROL-8): a panel over the dimmed page, near the top so a phone's keyboard leaves it clear. Enter adds,
-   Shift+Enter starts a new line, Escape or a press beside it closes; images pasted or dropped wait beside the text.
+/* Add (CONTROL-8): a panel over the dimmed page, near the top so a phone's keyboard leaves it clear.
+   Escape or a press beside it closes; images pasted or dropped wait beside the text.
    It stands over the center layer (22, center.css), so Add and Feedback show over Usage, Spec and every other view
    opened there, and under the pick marks (24), so a part being picked keeps its outline. */
 .add-box {
@@ -2970,9 +2970,10 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   border-radius: var(--radius); background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--field-line);
 }
-.add-inner:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.add-inner:has(textarea:focus-visible, .cm-focused) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.add-inner > .prompt-field { flex: 1 1 320px; min-width: 0; }
 .add-inner textarea {
-  flex: 1 1 320px; min-width: 0; min-height: 72px; max-height: 40vh; padding: 4px 0;
+  display: block; width: 100%; min-height: 72px; max-height: 40vh; padding: 4px 0;
   border: 0; background: transparent; resize: none; line-height: 1.5; field-sizing: content;
 }
 .add-inner textarea:focus-visible { outline: 0; }

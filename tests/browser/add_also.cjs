@@ -135,7 +135,7 @@ async function main() {
 
       const text = `Speed up the export ${width}\nIt takes a minute on big boards`;
       await area.fill(text);
-      await area.press("Enter");
+      await area.press("ControlOrMeta+Enter");
       const end = Date.now() + 20e3;
       while (!adds.some((each) => each.sent.text === text) && Date.now() < end) await sleep(200);
       const sent = adds.find((each) => each.sent.text === text);

@@ -55,7 +55,7 @@ async function main() {
       const text = `${title}\n${lines.join("\n")}`;
       const box = page.locator('#add-box [data-key="add:new"]');
       await box.fill(text);
-      await box.press("Enter");
+      await box.press("ControlOrMeta+Enter");
 
       let item = null;
       const end = Date.now() + 60e3;

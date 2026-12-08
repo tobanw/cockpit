@@ -100,7 +100,7 @@ async function main() {
 
       const text = `Renew the passport ${width}`;
       await area.fill(text);
-      await area.press("Enter");
+      await area.press("ControlOrMeta+Enter");
       const end = Date.now() + 20e3;
       while (!adds.some((each) => each.sent.text === text) && Date.now() < end) await sleep(200);
       const first = adds.find((each) => each.sent.text === text);
@@ -113,7 +113,7 @@ async function main() {
       check(`${width} px: the next Add starts at Normal`, (await button.innerText()).trim() === "Normal", await button.innerText());
       const urgent = `Urgent: the export fails ${width}`;
       await area.fill(urgent);
-      await area.press("Enter");
+      await area.press("ControlOrMeta+Enter");
       const end2 = Date.now() + 20e3;
       while (!adds.some((each) => each.sent.text === urgent) && Date.now() < end2) await sleep(200);
       const second = adds.find((each) => each.sent.text === urgent);

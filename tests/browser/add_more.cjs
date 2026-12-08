@@ -1,7 +1,7 @@
 // Add more (SPEC CONTROL-18). Checks, on the main page at 1280 and 390 px:
 // - pressing + after an Add opens the bare box, without the to-do just added; only a to-do whose Add more words came
 //   back unsent shows there, with Open and Add more;
-// - its Add more opens the Add box on that item, and Enter adds the words to the end of its text;
+// - its Add more opens the Add box on that item, and Cmd/Ctrl+Enter adds the words to the end of its text;
 // - New item instead goes back to a new item, and Open shows the item on the card, its row picked in the list;
 // - among a search's matches, a session on no item whose task is done or closed goes by the task's title, marked so,
 //   and every session on no item says where it came from.
@@ -83,7 +83,7 @@ async function main() {
       // The Add sent too soon. The server makes the item once its Undo time has run out.
       await add.click();
       await page.locator('#add-box textarea[data-key="add:new"]').fill(`${title}\nwith completed tasks and`);
-      await page.keyboard.press("Enter");
+      await page.keyboard.press("ControlOrMeta+Enter");
       const made = await waitFor(item, Boolean, 15000);
       check(`${width} px: the item exists`, made !== null, "no item");
 
@@ -115,8 +115,8 @@ async function main() {
       check(`${width} px: the Add more box fits, no sideways scroll`, fits, "overflows");
       await page.screenshot({ path: path.join(work, `add-more-${width}-${scheme}.png`) });
       await more.fill("a list selector");
-      await more.press("Enter");
-      check(`${width} px: Enter adds the words and closes the box`, await dialog.isHidden(), "still open");
+      await more.press("ControlOrMeta+Enter");
+      check(`${width} px: Cmd/Ctrl+Enter adds the words and closes the box`, await dialog.isHidden(), "still open");
       const joined = await waitFor(item, (one) => one && one.summary.endsWith("\n\na list selector"), 3000);
       check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith completed tasks and\n\na list selector`,
         joined && JSON.stringify(joined.summary));

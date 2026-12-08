@@ -214,9 +214,9 @@ async function main() {
       await page.evaluate(() => !document.querySelector("#add-box .start-pick[open]") && ui.adding), "Add closed or the list stayed open");
     if (shots) await page.screenshot({ path: path.join(shots, "add-1440-light.png") });
     await addArea.fill("Start options browser check");
-    await addArea.press("Enter");
+    await addArea.press("ControlOrMeta+Enter");
     await page.locator("#add-box").waitFor({ state: "hidden" });
-    // The Add goes out once its Undo is no longer on offer, 6 s after Enter (UNDO_ADD_MS in app.js).
+    // The Add goes out once its Undo is no longer on offer, 6 s after submitting (UNDO_ADD_MS in app.js).
     for (let waited = 0; waited < 120 && !posted.some((entry) => entry.path === "/api/items/add"); waited += 1) await sleep(100);
     const added = posted.find((entry) => entry.path === "/api/items/add");
     check("the item Add makes carries the picks",
@@ -230,7 +230,7 @@ async function main() {
     await choose(page, "#add-box", "add:new:model", "claude-sonnet-5-5");
     await choose(page, "#add-box", "add:new:effort", "low");
     await addArea.fill("Refused add");
-    await addArea.press("Enter");
+    await addArea.press("ControlOrMeta+Enter");
     await page.waitForFunction(() => ui.drafts.get("add:new") === "Refused add", null, { timeout: 15000 });
     await page.unroute("**/api/items/add");
     await page.reload();
