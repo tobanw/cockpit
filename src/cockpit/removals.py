@@ -135,9 +135,15 @@ def busy(accounts: tuple[Account, ...], listed: list[Session]) -> set[Path]:
 def job_flags(account: Account, short_id: str) -> list[str]:
     """The options the session's job file says it runs with (`respawnFlags`)."""
     path = account.jobs / short_id / "state.json"
-    flags = json.loads(path.read_text()).get("respawnFlags") or []
-    if not all(isinstance(flag, str) for flag in flags):
-        raise ValueError(f"{path} has respawnFlags that are not all text: {flags!r}")
+    return respawn_flags(json.loads(path.read_text()))
+
+
+def respawn_flags(job: dict[str, Any]) -> list[str]:
+    flags = job.get("respawnFlags")
+    if flags is None:
+        return []
+    if not isinstance(flags, list) or not all(isinstance(flag, str) for flag in flags):
+        raise ValueError("Claude's saved respawn flags must be a list of strings.")
     return flags
 
 

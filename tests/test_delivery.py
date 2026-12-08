@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, config, db, delivery, sessions, store
+from cockpit import cli, config, db, delivery, removals, sessions, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session, write_prompt
 from tests.test_api import add_item, put_item, put_step, run_sql
@@ -1035,31 +1035,86 @@ def test_a_default_changed_by_someone_else_meanwhile_stays(
     ]
 
 
-def test_a_model_save_that_lands_after_its_output_is_put_back(monkeypatch, claude_accounts) -> None:
-    """Claude shows `/model`'s output after waiting at most 3 s for its save, which can land later."""
-    personal, _ = claude_accounts
-    personal.folder.mkdir(parents=True)
-    path = personal.folder / "settings.json"
-    path.write_text(json.dumps({"model": "claude-fable-5-2"}))
-    monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
-    with delivery.kept_defaults("model", config.MAIN_MODEL) as saved:
-        threading.Timer(0.1, save_default, (personal, f"/model {config.MAIN_MODEL}")).start()
-        delivery._wait_for_save(saved)
-    assert json.loads(path.read_text()) == {"model": "claude-fable-5-2", "theme": "dark"}
+@pytest.mark.parametrize("effort", [None, "low"])
+def test_a_claude_message_uses_the_selected_model_without_a_slash_command(
+    world: World, tmp_path: Path, monkeypatch, claude_accounts, effort: str | None,
+) -> None:
+    account, _ = claude_accounts
+    account.jobs.joinpath(SESSION_A[:8]).mkdir(parents=True)
+    job_path = account.jobs / SESSION_A[:8] / "state.json"
+    job = {"sessionId": SESSION_A, "state": "done",
+           "respawnFlags": ["--name", "Keep this name", "--model", config.MAIN_MODEL, "--effort", "high"]}
+    job_path.write_text(json.dumps(job))
+    job_path.chmod(0o600)
+    settings = account.folder / "settings.json"
+    settings.write_text(json.dumps({"model": config.MAIN_MODEL, "effortLevel": "medium"}))
+    stops_and_resumes(world, live("done", "idle", str(tmp_path), job_state="done"), monkeypatch)
+    run = world.deliverer.run
+    model = "claude-sonnet-5-5"
+    applied = []
 
+    def runner(account, args, cwd):
+        if args[1] == "--bg":
+            applied.append(json.loads(job_path.read_text()))
+        return run(account, args, cwd)
 
-def test_a_model_save_that_never_lands_is_an_error(monkeypatch, claude_accounts, caplog) -> None:
-    personal, _ = claude_accounts
-    personal.folder.mkdir(parents=True)
-    (personal.folder / "settings.json").write_text(json.dumps({"model": "claude-fable-5-2"}))
-    monkeypatch.setattr(delivery, "RESUME_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(delivery, "MODEL_SAVE_SECONDS", 0.05)
-    with delivery.kept_defaults("model", config.MAIN_MODEL) as saved:
-        delivery._wait_for_save(saved)
-    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
-        f"Claude did not save /model {config.MAIN_MODEL} as the user's default within 0.05 s of showing its output;"
-        " if it saves it later, the user's default changes"
+    world.deliverer.run = runner
+    target = {"session_id": SESSION_A, "model": model}
+    if effort:
+        target["effort"] = effort
+    sent = send(world, target)
+
+    assert sent["state"] == "sent" and sent["session_id"] == SESSION_A
+    assert [args for args, _ in world.runner.calls] == [
+        ["claude", "stop", SESSION_A[:8]],
+        ["claude", "--bg", "--resume", SESSION_A, "Message from Sam via Cockpit:\n\nGo with A"],
     ]
+    assert applied == [job | {
+        "respawnFlags": ["--name", "Keep this name", "--model", model, "--effort", effort or "high"],
+    }]
+    assert job_path.stat().st_mode & 0o777 == 0o600
+    assert json.loads(settings.read_text()) == {"model": config.MAIN_MODEL, "effortLevel": "medium"}
+
+
+def test_model_selection_passes_flags_when_cockpit_removed_the_job(world: World, tmp_path: Path, monkeypatch) -> None:
+    stopped = replace(make_session(SESSION_A, pid=None, cwd=str(tmp_path)), removed_at=db.now_iso())
+    stops_and_resumes(world, stopped, monkeypatch)
+    conn = db.connect(world.db_path)
+    try:
+        removals.ask(conn, stopped, ["--model", config.MAIN_MODEL, "--effort", "high"], None)
+    finally:
+        conn.close()
+    model = "claude-sonnet-5-5"
+    sent = send(world, {"session_id": SESSION_A, "model": model})
+    assert sent["state"] == "sent" and sent["session_id"] == SESSION_A
+    assert [args for args, _ in world.runner.calls] == [[
+        "claude", "--bg", "--resume", SESSION_A, "--model", model, "--effort", "high", "Message from Sam via Cockpit:\n\nGo with A",
+    ]]
+
+
+def test_model_selection_fails_safely_when_the_saved_job_is_missing(world: World, tmp_path: Path, monkeypatch) -> None:
+    stops_and_resumes(world, make_session(SESSION_A, pid=None, cwd=str(tmp_path)), monkeypatch)
+    sent = send(world, {"session_id": SESSION_A, "model": "claude-sonnet-5-5"})
+    assert sent["state"] == "failed"
+    assert "saved job is missing" in sent["detail"]
+    assert world.runner.calls == []
+
+
+@pytest.mark.parametrize("changed_job", [{"sessionId": SESSION_B}, {"state": "starting"}, {"pid": 4242}])
+def test_model_selection_leaves_a_changed_job_untouched(
+    world: World, tmp_path: Path, monkeypatch, claude_accounts, changed_job: dict,
+) -> None:
+    account, _ = claude_accounts
+    job_path = account.jobs / SESSION_A[:8] / "state.json"
+    job_path.parent.mkdir(parents=True)
+    job = {"sessionId": SESSION_A, "respawnFlags": ["--model", config.MAIN_MODEL]} | changed_job
+    job_path.write_text(json.dumps(job))
+    stops_and_resumes(world, make_session(SESSION_A, pid=None, cwd=str(tmp_path)), monkeypatch)
+    sent = send(world, {"session_id": SESSION_A, "model": "claude-sonnet-5-5"})
+    assert sent["state"] == "failed"
+    assert "saved job changed" in sent["detail"]
+    assert world.runner.calls == []
+    assert json.loads(job_path.read_text()) == job
 
 
 def test_resume_that_starts_a_copy_fails_loudly(world: World, tmp_path: Path) -> None:

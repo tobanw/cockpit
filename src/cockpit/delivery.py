@@ -135,15 +135,12 @@ NEW_SESSION_EFFORT = "high"
 # Cockpit resumes the session with the command `/effort NEW_SESSION_EFFORT`, which Claude Code runs without calling the
 # model and keeps in the session's options. Change the two together.
 RETIRED_EFFORT = "xhigh"
-# A typed `/effort` or `/model` also saves its value as the user's default for new sessions, in the account's
-# settings.json; Claude Code has no typed form that changes only the session. Cockpit puts that default back after each
-# command it types (kept_defaults), so the user's defaults change only when the user changes them.
+# A typed `/effort` also saves its value as the user's default for new sessions. Cockpit puts that default back
+# after the command it types for a handover or an automatic effort change.
 # A command that has not run when Cockpit stops waiting, for example behind a startup dialog, saves later; Cockpit
 # watches the session's transcript this long for it and puts the default back once it has run.
 LATE_COMMAND_LIMIT = timedelta(hours=24)
 LATE_COMMAND_POLL_SECONDS = 10.0
-# How long after `/model`'s output Cockpit waits for Claude's save of it to land (_model_saved).
-MODEL_SAVE_SECONDS = 30.0
 WAIT_LIMIT = timedelta(minutes=15)
 # How long Cockpit waits for a session's turn on its archive message to end before it leaves the
 # session running (SPEC SESSION-4).
@@ -427,18 +424,41 @@ def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
     log.warning("marked %s trusted in %s so claude --bg can start there", checkout, claude_state)
 
 
-def _replace_json(path: Path, data: dict[str, Any]) -> None:
+def _replace_json(path: Path, data: dict[str, Any], *, expected: bytes | None = None) -> None:
     """Write `data` to the existing file `path`, keeping its mode. Claude Code rewrites its files often; replacing the
-    file whole keeps any reader from seeing half of it."""
+    file whole keeps any reader from seeing half of it. For a stopped job, check the snapshot before replacing it."""
     descriptor, name = tempfile.mkstemp(prefix=f"{path.name}.cockpit-", dir=path.parent)
     temporary = Path(name)
     try:
         with os.fdopen(descriptor, "w") as handle:
             handle.write(json.dumps(data, indent=2))
             os.fchmod(handle.fileno(), path.stat().st_mode & 0o777)
+        if expected is not None and path.read_bytes() != expected:
+            raise DeliveryError("Claude's saved job changed before the model or effort change.")
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _resume_options(flags: list[str], options: dict[str, str]) -> list[str]:
+    """Replace requested option values and keep the other Claude launch flags."""
+    updated = flags.copy()
+    for key, value in options.items():
+        flag = f"--{key}"
+        matches = [index for index, entry in enumerate(updated) if entry == flag or entry.startswith(f"{flag}=")]
+        if not matches:
+            updated.extend((flag, value))
+            continue
+        if len(matches) != 1:
+            raise DeliveryError(f"Claude saved more than one value for {flag}.")
+        index = matches[0]
+        if updated[index] != flag:
+            updated[index] = f"{flag}={value}"
+        elif index + 1 == len(updated) or updated[index + 1].startswith("--"):
+            raise DeliveryError(f"Claude saved {flag} without a value.")
+        else:
+            updated[index + 1] = value
+    return updated
 
 
 # Cockpit's commands for different sessions run at once, and the accounts share one settings.json.
@@ -455,10 +475,8 @@ def _settings(path: Path) -> dict[str, Any]:
 Leaf = tuple[str, ...]
 
 
-def _default_leaves(settings: dict[str, Any], key: str) -> dict[Leaf, Any]:
-    """The settings a typed `/model` or `/effort` (`key`) saves, by their path in settings.json; an absent one is None."""
-    if key == "model":
-        return {("model",): settings.get("model")}
+def _default_leaves(settings: dict[str, Any]) -> dict[Leaf, Any]:
+    """The settings a typed `/effort` saves, by their path in settings.json; an absent one is None."""
     leaves: dict[Leaf, Any] = {("effortLevel",): settings.get("effortLevel")}
     models = settings.get("modelSettings")
     for model, options in (models if isinstance(models, dict) else {}).items():
@@ -487,15 +505,13 @@ def _set_leaf(settings: dict[str, Any], before: dict[str, Any], leaf: Leaf, valu
 
 @dataclass(frozen=True)
 class SavedDefaults:
-    """The account settings as they were before Cockpit typed `/{key} {value}`."""
-
-    key: str
+    """The account settings as they were before Cockpit typed `/effort {value}`."""
     value: str
     before: dict[Path, dict[str, Any]]
 
     @property
     def command(self) -> str:
-        return f"/{self.key} {self.value}"
+        return f"/effort {self.value}"
 
 
 def _put_back(saved: SavedDefaults) -> None:
@@ -504,8 +520,8 @@ def _put_back(saved: SavedDefaults) -> None:
     The caller holds SETTINGS_LOCK."""
     for path, before in saved.before.items():
         current = _settings(path)
-        old = _default_leaves(before, saved.key)
-        changed = {leaf: value for leaf, value in _default_leaves(current, saved.key).items() if value != old.get(leaf)}
+        old = _default_leaves(before)
+        changed = {leaf: value for leaf, value in _default_leaves(current).items() if value != old.get(leaf)}
         put_back = [leaf for leaf, value in changed.items() if value == saved.value]
         for leaf in changed.keys() - put_back:
             log.error(
@@ -524,40 +540,16 @@ def _put_back(saved: SavedDefaults) -> None:
 
 
 @contextmanager
-def kept_defaults(key: str, value: str) -> Iterator[SavedDefaults]:
-    """Run the body, which types `/{key} {value}` into a session and waits until Claude has run it, then put back the
+def kept_defaults(value: str) -> Iterator[SavedDefaults]:
+    """Run the body, which types `/effort {value}` into a session and waits until Claude has run it, then put back the
     user's default that the command saved in each account's settings.json (_put_back)."""
     paths = list(dict.fromkeys((account.folder / "settings.json").resolve() for account in config.ACCOUNTS))
     with SETTINGS_LOCK:
-        saved = SavedDefaults(key, value, {path: _settings(path) for path in paths})
+        saved = SavedDefaults(value, {path: _settings(path) for path in paths})
         try:
             yield saved
         finally:
             _put_back(saved)
-
-
-def _model_saved(saved: SavedDefaults) -> bool:
-    """Whether Claude has saved the value of Cockpit's command as the default. Claude saves `/effort` before it shows
-    the command's output; it shows `/model`'s output after waiting at most 3 s for the save (Claude Code 2.1.325),
-    which can land later. An account whose default already held the value has nothing to save."""
-    if saved.key != "model":
-        return True
-    waiting = [path for path, before in saved.before.items() if before.get("model") != saved.value]
-    return not waiting or any(_settings(path).get("model") == saved.value for path in waiting)
-
-
-def _wait_for_save(saved: SavedDefaults) -> None:
-    """Wait up to MODEL_SAVE_SECONDS after the command's output for Claude to save its value (_model_saved)."""
-    deadline = time.monotonic() + MODEL_SAVE_SECONDS
-    while not _model_saved(saved):
-        if time.monotonic() >= deadline:
-            log.error(
-                "Claude did not save %s as the user's default within %s s of showing its output; if it saves it"
-                " later, the user's default changes",
-                saved.command, MODEL_SAVE_SECONDS,
-            )
-            return
-        time.sleep(RESUME_POLL_SECONDS)
 
 
 def _put_back_when_ran(session_id: str, started_ms: int, saved: SavedDefaults) -> None:
@@ -565,7 +557,6 @@ def _put_back_when_ran(session_id: str, started_ms: int, saved: SavedDefaults) -
     deadline = time.monotonic() + LATE_COMMAND_LIMIT.total_seconds()
     while time.monotonic() < deadline:
         if local_command_ran_since(session_id, started_ms):
-            _wait_for_save(saved)
             with SETTINGS_LOCK:
                 _put_back(saved)
             return
@@ -1216,7 +1207,7 @@ class Deliverer:
                 # A command-only first resume obtains Claude's UUID without calling a model. Ownership must be
                 # attached before the real prompt can run, just as the independent Codex worker already does.
                 effort = (message["new_options"] or {}).get("effort") or NEW_SESSION_EFFORT
-                with kept_defaults("effort", effort) as saved:
+                with kept_defaults(effort) as saved:
                     started_ms = int(time.time() * 1000)
                     sent = self._start_new(message["id"], Path(message["new_cwd"]), message["new_name"],
                                            saved.command, message["new_options"] or {})
@@ -1359,21 +1350,19 @@ class Deliverer:
             conn.close()
         if not session.cwd or not Path(session.cwd).is_dir():
             raise DeliveryError(f"The session's directory {session.cwd!r} no longer exists, so it cannot be resumed")
-        if message["new_cwd"] is None and message["new_options"]:
-            for key in ("model", "effort"):
-                value = message["new_options"].get(key)
-                if value:
-                    session = self._change_option(session, key, value)
-        if self._retired_effort(session) and not (message["new_options"] or {}).get("effort"):
-            session = self._stop(self._lower_effort(session))
+        choices = (message["new_options"] or {}) if message["new_cwd"] is None else {}
+        options = {key: value for key in ("model", "effort") if (value := choices.get(key))}
+        if self._retired_effort(session) and "effort" not in options:
+            if options:
+                options["effort"] = NEW_SESSION_EFFORT
+            else:
+                session = self._stop(self._lower_effort(session))
             lowered = LOWERED
         account = config.account(session.account)
         self.trust(account, Path(session.cwd))
-        # No other flags for a listed session: it keeps the options it started with, and a resume that passes any
-        # makes Claude start a copy instead of continuing it. A session Cockpit removed has no job file left, so its
-        # resume passes the options it had and continues under its own id (_resume).
+        args = self._resume(session, text, options=options)
         since = db.now_iso()
-        output = _run_claude(self.run, account, self._resume(session, text), Path(session.cwd), "claude --bg --resume")
+        output = _run_claude(self.run, account, args, Path(session.cwd), "claude --bg --resume")
         _refuse_copy(output, session, "this message")
         self._wait_for_prompt(session.session_id, prefixed(message["author"], message["text"]), since)
         return Sent("resume", session.session_id, resumed + lowered)
@@ -1457,34 +1446,6 @@ class Deliverer:
         finally:
             conn.close()
 
-    def _change_option(self, session: Session, key: str, value: str) -> Session:
-        """Apply a Claude command without a model call, then stop before the user's real prompt."""
-        if key == "effort" and session.effort == value:
-            return session
-        account = config.account(session.account)
-        command = f"/{key} {value}"
-        self.trust(account, Path(session.cwd))
-        with kept_defaults(key, value) as saved:
-            started_ms = int(time.time() * 1000)
-            output = _run_claude(self.run, account, self._resume(session, command), Path(session.cwd), command)
-            _refuse_copy(output, session, command)
-            deadline = time.monotonic() + RESUME_SETTLE_SECONDS
-            while time.monotonic() < deadline:
-                resumed = self.lookup(session.session_id)
-                applied = key == "effort" and resumed is not None and resumed.pid is not None and resumed.effort == value
-                if key == "model" and resumed is not None and resumed.pid is not None:
-                    flags = removals.job_flags(account, session.id)
-                    applied = "--model" in flags[:-1] and flags[flags.index("--model") + 1] == value
-                if applied:
-                    assert resumed is not None
-                    self._command_ran(session.session_id, started_ms, saved)
-                    break
-                time.sleep(RESUME_POLL_SECONDS)
-            else:
-                _watch_late(session.session_id, started_ms, saved, f"did not confirm {command} within {RESUME_SETTLE_SECONDS} s")
-                raise DeliveryError(f"Claude did not confirm {command}; the message was not sent.")
-        return self._stop(resumed)
-
     def _socket(self, session: Session) -> Path:
         """Where the live session's process listens: the path Claude records in the account's sessions/<pid>.json,
         under XDG_RUNTIME_DIR or, for a process started without that variable, under /tmp. A release that records
@@ -1527,7 +1488,7 @@ class Deliverer:
         command = f"/effort {NEW_SESSION_EFFORT}"
         account = config.account(session.account)
         self.trust(account, Path(session.cwd))
-        with kept_defaults("effort", NEW_SESSION_EFFORT) as saved:
+        with kept_defaults(NEW_SESSION_EFFORT) as saved:
             started_ms = int(time.time() * 1000)
             output = _run_claude(
                 self.run, account, self._resume(session, command), Path(session.cwd), f"claude --bg --resume with {command}"
@@ -1549,9 +1510,8 @@ class Deliverer:
         )
 
     def _command_ran(self, session_id: str, started_ms: int, saved: SavedDefaults) -> None:
-        """Wait until the session's transcript shows the output of the command Cockpit typed at `started_ms`, and then
-        for Claude's save of it (_wait_for_save), so kept_defaults puts the user's default back for good. When the command waits on a
-        startup dialog, or shows nothing within RESUME_SETTLE_SECONDS, a thread puts the default back once it runs."""
+        """Wait for the `/effort` output. Claude saves the default before showing it. If a dialog or a timeout
+        interrupts the wait, a thread restores the default once the command runs."""
         deadline = time.monotonic() + RESUME_SETTLE_SECONDS
         while not local_command_ran_since(session_id, started_ms):
             current = self.lookup(session_id)
@@ -1561,19 +1521,43 @@ class Deliverer:
                 _watch_late(session_id, started_ms, saved, why)
                 return
             time.sleep(RESUME_POLL_SECONDS)
-        _wait_for_save(saved)
 
-    def _resume(self, session: Session, prompt: str) -> list[str]:
-        """The command that resumes the stopped `session` with `prompt`. One Cockpit removed from `claude agents` gets
-        the options its job file held (removals.py); a listed one keeps its own."""
-        if not session.removed_at:
-            return ["claude", "--bg", "--resume", session.session_id, prompt]
-        conn = db.connect(self.db_path)
-        try:
-            flags = removals.flags(conn, session.session_id)
-        finally:
-            conn.close()
-        return ["claude", "--bg", "--resume", session.session_id, *flags, prompt]
+    def _resume(self, session: Session, prompt: str, *, options: dict[str, str] | None = None) -> list[str]:
+        """Listed jobs resume with saved flags. Passing CLI flags for one starts a copy."""
+        args = ["claude", "--bg", "--resume", session.session_id]
+        if options:
+            # A resumed /model can ask for confirmation in Claude's terminal. Apply the user's explicit
+            # picks to the stopped job so the original conversation wakes with them and defaults stay intact.
+            stopped = self.lookup(session.session_id)
+            if stopped is None or stopped.account != session.account or stopped.pid is not None:
+                raise DeliveryError("Claude's session changed before the model or effort change.")
+            job_path = config.account(session.account).jobs / session.id / "state.json"
+            try:
+                snapshot = job_path.read_bytes()
+            except FileNotFoundError as exc:
+                if not session.removed_at:
+                    raise DeliveryError("Claude's saved job is missing. The message was not sent.") from exc
+            else:
+                try:
+                    job = json.loads(snapshot)
+                    if (not isinstance(job, dict) or job.get("sessionId") != session.session_id
+                            or job.get("pid") or job.get("state") == "starting"):
+                        raise DeliveryError("Claude's saved job changed before the model or effort change.")
+                    flags = removals.respawn_flags(job)
+                except ValueError as exc:
+                    raise DeliveryError("Claude's saved job could not be read. The message was not sent.") from exc
+                updated = _resume_options(flags, options)
+                if updated != flags:
+                    _replace_json(job_path, job | {"respawnFlags": updated}, expected=snapshot)
+                return [*args, prompt]
+        flags = []
+        if session.removed_at:
+            conn = db.connect(self.db_path)
+            try:
+                flags = removals.flags(conn, session.session_id)
+            finally:
+                conn.close()
+        return [*args, *_resume_options(flags, options or {}), prompt]
 
     def _stop(self, session: Session) -> Session:
         """Stop the session's process and return it stopped. Claude keeps its conversation, so the resume
