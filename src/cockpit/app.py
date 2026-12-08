@@ -293,6 +293,31 @@ def with_pick_guard(page_html: str) -> str:
     return page_html[:at] + PAGE_PICK_GUARD_SCRIPT + page_html[at:]
 
 
+# Added to a framed page whose author gave it no colours of its own for a dark screen: one that names no
+# `color-scheme`, neither the `prefers-color-scheme` query nor the property or meta tag. On a dark screen such a page,
+# when its ground is light, shows turned over, light on dark with its hues kept, so it does not glare out of Cockpit's
+# dark page; its pictures and videos turn back to about their own colours. A page already dark stays as it is, and so
+# does one that names a scheme. The root takes the page's ground colour (its own, else the body's, else white): the
+# browser's own white behind a page that sets none would not turn over with it.
+PAGE_DARK_STYLE = (
+    "<style>html.cockpit-turned{filter:invert(.9) hue-rotate(180deg);background-color:var(--cockpit-ground)}"
+    "html.cockpit-turned :is(img,video,canvas,iframe,embed,object){filter:invert(1) hue-rotate(180deg)}</style>"
+    "<script>(() => { const dark = matchMedia('(prefers-color-scheme: dark)'); const root = document.documentElement; "
+    "const turn = () => { root.classList.remove('cockpit-turned'); if (!dark.matches) return; "
+    "const ground = [root, document.body].map((el) => el && getComputedStyle(el).backgroundColor)"
+    ".find((color) => color && !/^(transparent|rgba\\(.*,\\s*0\\))$/.test(color)) || 'rgb(255, 255, 255)'; "
+    "const [r, g, b] = ground.match(/[\\d.]+/g).map(Number); "
+    "if (0.2126 * r + 0.7152 * g + 0.0722 * b < 128) return; "
+    "root.style.setProperty('--cockpit-ground', ground); root.classList.add('cockpit-turned'); }; "
+    "turn(); addEventListener('load', turn); dark.addEventListener('change', turn); })();</script>"
+)
+
+
+def dark_fallback(page_html: str) -> str:
+    """PAGE_DARK_STYLE for a page that has no dark colours of its own, else nothing."""
+    return "" if "color-scheme" in page_html.lower() else PAGE_DARK_STYLE
+
+
 Exchange = Callable[[auth.GoogleClient, str, str, str], dict[str, Any]]
 
 
@@ -2727,6 +2752,7 @@ def create_app(
         page = store.item_page(conn, page_id)
         return scoped_page(request, HTMLResponse(
             (with_pick_guard(page["html"]) if comments else page["html"])
+            + dark_fallback(page["html"])
             + FIGURE_SIZE_SCRIPT + FIGURE_LINK_SCRIPT + PAGE_CHOICES_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
             headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"},
         ))

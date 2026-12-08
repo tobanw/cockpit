@@ -1,7 +1,12 @@
 /* A shared page opened over Cockpit's page (SPEC NEXT-47, page-overlay.js): the whole window, the page edge to edge
    in it, and the X in the top right corner over it. The Pages view inside draws the page's own buttons beside the X
    (pages.css, .pages-overlay-mode). It slides in from the right, or from the bottom on a phone (page-overlay.js). */
-:root { --beside-w: clamp(400px, 34vw, 560px); }
+/* The card's column beside a page: as wide as the user dragged the divider (page-overlay.js sets --beside-set), else
+   a third of the window, and always leaving both columns room to read. */
+:root {
+  --beside-set: clamp(400px, 34vw, 560px);
+  --beside-w: clamp(320px, var(--beside-set), calc(100vw - 480px));
+}
 .page-overlay {
   width: 100vw;
   height: 100dvh;
@@ -46,6 +51,31 @@ html.page-overlay-open { overflow: hidden; }
   border-left: 1px solid var(--line-strong);
   box-shadow: -12px 0 32px #0000002e;
 }
+/* The divider along the page's left edge: dragging it, or its arrow keys, moves the edge; a double click puts it back.
+   It shows only beside the step. While it is dragged no frame takes the pointer, so the drag goes on over the page. */
+.page-overlay-divider { display: none; }
+.page-overlay-beside .page-overlay-divider {
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 2;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.page-overlay-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity .12s;
+}
+.page-overlay-divider:hover::after, .page-overlay-divider:focus-visible::after, html.page-beside-resizing .page-overlay-divider::after { opacity: 1; }
+.page-overlay-divider:focus-visible { outline: none; }
+html.page-beside-resizing, html.page-beside-resizing * { cursor: col-resize !important; user-select: none; }
+html.page-beside-resizing iframe { pointer-events: none; }
 /* Cockpit's page shows only the step's card and what holds it (page-overlay.js marks them), in a column of its own
    that scrolls by itself; the card's reply box stays at the column's bottom as on the page (sidebar.css). */
 html.page-beside #header, html.page-beside #banner { display: none; }

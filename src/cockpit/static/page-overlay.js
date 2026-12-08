@@ -87,6 +87,81 @@
   let columnTop = 0;
   let observer = null;
 
+  // The divider between the card's column and the page beside it: the user drags it to where the page should start,
+  // and this browser keeps that width for the next page (page-overlay.css clamps it to the window). A double click
+  // forgets it, back to a third of the window.
+  const WIDTH_KEY = "cockpit.beside-width";
+  const WIDTH_STEP = 24;
+  const root = document.documentElement;
+  function setWidth(px) {
+    if (px === null) root.style.removeProperty("--beside-set");
+    else root.style.setProperty("--beside-set", `${Math.round(px)}px`);
+  }
+  function keepWidth(px) {
+    try {
+      if (px === null) localStorage.removeItem(WIDTH_KEY);
+      else localStorage.setItem(WIDTH_KEY, String(Math.round(px)));
+    } catch {
+      // Storage blocked or full: the width lasts while this page does.
+    }
+  }
+  try {
+    const kept = Number(localStorage.getItem(WIDTH_KEY));
+    if (kept > 0) setWidth(kept);
+  } catch {
+    // Storage blocked: the column starts at its usual width.
+  }
+  // The column's width as it shows, after the clamp: where the page beside it starts.
+  const shownWidth = () => (dialog ? dialog.getBoundingClientRect().left : 0);
+  // A width the user set lands as the clamp shows it, so a drag past either end keeps no width it never showed.
+  function settle(px) {
+    setWidth(px);
+    const width = shownWidth();
+    if (width > 0) {
+      setWidth(width);
+      keepWidth(width);
+    }
+    dispatchEvent(new CustomEvent("cockpit:layout-moved"));
+  }
+
+  function makeDivider() {
+    const divider = el("div", "page-overlay-divider");
+    divider.tabIndex = 0;
+    divider.setAttribute("role", "separator");
+    divider.setAttribute("aria-orientation", "vertical");
+    divider.setAttribute("aria-label", "Resize the page beside the step");
+    divider.title = "Drag to resize · double-click to reset";
+    divider.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      divider.setPointerCapture(event.pointerId);
+      root.classList.add("page-beside-resizing");
+      const move = (each) => setWidth(each.clientX);
+      const end = (each) => {
+        divider.removeEventListener("pointermove", move);
+        divider.removeEventListener("pointerup", end);
+        divider.removeEventListener("pointercancel", end);
+        root.classList.remove("page-beside-resizing");
+        settle(each.type === "pointerup" ? each.clientX : shownWidth());
+      };
+      divider.addEventListener("pointermove", move);
+      divider.addEventListener("pointerup", end);
+      divider.addEventListener("pointercancel", end);
+    });
+    divider.addEventListener("dblclick", () => {
+      setWidth(null);
+      keepWidth(null);
+      dispatchEvent(new CustomEvent("cockpit:layout-moved"));
+    });
+    divider.addEventListener("keydown", (event) => {
+      const by = { ArrowLeft: -WIDTH_STEP, ArrowRight: WIDTH_STEP }[event.key];
+      if (!by) return;
+      event.preventDefault();
+      settle(shownWidth() + by);
+    });
+    return divider;
+  }
+
   // The overlay's address for a link, or null when the link is not to a shared page or a briefing. A briefing's is
   // `briefing=N`, apart from the pages' ids, which name what the layer has shown (shownPages).
   function overlaySrc(link) {
@@ -334,7 +409,7 @@
     shut.setAttribute("aria-label", "Close the page");
     shut.append(Icons.icon("x"));
     shut.addEventListener("click", () => close(true));
-    layer.append(makeFrame(params, title), loadingSheet(title), el("div", "page-overlay-bar"), shut);
+    layer.append(makeFrame(params, title), loadingSheet(title), el("div", "page-overlay-bar"), makeDivider(), shut);
     // Escape on Cockpit's own page; the layer's frame sends its own Escape as a message.
     layer.addEventListener("cancel", (event) => {
       event.preventDefault();

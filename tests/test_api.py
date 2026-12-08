@@ -1898,18 +1898,26 @@ def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> N
     identity = world.client.get("/api/offline/session").json()
     root = f'<html data-offline-user="{identity["user"]}" data-offline-until="{identity["until"]}" data-offline-helper="1">'
     scoped_report = REPORT.replace("<!doctype html>", "<!doctype html>" + root, 1)
-    assert served.text == scoped_report + app_module.FIGURE_SIZE_SCRIPT + app_module.FIGURE_LINK_SCRIPT + app_module.PAGE_CHOICES_SCRIPT
+    # The report has no dark colours of its own, so a dark screen shows it turned over (PAGE_DARK_STYLE).
+    assert served.text == (scoped_report + app_module.PAGE_DARK_STYLE + app_module.FIGURE_SIZE_SCRIPT
+                           + app_module.FIGURE_LINK_SCRIPT + app_module.PAGE_CHOICES_SCRIPT)
     policy = served.headers["content-security-policy"]
     assert policy == app_module.PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
     assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
     assert world.client.get("/pages/999/figure").status_code == 404
+
+    # A page with dark colours of its own keeps them: nothing turns it over.
+    themed = REPORT + "<style>@media (prefers-color-scheme: dark) { body { background: #111; color: #eee } }</style>"
+    agent_client(world).put(f"/api/item-pages/{page['id']}", json={"title": "Tasks", "html": themed},
+                            headers=world.agent("app-pr")).raise_for_status()
+    assert app_module.PAGE_DARK_STYLE not in world.client.get(f"/pages/{page['id']}/figure").text
 
     # Each update of the page changes the frame's address, two within one second too, so the frame loads again.
     for html in (REPORT + "<p>one</p>", REPORT + "<p>two</p>"):
         agent_client(world).put(f"/api/item-pages/{page['id']}", json={"title": "Tasks", "html": html},
                                 headers=world.agent("app-pr")).raise_for_status()
     shown = next(each for each in world.client.get("/api/state").json()["queue"] if each["id"] == step["id"])
-    assert f'src="/pages/{page["id"]}/figure?v=3"' in shown["body_html"]
+    assert f'src="/pages/{page["id"]}/figure?v=4"' in shown["body_html"]
 
 
 def test_user_item_fields_survive_agent_upserts(world: World) -> None:

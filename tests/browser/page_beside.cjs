@@ -2,6 +2,9 @@
 // - the page slides in from the right, and the card slides to a column at the left;
 // - only the card shows at the left (no list on the left or header), with its reply box on screen, and the page
 //   takes the rest of the window, not modal: the card takes clicks and typing;
+// - the page, which has no dark colours of its own, shows turned over in dark and as written in light;
+// - dragging the divider on the page's left edge widens the card's column and is kept in this browser, a drag past
+//   the end leaves the page room, and a double click puts the divider back;
 // - the Pages view in the layer leaves out its own reply box and the step's ask;
 // - a comment left on the page shows at once, open, above the card's reply box, while the page stays;
 // - a comment deleted from the card leaves the page's comment column;
@@ -156,6 +159,44 @@ async function main() {
       check(`${at}: the card slides to the left`, layout.animations.some((entry) => entry.on === "card" && /^translate\(/.test(entry.from || "")), JSON.stringify(layout.animations));
       const own = await layer.evaluate(() => ({ step: document.querySelectorAll(".pages-step").length, reply: (document.getElementById("pages-reply")?.children.length) || 0 }));
       await shot("1-beside");
+
+      // The page has no dark colours of its own, so on a dark screen Cockpit turns it over; on a light one it shows
+      // as written.
+      const pageFilter = await (await figureIn(layer, first.report)).evaluate(() => getComputedStyle(document.documentElement).filter);
+      check(`${at}: the page follows the ${scheme} theme`, scheme === "dark" ? /invert/.test(pageFilter) : pageFilter === "none", pageFilter);
+
+      // The divider on the page's left edge: a drag moves the edge and the card's column with it, this browser
+      // keeps the width, a drag past the end stops where both columns still fit, and a double click puts it back.
+      const edge = async () => page.evaluate((stepId) => ({
+        frame: document.querySelector("dialog.page-overlay[open]").getBoundingClientRect().left,
+        column: document.querySelector("main.layout").getBoundingClientRect().width,
+        card: document.querySelector(`#next [data-step="${stepId}"]`).getBoundingClientRect().width,
+        kept: localStorage.getItem("cockpit.beside-width"),
+      }), first.step);
+      const before = await edge();
+      const divider = page.locator("dialog.page-overlay[open] .page-overlay-divider");
+      const drag = async (toX) => {
+        const handle = await divider.boundingBox();
+        await page.mouse.move(handle.x + 3, handle.y + handle.height / 2);
+        await page.mouse.down();
+        await page.mouse.move((handle.x + toX) / 2, handle.y + handle.height / 2, { steps: 4 });
+        await page.mouse.move(toX, handle.y + handle.height / 2, { steps: 4 });
+        await page.mouse.up();
+        await sleep(100);
+        return edge();
+      };
+      const wider = await drag(before.frame + 200);
+      check(`${at}: dragging the divider widens the card's column`, Math.abs(wider.frame - (before.frame + 200)) <= 2
+        && Math.abs(wider.column - wider.frame) <= 2 && wider.card > before.card + 150 && wider.kept === String(Math.round(wider.frame)),
+      JSON.stringify({ before, wider }));
+      await shot("1b-resized");
+      const far = await drag(width - 10);
+      check(`${at}: a drag past the end leaves the page room`, Math.abs(far.frame - (width - 480)) <= 2, JSON.stringify(far));
+      const handle = await divider.boundingBox();
+      await page.mouse.dblclick(handle.x + 3, handle.y + handle.height / 2);
+      await sleep(100);
+      const reset = await edge();
+      check(`${at}: a double click on the divider puts it back`, Math.abs(reset.frame - before.frame) <= 2 && reset.kept === null, JSON.stringify(reset));
 
       // The page has no comment column (the card lists the comments): Pick a part stands where Comment was.
       await layer.locator('.pages-overlay-head [data-head="pick"]:not([disabled])').waitFor();
