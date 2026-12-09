@@ -1917,12 +1917,13 @@ def create_app(
     # Each page says which Cockpit sent it. Its Reload (UI-13) compares against this, not against the first answer it
     # happens to get, which may already come from a newer Cockpit. The parts' first scripts (Part.first_scripts) follow,
     # ahead of the page's own.
-    # theme.js comes first of all, so the page paints in the look this browser picked on the Settings page (CONTROL-35).
+    # theme.js ends the head, after local-auth.js and before the body, so the page paints in the look this browser
+    # picked on the Settings page (CONTROL-35).
     def with_version(page: str) -> str:
         first = "".join(f'\n  <script src="/static/{path}?v={static_tag}"></script>'
                         for part in built for path in part.first_scripts)
-        theme = f'\n  <script src="/static/theme.js?v={static_tag}"></script>'
-        return page.replace("<head>", f'<head>\n  <meta name="cockpit-version" content="{version}">{theme}{first}', 1)
+        page = page.replace("</head>", f'  <script src="/static/theme.js?v={static_tag}"></script>\n</head>', 1)
+        return page.replace("<head>", f'<head>\n  <meta name="cockpit-version" content="{version}">{first}', 1)
 
     def scoped_page(request: Request, response: HTMLResponse) -> HTMLResponse:
         """Give authenticated helper pages the same opaque outbox partition as the board."""
