@@ -96,10 +96,51 @@ async function main() {
     await framed.locator('select[aria-label="Theme"]').selectOption("system");
     await main.waitForFunction(() => !document.documentElement.dataset.theme, null, { timeout: 5e3 });
     check("System follows the device again", JSON.stringify(await looks()) === JSON.stringify(light), JSON.stringify(await looks()));
+    // Priorities and inbox rules: Open shows their editor on the Cockpit page and closes the layer.
+    await framed.locator(".settings-row", { hasText: "Priorities and inbox rules" }).locator("button", { hasText: "Open" }).click();
+    await main.locator("#settings-view .settings-card").waitFor({ timeout: 10e3 });
+    await main.locator(".center-layer iframe").waitFor({ state: "hidden", timeout: 10e3 }).catch(() => {});
+    check("Open shows the priorities and inbox editor and closes the layer", await main.locator("#settings-view .settings-card").isVisible()
+      && !(await main.locator(".center-layer iframe").isVisible().catch(() => false)), main.url());
     await main.reload();
     const painted = await main.evaluate(() => document.documentElement.dataset.theme || "");
     check("a reload keeps System", painted === "", painted);
     await main.close();
+
+    // Model defaults: Automatic until picked; a provider starts on its first model; Automatic again clears it.
+    const models = await open(1280, 900);
+    await models.goto(`${info.origin}/settings`);
+    const taskProvider = models.locator('select[aria-label="New tasks provider"]');
+    const taskModel = models.locator('select[aria-label="New tasks model"]');
+    const taskEffort = models.locator('select[aria-label="New tasks effort"]');
+    await taskProvider.waitFor();
+    check("each kind of session starts Automatic", await taskProvider.inputValue() === "" && await taskModel.isHidden(), await taskProvider.inputValue());
+    await taskProvider.selectOption("claude");
+    await models.waitForFunction(() => document.querySelector(".models-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    const firstModel = await taskModel.inputValue();
+    const options = await taskModel.locator("option").evaluateAll((all) => all.map((each) => each.value));
+    await taskModel.selectOption(options[options.length - 1]);
+    await taskEffort.selectOption("low");
+    await models.waitForFunction(() => document.querySelector(".models-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    const picked = (await user("GET", "/api/settings")).models.picks.task;
+    check("a picked provider, model and effort are what Cockpit holds", firstModel === options[0]
+      && JSON.stringify(picked) === JSON.stringify({ provider: "claude", model: options[options.length - 1], effort: "low" }), JSON.stringify(picked));
+    const state = await user("GET", "/api/state");
+    check("new tasks' pickers start on the default", state.session_options.claude.models[0].name === options[options.length - 1]
+      && state.session_options.claude.effort === "low", JSON.stringify(state.session_options.claude.models[0]));
+    await models.screenshot({ path: path.join(SHOTS, "settings-models.png"), fullPage: true });
+    await taskProvider.selectOption("");
+    await models.waitForFunction(() => document.querySelector(".models-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    check("Automatic clears the pick", (await user("GET", "/api/settings")).models.picks.task === null && await taskModel.isHidden(), "");
+
+    // The briefing team: Save keeps the words.
+    const team = models.locator('textarea[aria-label="Briefing team"]');
+    await team.fill("Alex: lists and sharing\nAna: reminders");
+    await models.locator(".settings-wide button", { hasText: "Save" }).click();
+    await models.waitForFunction(() => document.querySelector(".team-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    const teamKept = (await user("GET", "/api/settings")).team;
+    check("Save keeps the briefing team", teamKept === "Alex: lists and sharing\nAna: reminders", JSON.stringify(teamKept));
+    await models.close();
 
     // The send key and Vim editing, kept in this browser.
     const keys = await open(1280, 800);

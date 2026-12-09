@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from cockpit import config, db, github, limits, rank, sessions, store
+from cockpit import config, db, github, limits, model_defaults, rank, sessions, store
 from cockpit.codex_agent import CodexError
 
 log = logging.getLogger(__name__)
@@ -522,7 +522,7 @@ def _record_pull(
     current = active_sessions.get(session) if session else None
     if current is not None and (current.working_now or current.waits_on_dialog or session in claude_recovery):
         return None
-    provider = repo.provider or setup.default_provider
+    provider = model_defaults.review_pick(conn, repo.provider, repo.model)[0]
     if current is not None:
         provider = current.provider
     elif session and conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (session,)).fetchone():
@@ -556,8 +556,12 @@ def _record_pull(
     if launch_current and entry["attempts"] >= MAX_ATTEMPTS:
         entry["retry_exhausted"] = True
         return None
-    target = ({"session_id": session} if session else
-              {"new_cwd": str(repo.checkout), "provider": provider, "model": repo.model})
+    if session:
+        target = {"session_id": session}
+    else:
+        # The repository's own provider and model from the setup, then the Settings page's review default.
+        runs, model, effort = model_defaults.review_pick(conn, repo.provider, repo.model)
+        target = {"new_cwd": str(repo.checkout), "provider": runs, "model": model, "effort": effort}
     message = store.create_message(conn, ACTOR, _prompt(pull, entry, reason), {"item_id": item["id"], **target},
                                    setup.checkouts)
     entry["message"] = message["id"]

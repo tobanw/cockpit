@@ -78,6 +78,7 @@ from cockpit import (
     logins,
     machine,
     model_capacity,
+    model_defaults,
     page_errors,
     patterns,
     permissions,
@@ -1229,6 +1230,16 @@ class SettingsIn(Body):
     digest_hour: Hour
 
 
+class ModelDefaultIn(Body):
+    # One kind of session's model default on the Settings page (SPEC CONTROL-35, model_defaults): a null provider
+    # sets Automatic; an agent that picks no effort takes a null effort.
+    nullable = frozenset({"provider", "model", "effort"})
+    role: str
+    provider: str | None
+    model: str | None
+    effort: str | None
+
+
 class TopCardIn(Body):
     # A top card (SPEC NEXT-65): top_cards.put checks the fields.
     need: str
@@ -2290,7 +2301,9 @@ def create_app(
         extra["attach"] = settings.attach
         extra["providers"] = list(settings.providers)
         extra["features"] = list(config.setup().features)
-        extra["default_provider"] = settings.default_provider
+        # A new task starts on the user's task default, when the Settings page has one (model_defaults).
+        task_default = model_defaults.get(conn, "task")
+        extra["default_provider"] = task_default["provider"] if task_default else settings.default_provider
         # The user's home folder, which a blocked call's folder shows as `~` (SPEC PERM-26).
         extra["home"] = str(Path.home())
         # What a new session may start with (SPEC SESSION-22): each enabled provider's models and efforts, its
@@ -2318,9 +2331,9 @@ def create_app(
             provider: {
                 "models": [{"name": name, "label": label, "speeds": config.session_speeds(provider, name),
                             "capacity": capacity.get(name, model_capacity.unknown())}
-                           for name, label in db.session_models(conn, provider)],
+                           for name, label in model_defaults.task_models(conn, provider)],
                 "efforts": config.SESSION_OPTIONS[provider]["efforts"],
-                "effort": config.SESSION_OPTIONS[provider]["effort"],
+                "effort": model_defaults.task_effort(conn, provider),
             }
             for provider in settings.providers
         }
@@ -3681,11 +3694,21 @@ def create_app(
         return {
             "schedule": briefing.schedule(conn, setup) if briefing.settings_on(setup) else None,
             "digest": briefing.digest_on(setup), "zone": setup.timezone.key,
+            "team": briefing.team(conn), "team_limit": briefing.TEAM_LIMIT, "models": model_defaults.view(conn),
         }
 
     @app.put("/api/settings", dependencies=[Depends(settings_only), Depends(user_only)])
     def put_settings(body: SettingsIn, conn: Conn) -> dict[str, Any]:
         return {"schedule": briefing.put_schedule(conn, body.briefing_hour, body.digest_day, body.digest_hour)}
+
+    # The model each kind of session starts on (SPEC CONTROL-35): the page sends one kind at a time.
+    @app.put("/api/settings/models", dependencies=[Depends(user_only)])
+    def put_model_default(body: ModelDefaultIn, conn: Conn) -> Response:
+        try:
+            model_defaults.put(conn, body.role, body.provider, body.model, body.effort)
+        except model_defaults.Invalid as exc:
+            return _error(400, str(exc))
+        return JSONResponse(model_defaults.view(conn))
 
     # The user's time zone (SPEC CONTROL-32): each page reports its browser's zone and learns whether to ask about
     # switching; the user switches, keeps the zone, or picks one in the menu.

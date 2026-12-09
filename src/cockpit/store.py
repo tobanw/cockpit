@@ -15,7 +15,21 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, auth, config, db, github, history, parts, patterns, projects, rank, spend, timesheet
+from cockpit import (
+    accounts,
+    auth,
+    config,
+    db,
+    github,
+    history,
+    model_defaults,
+    parts,
+    patterns,
+    projects,
+    rank,
+    spend,
+    timesheet,
+)
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import (
@@ -1174,9 +1188,10 @@ ADD_ALSO_MAX = 3
 def model_label(conn: sqlite3.Connection, provider: str | None, model: str | None) -> str:
     """What the page calls the model a session with these picks runs on: the model's label, or the agent's name
     for an agent's own default model (an ACP agent's "default")."""
-    runs = provider or config.setup().default_provider
+    runs, filled = model_defaults.task_start(conn, provider, {"model": model})
+    runs = runs or config.setup().default_provider
     models = db.session_models(conn, runs)
-    chosen = model or models[0][0]
+    chosen = filled["model"] or models[0][0]
     if chosen == "default":
         return config.PROVIDER_NAMES[runs]
     return dict(models)[chosen]
@@ -1195,8 +1210,9 @@ def add_on_models(
     runs = []
     for start in starts:
         start_options(conn, start["provider"], {key: start.get(key) for key in START_OPTION_KEYS})
-        provider = start["provider"] or config.setup().default_provider
-        runs.append((provider, start.get("model") or db.session_models(conn, provider)[0][0]))
+        provider, filled = model_defaults.task_start(conn, start["provider"], {"model": start.get("model")})
+        provider = provider or config.setup().default_provider
+        runs.append((provider, filled["model"] or db.session_models(conn, provider)[0][0]))
     if len(set(runs)) < len(runs):
         raise Invalid("the same model is picked twice")
     with db.transaction(conn):
@@ -5033,6 +5049,9 @@ def create_message(
         else:
             acp = conn.execute("SELECT provider FROM acp_sessions WHERE session_id = ?", (session_id,)).fetchone()
             provider = acp[0] if acp else "claude"
+    if new_cwd is not None and fork_of is None:
+        # What the start leaves open starts at the Settings page's task default (SPEC CONTROL-35).
+        provider, chosen = model_defaults.task_start(conn, provider, chosen)
     provider, new_options = start_options(conn, provider, chosen)
     cursor = conn.execute(
         "INSERT INTO messages (author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text,"

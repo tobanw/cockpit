@@ -89,7 +89,8 @@ def test_the_schedule_is_off_by_default_and_a_stored_schedule_then_counts_for_no
     assert world.client.get("/settings").status_code == 200
     assert '<script src="/static/theme.js?v=' in world.client.get("/").text
     shown = world.client.get("/api/settings", headers=world.user()).json()
-    assert shown == {"schedule": None, "digest": False, "zone": config.setup().timezone.key}
+    assert {key: shown[key] for key in ("schedule", "digest", "zone", "team")} == {
+        "schedule": None, "digest": False, "zone": config.setup().timezone.key, "team": TEAM}
     assert world.client.put("/api/settings", json=DEFAULTS, headers=world.user()).status_code == 404
     conn = db.connect(world.db_path)
     try:
@@ -107,7 +108,8 @@ def test_the_page_stores_only_what_the_user_changed(world: World) -> None:
     assert page.status_code == 200
     assert "frame-ancestors 'self'" in page.headers["content-security-policy"]
     shown = world.client.get("/api/settings", headers=world.user()).json()
-    assert shown == {"schedule": DEFAULTS, "digest": True, "zone": config.setup().timezone.key}
+    assert {key: shown[key] for key in ("schedule", "digest", "zone")} == {
+        "schedule": DEFAULTS, "digest": True, "zone": config.setup().timezone.key}
     assert put(world, briefing_hour=9, digest_day=None) == {"briefing_hour": 9, "digest_day": None, "digest_hour": 8}
     conn = db.connect(world.db_path)
     try:

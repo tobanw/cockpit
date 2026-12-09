@@ -51,7 +51,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, handovers, parts, patterns, rank, sessions, store, usage
+from cockpit import accounts, config, db, handovers, model_defaults, parts, patterns, rank, sessions, store, usage
 from cockpit.config import user_name
 
 log = logging.getLogger(__name__)
@@ -280,20 +280,24 @@ def busy(conn: sqlite3.Connection, now: datetime) -> str | None:
 
 
 def provider(conn: sqlite3.Connection, now: datetime) -> str:
-    """Prefer Opus; use enabled Codex while Claude is known to be unavailable."""
+    """Prefer the Settings page's sweeper default, else Claude; use the other of Claude and Codex, when enabled,
+    while the preferred one is known to be unavailable (SPEC CONTROL-35)."""
     enabled = config.setup().providers
-    if "codex" not in enabled:
-        return "claude"
-    if "claude" not in enabled:
-        return "codex"
+    default = model_defaults.get(conn, "sweeper")
+    preferred = default["provider"] if default else "claude"
+    other = "codex" if preferred == "claude" else "claude"
+    if other not in enabled:
+        return preferred
+    if preferred not in enabled:
+        return other
     try:
         available = parts.provider_availability(conn, now)
         if available is None:
             available = _native_availability(now)
     except Exception:
-        log.exception("reading sweeper provider availability failed; keeping Claude")
-        return "claude"
-    return "codex" if available.get("claude") is False and available.get("codex") is True else "claude"
+        log.exception("reading sweeper provider availability failed; keeping %s", config.PROVIDER_NAMES[preferred])
+        return preferred
+    return other if available.get(preferred) is False and available.get(other) is True else preferred
 
 
 def _native_availability(now: datetime) -> dict[str, bool]:
@@ -327,7 +331,7 @@ def resumable(conn: sqlite3.Connection, exists: SessionExists, latest_model: Cal
         if not exists(session_id):
             return False
         runs = _session_provider(conn, session_id)
-        intended = config.MAIN_MODEL if runs == "claude" else config.SESSION_OPTIONS["codex"]["models"][0][0]
+        intended = model_defaults.sweeper_pick(conn, runs)[0]
         if runs == "codex":
             row = conn.execute("SELECT model FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone()
             started = conn.execute("SELECT json_extract(new_options, '$.model') FROM messages"
@@ -406,8 +410,7 @@ def _queue_launch(
             "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at, as_prompt, provider, new_options)"
             " VALUES (?, ?, ?, ?, 'queued', ?, 0, ?, ?)",
             (author, str(cwd), store.SWEEP_SESSION_NAME, text, now, provider,
-             json.dumps({"model": config.SESSION_OPTIONS[provider]["models"][0][0],
-                         "effort": config.SESSION_OPTIONS[provider]["effort"]})),
+             json.dumps(dict(zip(("model", "effort"), model_defaults.sweeper_pick(conn, provider))))),
         )
     db.kv_set(conn, "sweep_launch", {"message_id": cursor.lastrowid, "kind": kind, "step_ids": step_ids})
     if kind == "sweep":

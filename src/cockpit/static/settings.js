@@ -185,6 +185,111 @@ function form(data) {
   ];
 }
 
+// Priorities and inbox rules have their own editor on the Cockpit page: framed over it, the press opens it there.
+function inboxRow() {
+  const open = h("button", { class: "button small", type: "button", text: "Open" });
+  open.addEventListener("click", () => {
+    const framed = window.parent !== window && typeof window.parent.openSettings === "function";
+    if (framed) {
+      window.parent.openSettings("goals");
+      window.parent.postMessage({ cockpitCenter: "close" }, location.origin);
+      return;
+    }
+    try { sessionStorage.setItem("cockpit.showSection", "goals"); } catch { /* the page opens on its usual view */ }
+    location.assign("/#home/goals");
+  });
+  return row("Priorities and inbox rules", "What matters most this week, and how the sweeper sorts what reaches your inbox.", open);
+}
+
+// What each kind of session starts on (model_defaults.py): Automatic, or a provider, model and effort. Each change
+// saves that kind at once; the page then shows what Cockpit holds.
+const ROLES = [
+  ["task", "New tasks", "A task you add, or one the sweeper starts, unless its own picks say otherwise."],
+  ["sweeper", "Sweeper", "The session that sorts your inbox. It moves to the other of Claude and Codex while this one is out of quota."],
+  ["review", "Reviews", "Pull request reviews, unless a repository's review settings in setup.toml name their own model."],
+];
+
+function modelRows(models) {
+  let held = models;
+  const said = h("p", { class: "note settings-said models-said", role: "status" });
+  const rows = ROLES.map(([role, title, about]) => {
+    const provider = h("select", { class: "field settings-pick", "aria-label": `${title} provider` });
+    const model = h("select", { class: "field settings-pick", "aria-label": `${title} model` });
+    const effort = h("select", { class: "field settings-pick", "aria-label": `${title} effort` });
+    const fill = (select, choices, value) => {
+      select.replaceChildren(...choices.map(([key, text]) => h("option", { value: key, text })));
+      select.value = value;
+    };
+    const show = () => {
+      const pick = held.picks[role];
+      fill(provider, [["", "Automatic"], ...held.providers[role].map((name) => [name, held.options[name].name])], pick ? pick.provider : "");
+      const offered = pick && held.options[pick.provider];
+      model.hidden = effort.hidden = !offered;
+      if (!offered) return;
+      fill(model, offered.models, pick.model);
+      effort.hidden = !offered.efforts.length;
+      fill(effort, offered.efforts.map((name) => [name, name === offered.effort ? `${name} (default)` : name]), pick.effort || "");
+    };
+    const save = async (body) => {
+      said.textContent = "Saving…";
+      said.classList.remove("fail");
+      try {
+        held = await api("PUT", "/api/settings/models", { role, ...body });
+        said.textContent = "Saved";
+      } catch (error) {
+        logError("saving a model default", error);
+        said.textContent = `Not saved: ${error.message}`;
+        said.classList.add("fail");
+      }
+      for (const each of rows) each.show();
+    };
+    // A new provider starts on its first model at its default effort.
+    provider.addEventListener("change", () => {
+      const offered = held.options[provider.value];
+      save(offered ? { provider: provider.value, model: offered.models[0][0], effort: offered.effort } : { provider: null, model: null, effort: null });
+    });
+    const current = () => ({ provider: provider.value, model: model.value, effort: effort.hidden ? null : effort.value });
+    model.addEventListener("change", () => save(current()));
+    effort.addEventListener("change", () => save(current()));
+    show();
+    return { show, el: row(title, about, provider, model, effort) };
+  });
+  return [h("h2", { class: "settings-part", text: "Models" }), ...rows.map((each) => each.el), said];
+}
+
+// The people the briefing follows, in the user's words (briefing.team). Saved with Save; empty means no briefing.
+function teamRow(data) {
+  const field = h("textarea", { class: "field settings-team", rows: 4, maxlength: data.team_limit, "aria-label": "Briefing team",
+    placeholder: "Who the briefing follows, and what each works on" });
+  field.value = data.team || "";
+  let held = field.value;
+  const save = h("button", { class: "button small primary", type: "button", text: "Save", disabled: true });
+  const said = h("p", { class: "note settings-said team-said", role: "status" });
+  field.addEventListener("input", () => { save.disabled = field.value === held; });
+  save.addEventListener("click", async () => {
+    said.textContent = "Saving…";
+    said.classList.remove("fail");
+    try {
+      held = (await api("PUT", "/api/team", { team: field.value })).team;
+      field.value = held;
+      said.textContent = held ? "Saved" : "Saved: no briefing until you name someone";
+    } catch (error) {
+      logError("saving the briefing team", error);
+      said.textContent = `Not saved: ${error.message}`;
+      said.classList.add("fail");
+    }
+    save.disabled = field.value === held;
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !save.disabled) { event.preventDefault(); save.click(); }
+  });
+  const wide = h("div", { class: "settings-row settings-wide" },
+    h("div", { class: "settings-what" }, h("h3", { text: "Team" }),
+      h("p", { class: "note", text: "The people your morning briefing follows, one per line with what they work on. Empty means no briefing." })),
+    field, h("div", { class: "settings-controls" }, save));
+  return [wide, said];
+}
+
 async function load() {
   const holder = document.getElementById("settings");
   try {
@@ -196,6 +301,10 @@ async function load() {
       ...browserRows(),
       h("h2", { class: "settings-part", text: "Cockpit" }),
       ...zoneRow(data, shown),
+      inboxRow(),
+      ...modelRows(data.models),
+      h("h2", { class: "settings-part", text: "Briefing" }),
+      ...teamRow(data),
       ...schedule,
     ].filter(Boolean));
     document.getElementById("banner").replaceChildren();
