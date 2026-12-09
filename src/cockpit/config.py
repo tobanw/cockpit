@@ -219,6 +219,10 @@ MOUNTED_ENTRIES = ("projects",)
 # session files and weekly limit (SPEC SESSION-10). ~/.codex is Codex's default; a folder that does not exist
 # counts no use. A named instance's are ~/.codex-<name> and ~/.codex-<name>-2.
 CODEX_HOMES = (HOME / f".codex{SUFFIX}", HOME / f".codex{SUFFIX}-2")
+# Where Antigravity and Grok keep each session's whole conversation, which a change of agent hands over
+# (handovers.py). Cockpit starts Antigravity without GEMINI_HOME, so it always uses ~/.gemini.
+GEMINI_BRAIN = HOME / ".gemini" / "antigravity-cli" / "brain"
+GROK_SESSIONS = Path(os.environ.get("GROK_HOME") or HOME / ".grok") / "sessions"
 
 
 def account(name: str) -> Account:

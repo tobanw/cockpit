@@ -694,6 +694,39 @@ class AcpAgent:
                            " model; no prompt was sent")
         connection.request("session/set_config_option", {"sessionId": session_id, "configId": "model", "value": model})
 
+    def set_model(self, session_id: str, model: str, restart: bool) -> None:
+        """Run the session's next turn on `model`. A loaded Antigravity session takes it at once. Otherwise the saved
+        model changes and the session is let go, so the next prompt loads it on that model; Grok takes its model on
+        its command line, so that is a process of its own."""
+        row = self._row(session_id)
+        if row is None:
+            raise AcpError(f"{self.label} session {session_id} is not owned by Cockpit")
+        if model == row["model"]:
+            return
+        if model == "default":
+            raise AcpError(f"Default leaves the model to {self.label}, which only a new {self.label} session can do;"
+                           " pick a named model")
+        conn = self._db()
+        try:
+            offered = [each for each, _ in db.session_models(conn, self.provider)]
+        finally:
+            conn.close()
+        if model not in offered:
+            raise AcpError(f"{self.label} offers no model {model}; pick one of {', '.join(offered)}")
+        if restart:
+            self.interrupt(session_id)
+        with self._lock:
+            if session_id in self._active:
+                raise AcpError(f"{self.label} is still working; wait for the current turn or use Send now")
+            connection = self._loaded.get(session_id)
+        if self.provider == "gemini" and connection is not None and connection.alive():
+            connection.request("session/set_config_option",
+                               {"sessionId": session_id, "configId": "model", "value": model})
+        else:
+            with self._lock:
+                self._loaded.pop(session_id, None)
+        self._save(session_id, model=model)
+
     def _choose_mode(self, connection: Connection, session_id: str, result: dict[str, Any]) -> None:
         """Put a new or loaded Antigravity session in its `auto` mode (SESSION-30): file edits and commands its own
         check judges safe and reversible run without asking, inside Antigravity's sandbox or, when the sandbox is too
@@ -1278,6 +1311,13 @@ class Agents:
         agent = self._owner(session_id)
         if agent is not None:
             agent.stop(session_id)
+
+    def set_model(self, session_id: str, model: str, restart: bool) -> None:
+        """An ACP session's model; delivery changes a Codex thread's settings itself."""
+        agent = self._owner(session_id)
+        if agent is None or agent is self.codex:
+            raise CodexError(f"session {session_id} is not an ACP session Cockpit owns")
+        agent.set_model(session_id, model, restart=restart)
 
     def log(self, session_id: str) -> dict[str, Any]:
         agent = self._owner(session_id)

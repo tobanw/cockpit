@@ -13,6 +13,7 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = process.env.PYTHON || path.join(ROOT, ".venv", "bin", "python");
 const SOURCE = "22222222-2222-4222-8222-222222222222";
 const TARGET = "codex:33333333-3333-4333-8333-333333333333";
+const PROVIDERS = ["claude", "codex", "gemini", "grok"];
 const SETTINGS = { provider: "claude", model: "claude-sonnet-5-5", effort: "medium", speed: null };
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "composer-models-browser", "content-type": "application/json" };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -43,7 +44,7 @@ async function main() {
   const work = workFolder("cockpit-composer-models-");
   const shots = process.argv[2] || work;
   fs.mkdirSync(shots, { recursive: true });
-  fs.writeFileSync(path.join(work, "providers.json"), JSON.stringify(["claude", "codex"]));
+  fs.writeFileSync(path.join(work, "providers.json"), JSON.stringify(PROVIDERS));
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], {
     env: { ...process.env, PYTHONPATH: "src" }, stdio: ["ignore", "inherit", "inherit"],
   });
@@ -52,7 +53,7 @@ async function main() {
     const info = await harnessUp(work, server);
     browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined });
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
-      for (const kind of ["same", "codex", "cross", "step", "capacity", "session"]) {
+      for (const kind of ["same", "codex", "cross", "step", "capacity", "session", "gemini"]) {
         if (process.argv[3] && process.argv[3] !== `${width}:${kind}`) continue;
         const key = `note:composer-models-${width}-${kind}`;
         const item = await agent(info, "PUT", "/api/items", { key, title: `Review Tasks reminders (${kind})`, priority: "urgent", sessions: [SOURCE] });
@@ -72,6 +73,7 @@ async function main() {
         };
         let sourceSettings = kind === "codex"
           ? { provider: "codex", model: "gpt-6.2-sol", effort: "medium", speed: "fast" }
+          : kind === "gemini" ? { provider: "gemini", model: "gemini-4-neon", effort: null, speed: null }
           : kind === "capacity" ? { ...SETTINGS, capacity: unavailable, model_capacity: { "claude-opus-5-5": unavailable } } : SETTINGS;
         const sourceHandover = kind === "session" ? { state: "sent", session_id: TARGET } : null;
         const requests = [];
@@ -91,10 +93,13 @@ async function main() {
               ? capacities[model.name] || { state: "unknown", resets_at: null, remaining_percent: null, reason: "Usage not known" }
               : { state: "unknown", resets_at: null, remaining_percent: null, reason: "Outside this test" };
           }
+          // A Google account can add many models to Gemini's list.
+          if (kind === "gemini") state.session_options.gemini.models.push(...Array.from({ length: 7 }, (_, at) =>
+            ({ name: `gemini-extra-${at}`, label: `Gemini Extra ${at}`, speeds: [], capacity: { state: "unknown" } })));
           for (const group of ["queue", "ready_next", "snoozed", "with_agents"]) {
             for (const row of state[group] || []) if (row.target) row.target = patch(row.target);
           }
-          await route.fulfill({ ...full, json: { ...state, providers: ["claude", "codex"], away: null, team: "" } });
+          await route.fulfill({ ...full, json: { ...state, providers: PROVIDERS, away: null, team: "" } });
         });
         // Intercept both composer endpoints and the obsolete action: even a regression cannot start an agent.
         for (const endpoint of ["**/api/messages", "**/api/steps/*/hand-off", "**/api/sessions/**"]) {
@@ -232,6 +237,42 @@ async function main() {
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, "capacity controls fit the page");
             assert.deepEqual(errors, [], "capacity state raises no page errors");
             console.log(`PASS ${width}px ${scheme} capacity: empty-composer warning, red selectable options, local reset, available switch and unknown/expired state`);
+            continue;
+          }
+          if (kind === "gemini") {
+            const typed = `Hand these reminders on (${width})`;
+            await area.fill(typed);
+            const model = pickMenu("model").locator("summary");
+            assert.equal(await model.getAttribute("aria-label"), "Model: Gemini 4 Neon");
+            assert.equal(await pickMenu("effort").count(), 0, "Gemini picks no effort");
+            await model.click();
+            for (const name of ["Claude", "Codex", "Gemini", "Grok"]) {
+              assert.equal(await pickMenu("model").getByRole("group", { name, exact: true }).count(), 1, `${name} is offered`);
+            }
+            const own = pickMenu("model").getByRole("group", { name: "Gemini", exact: true });
+            assert.equal(await own.getByRole("menuitemradio", { name: "Default", exact: true }).count(), 0,
+              "a running Gemini session cannot go back to Default");
+            await page.setViewportSize({ width, height: 700 });
+            await eventually(async () => (await pickMenu("model").locator(".menu-list").boundingBox()).y >= 0,
+              "a long model list stays on screen in a short window");
+            await sleep(400);
+            await page.screenshot({ path: path.join(shots, `composer-models-menu-${width}-gemini.png`) });
+            await pickMenu("model").getByRole("group", { name: "Grok", exact: true })
+              .getByRole("menuitemradio", { name: "Default", exact: true }).click();
+            assert.match(await composer.locator(".turn-hint").textContent(), /Continues in Grok/);
+            assert.equal(await pickMenu("effort").count(), 0, "Grok picks no effort");
+            await pick("model", "Opus 5.5");
+            assert.match(await composer.locator(".turn-hint").textContent(), /Continues in Claude/);
+            assert.equal(await pickMenu("effort").count(), 1, "Claude picks an effort");
+            await pick("effort", "High");
+            assert.deepEqual(requests, [], "picking sends nothing");
+            await composer.getByRole("button", { name: "Send", exact: true }).click();
+            await eventually(() => Boolean(pending), "Send reaches the held message endpoint");
+            assert.deepEqual(pending.request.body.target,
+              { item_id: item.id, session_id: SOURCE, provider: "claude", model: "claude-opus-5-5", effort: "high" });
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, "no horizontal page overflow");
+            assert.deepEqual(errors, [], "page logs no uncaught errors");
+            console.log(`PASS ${width}px ${scheme} gemini: all four agents offered, no effort for Gemini or Grok, hand-on to Claude`);
             continue;
           }
           const words = `Keep the weekly reminder context (${width} ${kind})`;

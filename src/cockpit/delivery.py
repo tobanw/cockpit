@@ -1255,9 +1255,10 @@ class Deliverer:
                 raise Waiting(f"answer the pending {name} request before sending another message")
             try:
                 if message["new_cwd"] is None and message["new_options"] and not is_codex:
-                    raise DeliveryError(f"A {name} session keeps the model it started with; start a new session for"
-                                        " another model.")
-                if message["new_cwd"] is None and message["new_options"]:
+                    # An ACP session picks no effort, speed or account: only its model changes.
+                    self.codex.set_model(message["session_id"], message["new_options"]["model"],
+                                         restart=restart or waited)
+                elif message["new_cwd"] is None and message["new_options"]:
                     conn = db.connect(self.db_path)
                     try:
                         current = dict(conn.execute("SELECT model, effort, speed FROM codex_threads WHERE session_id = ?",
@@ -1391,9 +1392,6 @@ class Deliverer:
                 raise DeliveryError("The source session is no longer available on this machine.")
             if session.provider == message["provider"] and pending is None:
                 return message, text
-            if {session.provider, message["provider"]} & set(config.ACP_PROVIDERS):
-                raise DeliveryError(f"A {config.PROVIDER_NAMES[session.provider]} session keeps its agent; start a new"
-                                    f" {config.PROVIDER_NAMES[message['provider']]} session instead.")
             if message["provider"] not in self.enabled_providers:
                 raise DeliveryError(f"{message['provider']} is not enabled")
             if parts.is_standing(source) or session.name in store.SWEEP_SESSION_NAMES:
