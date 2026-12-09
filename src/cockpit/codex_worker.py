@@ -2,6 +2,9 @@
 
 Only this process owns app-server and its live request IDs. The web process uses
 one Unix socket connection per call; losing that connection never repeats a call.
+
+The launch, the client's connection and the server here serve any kind of worker (WorkerKind): acp_worker.py runs
+Gemini and Grok in a worker of its own the same way.
 """
 
 from __future__ import annotations
@@ -22,7 +25,10 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from cockpit import config, db, server_logs
 from cockpit.codex_agent import CodexAgent, CodexError, CodexThreadGone, WorkerRetired, mark_interrupted
@@ -33,6 +39,24 @@ METHODS = {"sessions", "lookup", "start", "start_for_message", "send", "stop", "
 # The calls that give Codex new work. Before each, an idle worker on older Cockpit code than is installed retires.
 NEW_WORK = {"start", "start_for_message", "send", "archive"}
 MAX_REQUEST = 4 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class WorkerKind:
+    """What sets one kind of worker apart. `name` names its socket, locks, code copies, service and log; `label` is
+    what its errors call it; `module` is what it runs. `methods` are the calls it takes, `new_work` those before which
+    an idle worker on older code retires, and `paths` the position of the argument that is a folder, per call."""
+
+    name: str
+    label: str
+    module: str
+    methods: frozenset[str]
+    new_work: frozenset[str]
+    paths: Mapping[str, int] = field(default_factory=dict)
+
+
+CODEX = WorkerKind("codex", "Codex worker", "cockpit.codex_worker", frozenset(METHODS), frozenset(NEW_WORK),
+                   {"start": 0, "start_for_message": 1})
 # How long a caller waits for room in the worker's full listen queue before the call fails.
 CONNECT_WAIT = 5
 # How often a caller tries again to start the worker after a start failed.
@@ -49,8 +73,8 @@ COPY_MIN_AGE = 3600
 OPEN_FILES = 10240
 
 
-def socket_path(db_path: Path) -> Path:
-    return db_path.parent / "codex.sock"
+def socket_path(db_path: Path, kind: WorkerKind = CODEX) -> Path:
+    return db_path.parent / f"{kind.name}.sock"
 
 
 def code_stamp(package: Path) -> list[tuple[str, int, int]]:
@@ -61,7 +85,7 @@ def code_stamp(package: Path) -> list[tuple[str, int, int]]:
                   for stat in [path.stat()])
 
 
-def launch(db_path: Path, command: str) -> None:
+def launch(db_path: Path, command: str, kind: WorkerKind = CODEX) -> None:
     """Use a separate systemd service on Linux, and a separate launchd job on macOS.
 
     systemd-run's service mode gives the worker its own cgroup. setsid alone
@@ -69,17 +93,17 @@ def launch(db_path: Path, command: str) -> None:
     """
     # Deploy replaces the installed package in place. Keep lazy imports on the
     # worker's original code, while children retain the normal CLI environment.
-    releases = db_path.parent / "codex-worker-code"
+    releases = db_path.parent / f"{kind.name}-worker-code"
     releases.mkdir(mode=0o700, parents=True, exist_ok=True)
     release = Path(tempfile.mkdtemp(dir=releases))
     shutil.copytree(Path(__file__).parent, release / "cockpit", ignore=shutil.ignore_patterns("__pycache__"))
     bootstrap = ("import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); "
-                 "runpy.run_module('cockpit.codex_worker',run_name='__main__')")
+                 f"runpy.run_module('{kind.module}',run_name='__main__')")
     # The installed package, which the worker compares with its copy to notice a deploy.
     args = [sys.executable, "-c", bootstrap, str(release), str(db_path), command, str(Path(__file__).parent)]
     if sys.platform == "linux":
         database_id = hashlib.sha256(str(db_path.resolve()).encode()).hexdigest()[:12]
-        unit = f"cockpit-codex-{database_id}-{release.name}"
+        unit = f"cockpit-{kind.name}-{database_id}-{release.name}"
         # Pass the caller's environment by name, keeping values out of argv. In
         # particular CODEX_HOME and proxy settings keep the CLI's model routing.
         env = [f"--setenv={key}" for key in os.environ
@@ -90,43 +114,38 @@ def launch(db_path: Path, command: str) -> None:
         if result.returncode:
             # The service manager refused the start, so no worker uses this copy.
             shutil.rmtree(release)
-            raise CodexError(f"Cannot start independent Codex worker: {result.stderr.strip()}")
+            raise CodexError(f"Cannot start independent {kind.label}: {result.stderr.strip()}")
     elif sys.platform == "darwin":
         logs = db_path.parent / "logs"
         logs.mkdir(mode=0o700, exist_ok=True)
         # A separate launchd job survives kickstart/bootout of the web job.
         # A fresh label also lets a stopped worker be replaced without unloading
         # any other job. Each launch's plist stays beside its package snapshot.
-        label = "cockpit.codex." + release.name
+        label = f"cockpit.{kind.name}." + release.name
         plist = release / "worker.plist"
         with open(plist, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
             plistlib.dump({"Label": label, "ProgramArguments": args, "RunAtLoad": True,
                           "EnvironmentVariables": dict(os.environ),
-                          "StandardOutPath": str(logs / "codex-worker.log"),
-                          "StandardErrorPath": str(logs / "codex-worker.log")}, handle)
+                          "StandardOutPath": str(logs / f"{kind.name}-worker.log"),
+                          "StandardErrorPath": str(logs / f"{kind.name}-worker.log")}, handle)
         result = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)],
                                 capture_output=True, text=True, timeout=15, check=False)
         if result.returncode:
             # The service manager refused the start, so no worker uses this copy.
             shutil.rmtree(release)
-            raise CodexError(f"Cannot start independent Codex worker: {result.stderr.strip()}")
+            raise CodexError(f"Cannot start independent {kind.label}: {result.stderr.strip()}")
     else:
-        raise CodexError(f"Independent Codex worker is unsupported on {sys.platform}")
+        raise CodexError(f"Independent {kind.label} is unsupported on {sys.platform}")
 
 
-class WorkerClient:
-    """CodexAgent's web-facing methods, with no ownership of its subprocess."""
+class Worker:
+    """A connection to a worker of `kind`, started when none runs. Each call is one connection, never sent twice."""
+
+    kind: WorkerKind = CODEX
 
     def __init__(self, db_path: Path, command: str) -> None:
         self.db_path, self.command = db_path, command
         self._launch_lock = threading.Lock()
-
-    def owns(self, session_id: str) -> bool:
-        conn = db.connect(self.db_path)
-        try:
-            return conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone() is not None
-        finally:
-            conn.close()
 
     def _connect(self) -> socket.socket:
         """A connection to the running worker. With a timeout set, Python's connect on a Unix socket raises
@@ -137,7 +156,7 @@ class WorkerClient:
             connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             connection.settimeout(150)
             try:
-                connection.connect(str(socket_path(self.db_path)))
+                connection.connect(str(socket_path(self.db_path, self.kind)))
                 return connection
             except BlockingIOError:
                 connection.close()
@@ -153,7 +172,7 @@ class WorkerClient:
             return self._connect()
         except (FileNotFoundError, ConnectionRefusedError):
             pass
-        with self._launch_lock, (self.db_path.parent / "codex-launch.lock").open("a") as launch_lock:
+        with self._launch_lock, (self.db_path.parent / f"{self.kind.name}-launch.lock").open("a") as launch_lock:
             fcntl.flock(launch_lock, fcntl.LOCK_EX)
             connection = self._wait_for_predecessor()
             if connection is not None:
@@ -168,12 +187,12 @@ class WorkerClient:
                     time.sleep(0.05)
                 if error is not None and time.monotonic() >= retry_at:
                     error, retry_at = self._launch(), time.monotonic() + LAUNCH_RETRY
-            raise CodexError(f"Codex worker did not become ready: {error or 'check the worker log'}")
+            raise CodexError(f"{self.kind.label} did not become ready: {error or 'check the worker log'}")
 
     def _wait_for_predecessor(self) -> socket.socket | None:
         """Reuse a socket that comes up, or wait until its previous owner lets go before launching."""
         deadline = time.monotonic() + LOCK_WAIT
-        with (self.db_path.parent / "codex-worker.lock").open("a") as lock:
+        with (self.db_path.parent / f"{self.kind.name}-worker.lock").open("a") as lock:
             while True:
                 try:
                     return self._connect()
@@ -184,7 +203,7 @@ class WorkerClient:
                     return None
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise CodexError("The previous Codex worker did not release its connection in time")
+                        raise CodexError(f"The previous {self.kind.label} did not release its connection in time")
                     time.sleep(0.05)
 
     def _launch(self) -> Exception | None:
@@ -194,10 +213,13 @@ class WorkerClient:
             # Take a consistent snapshot, including when startup races a deploy.
             with config.deploy_lock(self.db_path.parent).open("a") as deploy_lock:
                 fcntl.flock(deploy_lock, fcntl.LOCK_EX)
-                launch(self.db_path, self.command)
+                self._start_worker()
         except (OSError, subprocess.SubprocessError, CodexError) as exc:
             return exc
         return None
+
+    def _start_worker(self) -> None:
+        launch(self.db_path, self.command)
 
     def _call(self, method: str, args: list):
         result = self._call_once(method, args)
@@ -212,7 +234,7 @@ class WorkerClient:
         try:
             connection = self._ready()
         except (OSError, CodexError) as exc:
-            raise CodexError(f"Codex worker unavailable; no request was sent: {exc}") from exc
+            raise CodexError(f"{self.kind.label} unavailable; no request was sent: {exc}") from exc
         with connection:
             try:
                 connection.sendall((json.dumps({"method": method, "args": args}) + "\n").encode())
@@ -222,8 +244,20 @@ class WorkerClient:
                     raise EOFError("worker closed the connection")
                 result = json.loads(line)
             except (OSError, EOFError, ValueError) as exc:
-                raise CodexError("Delivery uncertain: connection to Codex worker broke; check the thread before retrying") from exc
+                raise CodexError(f"Delivery uncertain: connection to {self.kind.label} broke; check the session before"
+                                 " retrying") from exc
         return result
+
+
+class WorkerClient(Worker):
+    """CodexAgent's web-facing methods, with no ownership of its subprocess."""
+
+    def owns(self, session_id: str) -> bool:
+        conn = db.connect(self.db_path)
+        try:
+            return conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone() is not None
+        finally:
+            conn.close()
 
     def sessions(self) -> list[Session]:
         return [Session(**row) for row in self._call("sessions", [])]
@@ -263,8 +297,9 @@ class WorkerServer(socketserver.ThreadingUnixStreamServer):
     # caps this at net.core.somaxconn.
     request_queue_size = 128
 
-    def __init__(self, path: Path, agent: CodexAgent, installed: Path) -> None:
-        self.path, self.agent, self.installed = path, agent, installed
+    def __init__(self, path: Path, agent: Any, installed: Path, kind: WorkerKind = CODEX) -> None:
+        """`agent` serves the calls: CodexAgent, or what another kind of worker runs, with its retire_if_idle."""
+        self.path, self.agent, self.installed, self.kind = path, agent, installed, kind
         self.own_stamp = code_stamp(Path(__file__).parent)
         self._open_calls = 0
         self._calls_changed = threading.Condition()
@@ -304,7 +339,7 @@ class WorkerServer(socketserver.ThreadingUnixStreamServer):
                 # No call opened or closed during the quiet wait, so none is open.
                 elif not self._calls_changed.wait(min(quiet, left)):
                     return
-        log.error("Codex worker exits with %d calls still open", self._open_calls)
+        log.error("%s exits with %d calls still open", self.kind.label, self._open_calls)
 
     def retire(self) -> None:
         """Take no more calls and exit. Removing the socket first sends every later call to a new worker; calls
@@ -313,7 +348,7 @@ class WorkerServer(socketserver.ThreadingUnixStreamServer):
             if self._retiring:
                 return
             self._retiring = True
-        log.info("Codex is idle and newer Cockpit code is installed; this worker exits for one on that code")
+        log.info("%s is idle and newer Cockpit code is installed; it exits for one on that code", self.kind.label)
         self.path.unlink(missing_ok=True)
 
         def stop() -> None:
@@ -332,14 +367,13 @@ class Handler(socketserver.StreamRequestHandler):
                 raise ValueError("invalid or oversized worker request")
             request = json.loads(line)
             method, args = request["method"], request["args"]
-            if method not in METHODS:
-                raise ValueError("unknown worker method")
-            if method == "start":
-                args[0] = Path(args[0])
-            elif method == "start_for_message":
-                args[1] = Path(args[1])
             assert isinstance(self.server, WorkerServer)
-            if method in NEW_WORK:
+            kind = self.server.kind
+            if method not in kind.methods:
+                raise ValueError("unknown worker method")
+            if method in kind.paths:
+                args[kind.paths[method]] = Path(args[kind.paths[method]])
+            if method in kind.new_work:
                 self.server.agent.retire_if_idle(self.server.outdated)
             result = getattr(self.server.agent, method)(*args)
             if isinstance(result, Session):
@@ -354,19 +388,39 @@ class Handler(socketserver.StreamRequestHandler):
             # Delivery records the failed message and alerts the sweeper.
             response = {"error": str(exc), "session_id": exc.session_id}
         except Exception as exc:
-            log.exception("Codex worker request failed")
+            log.exception("%s request failed", self.server.kind.label)
             response = {"error": str(exc), "session_id": getattr(exc, "session_id", None)}
         try:
             self.wfile.write((json.dumps(response) + "\n").encode())
         except OSError:
             # Execution and event handling continue when a web deploy drops the
             # caller. There is deliberately no retry or cancellation here.
-            log.warning("Codex worker caller disconnected after request execution; delivery may be uncertain")
+            log.warning("%s caller disconnected after request execution; delivery may be uncertain",
+                        self.server.kind.label)
 
 
 def serve(db_path: Path, command: str, installed: Path) -> None:
+    def recover() -> None:
+        # After log capture starts, so a refused increase reaches the warning history.
+        raise_open_files()
+        conn = db.connect(db_path)
+        try:
+            stopped = mark_interrupted(conn)
+        finally:
+            conn.close()
+        if stopped:
+            log.error("%d Codex turns lost their worker; check before continuing", stopped)
+
+    serve_worker(db_path, CODEX, installed, recover, lambda: CodexAgent(db_path, command),
+                 lambda agent: agent.rpc.close())
+
+
+def serve_worker(db_path: Path, kind: WorkerKind, installed: Path, recover: Callable[[], None],
+                 make_agent: Callable[[], Any], close: Callable[[Any], None]) -> None:
+    """Run a worker of `kind` until it retires or stops: only one at a time, once `recover` dealt with what the last
+    one left; `make_agent` makes what serves its calls, and `close` ends that when the worker stops."""
     db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (db_path.parent / "codex-worker.lock").open("a") as lock:
+    with (db_path.parent / f"{kind.name}-worker.lock").open("a") as lock:
         # A retiring worker holds the lock until it has exited; any other running worker keeps it.
         deadline = time.monotonic() + LOCK_WAIT
         while True:
@@ -377,42 +431,38 @@ def serve(db_path: Path, command: str, installed: Path) -> None:
                 if time.monotonic() >= deadline:
                     return
                 time.sleep(0.05)
-        _remove_other_copies(db_path)
+        _remove_other_copies(db_path, kind)
         conn = db.connect(db_path)
         try:
             db.migrate(conn)
             _, capture, _ = server_logs.install(db_path, db.now_iso())
-            # After log capture starts, so a refused increase reaches the warning history.
-            raise_open_files()
-            stopped = mark_interrupted(conn)
-            if stopped:
-                log.error("%d Codex turns lost their worker; check before continuing", stopped)
         finally:
             conn.close()
-        path = socket_path(db_path)
+        recover()
+        path = socket_path(db_path, kind)
         path.unlink(missing_ok=True)
-        agent = CodexAgent(db_path, command)
+        agent = make_agent()
         retired = False
         try:
-            with WorkerServer(path, agent, installed) as server:
+            with WorkerServer(path, agent, installed, kind) as server:
                 server.serve_forever(poll_interval=0.1)
                 if server._retiring:
-                    # Calls accepted in the last poll still get their answers before Codex closes.
+                    # Calls accepted in the last poll still get their answers before the agent closes.
                     server.wait_for_open_calls(0, timeout=60)
                     retired = True
         finally:
-            agent.rpc.close()
+            close(agent)
             if not retired:
                 # A retired worker removed its socket already; the path may now be its successor's.
                 path.unlink(missing_ok=True)
             capture.stop()
 
 
-def _remove_other_copies(db_path: Path) -> None:
+def _remove_other_copies(db_path: Path, kind: WorkerKind = CODEX) -> None:
     """With the worker lock held no other worker runs, so the code copies beside this worker's are unused once
     they are old enough not to belong to a worker still starting."""
     own = Path(__file__).resolve().parents[1]
-    releases = (db_path.parent / "codex-worker-code").resolve()
+    releases = (db_path.parent / f"{kind.name}-worker-code").resolve()
     if own.parent != releases:
         return
     for other in releases.iterdir():
@@ -421,7 +471,7 @@ def _remove_other_copies(db_path: Path) -> None:
                 if time.time() - other.stat().st_mtime > COPY_MIN_AGE:
                     shutil.rmtree(other)
             except OSError:
-                log.exception("Could not remove the unused Codex worker code copy %s", other)
+                log.exception("Could not remove the unused %s code copy %s", kind.label, other)
 
 
 def raise_open_files() -> None:

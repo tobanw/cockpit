@@ -460,7 +460,7 @@ def test_an_agent_that_ends_mid_turn_fails_the_turn(gemini: AcpAgent, tmp_path: 
     assert session.state == "failed" and "ended" in session.detail
 
 
-def test_a_server_restart_fails_the_turns_it_cut_off(db_path: Path) -> None:
+def test_a_worker_start_fails_the_turns_its_predecessor_cut_off(db_path: Path) -> None:
     conn = db.connect(db_path)
     try:
         for sid, provider, state in (("cut", "gemini", "working"), ("over", "gemini", "done"), ("grok", "grok", "working")):
@@ -471,7 +471,8 @@ def test_a_server_restart_fails_the_turns_it_cut_off(db_path: Path) -> None:
     agent = AcpAgent(db_path, "gemini")
     agent.mark_interrupted()
     states = {each.session_id: (each.state, each.detail) for each in agent.sessions()}
-    assert states == {"cut": ("failed", "Cockpit restarted during this turn; check before continuing"), "over": ("done", "")}
+    assert states == {"cut": ("failed", "Cockpit's Gemini and Grok worker stopped during this turn; check before"
+                                        " continuing"), "over": ("done", "")}
     assert AcpAgent(db_path, "grok").lookup("grok").state == "done"  # its own agent marks it
 
 
@@ -1073,7 +1074,7 @@ def test_each_antigravity_process_gets_its_own_temporary_folder(gemini: AcpAgent
     gemini._connections[("agy acp", str(first))].close()
     wait_until(lambda: not temps[0].exists())
     assert temps[1].is_dir()
-    gemini.mark_interrupted()  # a server start clears what a killed server left
+    gemini.mark_interrupted()  # a worker start clears what a killed worker left
     assert list((tmp_path / "agy-tmp").iterdir()) == []
 
 

@@ -52,8 +52,8 @@ IDLE_LISTED_SECONDS = 60 * 60
 # sends. The tool input goes whole, since Allow lets the whole call run. The transcript tail covers the
 # turn that made the call.
 ASK_POLL_SECONDS = 2.0
-# How long a permission hook keeps sending a request Cockpit refused the connection for: a deploy restarts
-# cockpit.service, which can leave its port closed for up to a minute.
+# How long a command keeps sending a request Cockpit refused the connection for: a deploy restarts cockpit.service,
+# which can leave its port closed for up to a minute while it lets deliveries under way finish.
 RESTART_WAIT_SECONDS = 120
 RESTART_POLL_SECONDS = 2.0
 # The report hook's timeout in the session's settings is 10 s, so it keeps sending for a shorter time.
@@ -215,11 +215,32 @@ waits as ready next, and the response's step.queued_at is null. The strongest re
 step by score takes the next free place."""
 
 
-def call(method: str, path: str, body: Any, agent: str | None) -> Any:
-    """A JSON request to the server (no body when `body` is None); returns the decoded response."""
+def call(method: str, path: str, body: Any, agent: str | None, wait_seconds: float | None = None) -> Any:
+    """A JSON request to the server (no body when `body` is None); returns the decoded response. It is sent again
+    while Cockpit refuses the connection, for up to `wait_seconds` (_retrying)."""
     data = None if body is None else (json.dumps(body).encode(), "application/json")
-    content, _ = fetch(method, path, data, agent)
+    content, _ = _retrying(method, path, data, agent, wait_seconds)
     return json.loads(content)
+
+
+def _retrying(method: str, path: str, data: tuple[bytes, str] | None, agent: str | None,
+              wait_seconds: float | None = None) -> tuple[bytes, str]:
+    """`fetch`, sent again while Cockpit refuses the connection, as while a deploy restarts it, for up to
+    `wait_seconds` (RESTART_WAIT_SECONDS when None), so a session's command waits through the restart (SPEC SESSION-15). A
+    refused connection reached nothing, so nothing runs twice; any other failure is raised at once."""
+    wait = RESTART_WAIT_SECONDS if wait_seconds is None else wait_seconds
+    deadline = time.monotonic() + wait
+    waiting = False
+    while True:
+        try:
+            return fetch(method, path, data, agent)
+        except CockpitUnreachable as exc:
+            if time.monotonic() >= deadline:
+                raise
+            if not waiting:
+                print(f"cockpit: trying again for up to {wait:.0f} s; {exc}", file=sys.stderr)
+            waiting = True
+            time.sleep(RESTART_POLL_SECONDS)
 
 
 def fetch(method: str, path: str, data: tuple[bytes, str] | None, agent: str | None) -> tuple[bytes, str]:
@@ -935,7 +956,7 @@ def spec_command(args: argparse.Namespace) -> str:
 
 def image_command(args: argparse.Namespace) -> str:
     if args.action == "get":
-        content, content_type = fetch("GET", f"/api/item-images/{args.image_id}", None, None)
+        content, content_type = _retrying("GET", f"/api/item-images/{args.image_id}", None, None)
         args.out.write_bytes(content)
         return f"wrote image {args.image_id} ({content_type}, {len(content)} bytes) to {args.out}"
     if args.action == "remove":
@@ -952,13 +973,13 @@ def image_command(args: argparse.Namespace) -> str:
         int(args.item) if args.item.isdigit()
         else call("GET", "/api/items?" + urllib.parse.urlencode({"key": args.item}), None, None)["id"]
     )
-    response, _ = fetch("POST", f"/api/items/{item_id}/images", (content, content_type), args.agent)
+    response, _ = _retrying("POST", f"/api/items/{item_id}/images", (content, content_type), args.agent)
     return str(json.loads(response)["id"])
 
 
 def page_command(args: argparse.Namespace) -> str:
     if args.action == "get":
-        content, _ = fetch("GET", f"/pages/{args.page_id}", None, None)
+        content, _ = _retrying("GET", f"/pages/{args.page_id}", None, None)
         args.out.write_bytes(content)
         return f"wrote page {args.page_id} ({len(content)} bytes) to {args.out}"
     if args.action == "choices":
@@ -1075,24 +1096,8 @@ def _hook_report(kind: str, payload: Any, tool_use_id: str) -> dict[str, Any] | 
 # answer wins: an answer on Cockpit is printed as the hook's decision, which
 # closes the dialog; an answer in the session appears in the transcript as the
 # call's result, which ends the wait. A failure exits 1, which Claude Code shows
-# as a hook error and otherwise ignores.
-def _hook_call(method: str, path: str, body: Any, agent: str | None, wait_seconds: float) -> Any:
-    """`call`, sent again while Cockpit refuses the connection, for up to `wait_seconds`: a hook that fails on a
-    restart leaves its dialog to the session's terminal, which Cockpit cannot answer, or its denied call off Cockpit."""
-    deadline = time.monotonic() + wait_seconds
-    waiting = False
-    while True:
-        try:
-            return call(method, path, body, agent)
-        except CockpitUnreachable as exc:
-            if time.monotonic() >= deadline:
-                raise
-            if not waiting:
-                print(f"cockpit: trying again for up to {wait_seconds:.0f} s; {exc}", file=sys.stderr)
-            waiting = True
-            time.sleep(RESTART_POLL_SECONDS)
-
-
+# as a hook error and otherwise ignores. Their calls wait through a restart (call), the
+# report hook's for less than its 10 s timeout.
 def _hook_decision(decision: dict[str, str]) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}})
 
@@ -1117,7 +1122,7 @@ def permission_report(payload: Any, agent: str) -> None:
     tool_use_id = payload.get("tool_use_id", "") if isinstance(payload, dict) else ""
     body = _hook_report("denied", payload, tool_use_id)
     if body is not None:
-        _hook_call("POST", "/api/permissions/requests", body, agent, REPORT_RESTART_WAIT_SECONDS)
+        call("POST", "/api/permissions/requests", body, agent, REPORT_RESTART_WAIT_SECONDS)
 
 
 def permission_ask(payload: Any, agent: str) -> str | None:
@@ -1143,7 +1148,7 @@ def permission_ask(payload: Any, agent: str) -> str | None:
     older = set()
     if transcript.is_file():
         older = {tool_use_id for tool_use_id, done in matching_calls(transcript, *tool)[0].items() if done}
-    reported = _hook_call("POST", "/api/permissions/requests", body, agent, RESTART_WAIT_SECONDS)
+    reported = call("POST", "/api/permissions/requests", body, agent, RESTART_WAIT_SECONDS)
     # Cockpit answers some dialogs as it records them (permissions.report): it allows entering a worktree of the
     # user's checkouts, and denies a call the session should split, with advice for the session.
     if reported["state"] == "allowed":
@@ -1164,7 +1169,7 @@ def permission_ask(payload: Any, agent: str) -> str | None:
             if fresh:
                 tool_use_id, answered = fresh[-1]
         if answered:
-            _hook_call("POST", f"{path}/settle", {"state": "answered"}, agent, RESTART_WAIT_SECONDS)
+            call("POST", f"{path}/settle", {"state": "answered"}, agent, RESTART_WAIT_SECONDS)
             return None
         try:
             state = call("GET", path, None, None)["state"]
@@ -1179,7 +1184,7 @@ def permission_ask(payload: Any, agent: str) -> str | None:
             return _user_answer(state)
     # The user's answer may land between the last look and the end of the wait; after it, the user's answer restarts
     # the session instead (SPEC PERM-8).
-    settled = _hook_call("POST", f"{path}/settle", {"state": "expired"}, agent, RESTART_WAIT_SECONDS)["state"]
+    settled = call("POST", f"{path}/settle", {"state": "expired"}, agent, RESTART_WAIT_SECONDS)["state"]
     return _user_answer(settled)
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -199,6 +200,68 @@ def route_cli_to(world: World, monkeypatch) -> None:
         return response.content, response.headers.get("content-type", "")
 
     monkeypatch.setattr(cli, "fetch", fetch)
+
+
+def refused_first(monkeypatch, times: int) -> list[str]:
+    """The CLI's requests refused `times` times, as while a deploy restarts Cockpit, then sent on."""
+    real_fetch, refused = cli.fetch, []
+
+    def restarting(method: str, path: str, data, name):
+        if len(refused) < times:
+            refused.append(path)
+            raise cli.CockpitUnreachable("Cockpit is not reachable: Connection refused.")
+        return real_fetch(method, path, data, name)
+
+    monkeypatch.setattr(cli, "fetch", restarting)
+    return refused
+
+
+def test_every_command_sends_again_through_a_restart(world: World, monkeypatch, capsys) -> None:
+    """A refused connection reached nothing, so a session's command sends it again while Cockpit restarts, as a deploy
+    restarts it, rather than failing (SPEC SESSION-15)."""
+    route_cli_to(world, monkeypatch)
+    refused = refused_first(monkeypatch, 3)
+    pauses: list[float] = []
+    monkeypatch.setattr(cli.time, "sleep", pauses.append)
+    out = Path(world.db_path).parent / "spec.md"
+    assert cli.main(["spec", "get", "--out", str(out)]) == 0
+    assert len(refused) == 3 and pauses == [cli.RESTART_POLL_SECONDS] * 3
+    assert "trying again for up to 120 s" in capsys.readouterr().err
+    assert out.read_text().startswith("#")
+
+
+def test_a_command_fails_once_cockpit_stays_down(world: World, monkeypatch, capsys) -> None:
+    route_cli_to(world, monkeypatch)
+    refused = refused_first(monkeypatch, 1000)
+    clock = [0.0]
+    monkeypatch.setattr(cli, "time", SimpleNamespace(monotonic=lambda: clock[0],
+                                                     sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)))
+    assert cli.main(["spec", "get", "--out", str(Path(world.db_path).parent / "spec.md")]) == 1
+    assert len(refused) == cli.RESTART_WAIT_SECONDS / cli.RESTART_POLL_SECONDS + 1
+    assert "Connection refused" in capsys.readouterr().err
+
+
+def test_the_server_tells_a_deploy_its_sessions_outlive_its_restart(world: World, monkeypatch) -> None:
+    """What a deploy's restart check reads (local._wait_for_idle): no session keeps it waiting (SPEC SESSION-15)."""
+    from cockpit.app import create_app
+    from cockpit.codex_agent import ProviderSessions
+    from cockpit.views import read as read_view
+
+    # The server's own listing (server.py), which the test world's stands in for.
+    app = create_app(world.settings, world.deliverer, ProviderSessions(None, None), world.spend_index,
+                     world.codex_index, [], read_view)
+    state = TestClient(app, base_url=ORIGIN).get("/api/state?background=1&fresh_sessions=1",
+                                                 headers=world.agent("deploy")).json()
+    assert state["sessions_outlive_restart"] is True
+    assert state["sessions"] == [] and state["listing_failed"] is False
+
+
+def test_a_call_told_not_to_wait_fails_at_once(world: World, monkeypatch) -> None:
+    route_cli_to(world, monkeypatch)
+    refused = refused_first(monkeypatch, 1)
+    with pytest.raises(cli.CockpitUnreachable):
+        cli.call("GET", "/api/state", None, None, 0)
+    assert len(refused) == 1
 
 
 def test_feedback_mark_read_by_ids_leaves_the_rest_unread(world: World, monkeypatch, capsys) -> None:

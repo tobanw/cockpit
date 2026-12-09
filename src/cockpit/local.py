@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import IO
 from xml.parsers.expat import ExpatError
 
-from cockpit import auth, cli, config, parts, sessions
+from cockpit import auth, cli, config, db, page_errors, parts, sessions
 
 LABEL = "cockpit.server" + (f".{config.INSTANCE}" if config.INSTANCE else "")
 # The setup's `attach`: a named instance's `cockpit attach` has to reach that instance.
@@ -121,6 +121,7 @@ def service(action: str) -> str:
 # Two idle observations span the server's Claude listing cache. The first request
 # can start a refresh while returning the previous listing.
 RESTART_POLL_SECONDS = sessions.CACHE_SECONDS + 1
+# How long a deploy waits to restart an earlier server before it tells the sweeper; it keeps waiting after that.
 RESTART_WAIT_SECONDS = 3600
 RESTART_SCRIPT = ('if launchctl print "$1" >/dev/null 2>&1; then exec launchctl kickstart -k "$1";'
                   ' else exec launchctl bootstrap "$2" "$3"; fi')
@@ -182,6 +183,8 @@ def _service_stopped(check: list[str]) -> bool:
 
 
 def _restart_blockers(state: dict) -> int:
+    """The sessions an earlier server's restart would cut off. A server whose state says its sessions outlive its
+    restart has none (_wait_for_idle)."""
     # An earlier server returns its full state and only exposes listing failures in warnings.
     if state.get("listing_failed") or any(warning.startswith("Listing the ") for warning in state["warnings"]):
         raise ValueError("a Claude account listing failed")
@@ -195,14 +198,23 @@ def _restart_blockers(state: dict) -> int:
 
 
 def _wait_for_idle(check: list[str], *, after_install: bool = False) -> None:
-    """Poll the running service. Unreadable state never means idle."""
-    deadline = time.monotonic() + RESTART_WAIT_SECONDS
+    """Poll the running service until a restart cuts nothing off. Unreadable state never means idle.
+
+    A server whose sessions all outlive its restart says so (`sessions_outlive_restart`): Codex, Gemini and Grok turns
+    run in workers of their own, Claude's in Claude Code, every cockpit command sends again through the restart, and
+    the server lets deliveries under way finish as it stops (SPEC SESSION-15). It restarts at once. An earlier server is
+    waited for until its sessions are idle. The wait never gives up, so no deploy is dropped; past RESTART_WAIT_SECONDS
+    it tells the sweeper once (_report_waiting)."""
+    began = time.monotonic()
     previous = ""
-    idle = False
-    while time.monotonic() < deadline:
+    idle = reported = False
+    while True:
         try:
             try:
-                state = cli.call("GET", "/api/state?background=1&fresh_sessions=1", None, "deploy")
+                # Not sent again while refused: a stopped service is checked for below.
+                state = cli.call("GET", "/api/state?background=1&fresh_sessions=1", None, "deploy", 0)
+                if state.get("sessions_outlive_restart"):
+                    return
                 active = _restart_blockers(state)
             except cli.CockpitUnreachable:
                 if _service_stopped(check):
@@ -220,24 +232,36 @@ def _wait_for_idle(check: list[str], *, after_install: bool = False) -> None:
         if note != previous:
             print(note, flush=True)
             previous = note
+        if not reported and time.monotonic() - began >= RESTART_WAIT_SECONDS:
+            reported = True
+            try:
+                _report_waiting(note)
+            except Exception as exc:  # noqa: BLE001 - the deploy keeps waiting whatever the report meets
+                print(f"Could not tell the sweeper the deploy is waiting: {exc}", flush=True)
         time.sleep(RESTART_POLL_SECONDS)
-    raise TimeoutError("Cockpit could not confirm idle sessions within one hour. Run cockpit deploy again when idle.")
+
+
+def _report_waiting(note: str) -> None:
+    """Tell the sweeper a deploy has waited RESTART_WAIT_SECONDS to restart Cockpit, as an error of the server's in the
+    page errors (SPEC TRACK-12), so the deploy is not left waiting unseen."""
+    conn = db.connect(config.DB_PATH)
+    try:
+        page_errors.record(conn, "server", "deploy",
+                           f"A deploy has waited {RESTART_WAIT_SECONDS // 60} minutes to restart Cockpit and keeps"
+                           f" waiting: {note} Its build installs and Cockpit restarts once nothing is cut off; see"
+                           " logs/deploy.log.", "", 1, db.now_iso(), False)
+    finally:
+        conn.close()
 
 
 def restart_when_idle(check: list[str], command: list[str], install: list[str], folder: str) -> None:
-    """Finish the staged deploy after active sessions have finished."""
+    """Finish the staged deploy once a restart cuts nothing off (_wait_for_idle)."""
     try:
         _wait_for_idle(check)
         print("Installing the staged Cockpit build.", flush=True)
         _run(install, "installing the staged Cockpit build")
         # A session may have begun work during installation.
-        try:
-            _wait_for_idle(check, after_install=True)
-        except TimeoutError as exc:
-            raise TimeoutError(
-                "The new build is installed, but Cockpit could not confirm idle sessions for restart within one hour."
-                " The current server is still running. Run cockpit deploy again when idle."
-            ) from exc
+        _wait_for_idle(check, after_install=True)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     print("Restarting Cockpit.", flush=True)
@@ -373,7 +397,8 @@ def _deploy(lock: IO) -> str:
                      "import json, runpy, sys; runpy.run_path(sys.argv[1])['restart_when_idle'](*json.loads(sys.argv[2]))",
                      str(controller), json.dumps([check, command, install, str(folder)])], lock)
             detached = True
-            restart = "Cockpit will install and restart after active sessions go idle. Open pages then offer Reload."
+            restart = ("Cockpit will install and restart once a restart cuts no session off, at once when the running"
+                       " Cockpit says its sessions outlive it. Open pages then offer Reload.")
             return " ".join([f"Prepared {branch} at {commit[:12]}.", restart, *notes])
         _run(install, f"installing {branch} into {python.parent.parent}")
         return " ".join([f"Deployed {branch} at {commit[:12]}.", "Restart cockpit-server after active sessions go idle.", *notes])

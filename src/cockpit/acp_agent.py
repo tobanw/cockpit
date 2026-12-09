@@ -12,9 +12,10 @@ output. `session/request_permission` asks before a tool runs, which reaches the 
 Codex one (CodexAgent.requests), showing the command, paths and diffs the request names. The agents reuse their CLI's
 own login and settings (agent_env), and ask before the tool calls those settings leave to the user.
 
-The processes are the web server's children, unlike Codex threads, which an independent worker keeps through web
-restarts: a restart ends their turns (mark_interrupted fails them), and the session's next message loads it again with
-`session/load` where the agent offers it.
+The processes are the children of a worker of their own (acp_worker.py), as Codex's app-server is its worker's, so a web
+restart, such as a deploy's, ends none of their turns. The web server reaches the sessions through that worker's clients.
+When the worker itself stops, its agents end with it: the next worker fails the turns they were running
+(mark_interrupted), and a session's next message loads it again with `session/load` where the agent offers it.
 """
 
 from __future__ import annotations
@@ -63,6 +64,8 @@ PERMISSION_METHOD = "session/request_permission"
 # page as QUESTION_METHOD, the method of a Codex question, so the card shows the question and its answers.
 QUESTION_PREFIX = "interaction_"
 QUESTION_METHOD = "item/tool/requestUserInput"
+# What the user reads of the worker the agents run in (acp_worker.py).
+WORKER_LABEL = " and ".join(config.PROVIDER_NAMES[provider] for provider in config.ACP_PROVIDERS) + " worker"
 # The JSON-RPC error code ACP answers with when the agent is not signed in.
 AUTH_REQUIRED = -32000
 # Antigravity can go on after a turn ended, when a task it left running finishes: those updates make a late turn of
@@ -553,7 +556,7 @@ class AcpAgent:
         return self.db_path.parent / "agy-tmp"
 
     def mark_interrupted(self) -> None:
-        """At server start, fail the turns the previous server's agents were running: they ended with it. Their
+        """At a worker's start, fail the turns the previous worker's agents were running: they ended with it. Their
         temporary folders go too."""
         if self.provider == "gemini" and self._temp_root().is_dir():
             for each in self._temp_root().iterdir():
@@ -562,9 +565,22 @@ class AcpAgent:
         try:
             conn.execute("UPDATE acp_sessions SET state = 'failed', detail = ?, updated_at = ?"
                          " WHERE provider = ? AND state = 'working'",
-                         ("Cockpit restarted during this turn; check before continuing", db.now_iso_ms(), self.provider))
+                         (f"Cockpit's {WORKER_LABEL} stopped during this turn; check before continuing", db.now_iso_ms(),
+                          self.provider))
         finally:
             conn.close()
+
+    def idle(self) -> bool:
+        """Whether no turn runs and no request, load or stop is open, so the worker may exit for newer code."""
+        with self._lock:
+            return not (self._active or self._pending or self._loading or self._stopping)
+
+    def close(self) -> None:
+        """End every agent process, as the worker stops. A turn still running fails as its agent ends (_lose)."""
+        with self._starting, self._lock:
+            connections, self._connections = list(self._connections.values()), {}
+        for connection in connections:
+            connection.close()
 
     def sessions(self) -> list[Session]:
         conn = self._db()

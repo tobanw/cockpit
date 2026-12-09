@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import app, cli, config, local, parts
+from cockpit import app, cli, config, db, local, parts
 from cockpit.app import create_app
 from cockpit.views import read as read_view
 from tests.test_setup import write_setup
@@ -381,7 +381,7 @@ def test_deploy_on_linux_restarts_the_systemd_service_apart(tmp_path, monkeypatc
         said = local.deploy()
     finally:
         config.setup.cache_clear()
-    assert "install and restart after active sessions go idle" in said and "Reload" in said
+    assert "install and restart once a restart cuts no session off" in said and "Reload" in said
     assert calls[-1][0] == "restart"
     assert json.loads(calls[-1][1][-1])[:2] == [
         ["systemctl", "--user", "is-active", local.SYSTEMD_UNIT],
@@ -464,6 +464,63 @@ def test_deploy_rechecks_idle_with_the_running_servers_listing_contract(monkeypa
     monkeypatch.setattr(local.time, "sleep", polls.append)
     local._wait_for_idle(["check"], after_install=True)
     assert polls == ([] if fresh else [local.RESTART_POLL_SECONDS])
+
+
+def test_a_server_whose_sessions_outlive_its_restart_restarts_at_once(monkeypatch):
+    """Codex, Gemini and Grok turns run in workers and Claude's in Claude Code, and every cockpit command sends again
+    through the restart, so a server that says so is restarted while its sessions work (SPEC SESSION-15)."""
+    busy = {"provider": "claude", "id": "job", "alive": True, "job_state": "working", "busy_with": ["a monitor"]}
+    gemini = {"provider": "gemini", "id": "g", "alive": True, "job_state": "working", "busy_with": ["a turn"]}
+    state = {"warnings": [], "listing_failed": False, "sessions": [busy, gemini], "sessions_outlive_restart": True}
+    polls = []
+    monkeypatch.setattr(local.cli, "call", lambda *_: state)
+    monkeypatch.setattr(local, "time", SimpleNamespace(monotonic=lambda: len(polls) * 1000.0, sleep=polls.append))
+    local._wait_for_idle(["check"])
+    local._wait_for_idle(["check"], after_install=True)
+    assert polls == []
+
+
+def test_the_deploy_asks_the_server_without_waiting_through_its_restart(monkeypatch):
+    asked = []
+    monkeypatch.setattr(local.cli, "call", lambda *args: asked.append(args) or {
+        "warnings": [], "sessions": [], "sessions_outlive_restart": True})
+    local._wait_for_idle(["check"])
+    assert asked == [("GET", "/api/state?background=1&fresh_sessions=1", None, "deploy", 0)]
+
+
+def test_a_long_wait_never_gives_up_and_reports_once(monkeypatch):
+    """An earlier server's busy sessions can hold a deploy for hours. It keeps waiting rather than dropping the build,
+    and after RESTART_WAIT_SECONDS tells the sweeper once, through the page errors."""
+    busy = {"warnings": [], "sessions": [
+        {"provider": "claude", "id": "job", "alive": True, "job_state": "working", "busy_with": ["a monitor"]}]}
+    idle = {"warnings": [], "sessions": []}
+    clock = [0.0]
+    readings = iter([busy] * 400 + [idle, idle])
+    reports = []
+    monkeypatch.setattr(local.cli, "call", lambda *_: next(readings))
+    monkeypatch.setattr(local, "time", SimpleNamespace(monotonic=lambda: clock[0],
+                                                       sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)))
+    monkeypatch.setattr(local, "_report_waiting", reports.append)
+    local._wait_for_idle(["check"])
+    assert clock[0] > local.RESTART_WAIT_SECONDS
+    assert reports == ["Waiting for 1 active session(s) before restarting."]
+
+
+def test_a_waiting_deploy_reaches_the_sweeper_as_a_server_error(tmp_path, monkeypatch):
+    path = tmp_path / "cockpit.db"
+    conn = db.connect(path)
+    db.migrate(conn)
+    conn.close()
+    monkeypatch.setattr(config, "DB_PATH", path)
+    local._report_waiting("Waiting for 1 active session(s) before restarting.")
+    local._report_waiting("Waiting for 1 active session(s) before restarting.")
+    conn = db.connect(path)
+    try:
+        [error] = conn.execute("SELECT page, place, message, count FROM page_errors").fetchall()
+    finally:
+        conn.close()
+    assert (error["page"], error["place"], error["count"]) == ("server", "deploy", 2)
+    assert "keeps waiting" in error["message"] and "Waiting for 1 active session(s)" in error["message"]
 
 
 def test_deploy_finds_older_launch_agent_for_same_instance(tmp_path, monkeypatch):
