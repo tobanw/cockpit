@@ -2265,12 +2265,14 @@ def create_app(
         if request.state.me == "user" and "background" not in request.query_params:
             sweeper.user_seen(conn, now)
         if "fresh_sessions" in request.query_params and isinstance(session_cache, ProviderSessions):
+            # A deploy's restart check (SPEC SESSION-15). Every session here outlives this server's restart, which a
+            # deploy reads as leave to restart at once; the listing serves a deploy of earlier code, which waits for it.
             listing = session_cache.restart_listing()
             return {"sessions": [
                 {"id": session.id, "provider": session.provider, "alive": session.alive,
                  "job_state": session.job_state, "busy_with": session.busy_with}
                 for session in listing.sessions
-            ], "listing_failed": bool(listing.failed), "warnings": []}
+            ], "listing_failed": bool(listing.failed), "warnings": [], "sessions_outlive_restart": True}
         listing = session_cache.snapshot(wait=False)
         checkpoint("listing")
         sessions = listing.sessions

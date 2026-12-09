@@ -749,16 +749,12 @@ class ProviderSessions:
         return Listing(claude.sessions + codex, claude.warnings, claude.account_problems, claude.failed)
 
     def restart_listing(self) -> Listing:
-        """Refresh the sessions a web-service restart can interrupt."""
-        from cockpit.acp_agent import Agents
-
+        """Refresh the Claude sessions, for a deploy that restarts an earlier Cockpit. Codex, Gemini and Grok turns
+        run in workers that outlive a web-service restart, so none of their sessions is listed."""
         if self.claude is None:
-            claude = Listing([], [], [], frozenset())
-        else:
-            self.claude.invalidate()
-            claude = self.claude.snapshot(wait=True)
-        acp = [session for agent in self.codex.acp.values() for session in agent.sessions()] if isinstance(self.codex, Agents) else []
-        return Listing(claude.sessions + acp, claude.warnings, claude.account_problems, claude.failed)
+            return Listing([], [], [], frozenset())
+        self.claude.invalidate()
+        return self.claude.snapshot(wait=True)
 
     def _codex(self, keep_last: bool) -> list[Session]:
         if self.codex is None:

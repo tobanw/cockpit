@@ -995,10 +995,10 @@ def test_ask_takes_an_answer_that_lands_as_the_wait_ends(world: World, waiting_h
     monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
     real_call = cli.call
 
-    def user_answers_first(method, path, body, agent):
+    def user_answers_first(method, path, body, agent, *wait):
         if path.endswith("/settle"):
             answer(world, int(path.split("/")[-2]), "allow", {"rule": None, "list": None})
-        return real_call(method, path, body, agent)
+        return real_call(method, path, body, agent, *wait)
 
     monkeypatch.setattr(cli, "call", user_answers_first)
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0

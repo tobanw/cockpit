@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from cockpit import (
     accounts,
     acp_agent,
+    acp_worker,
     activity,
     auth,
     briefing,
@@ -711,10 +712,11 @@ def check_tools_forever() -> None:
 
 
 def session_agents(providers: tuple[str, ...], codex_client: codex_worker.WorkerClient | None) -> tuple[
-        acp_agent.Agents | codex_worker.WorkerClient | None, dict[str, acp_agent.AcpAgent]]:
-    """What delivery runs Codex and the ACP agents (SPEC SESSION-30) through, and the ACP agents: one for each ACP
-    provider setup lists. With none, delivery gets the Codex client alone, as without them."""
-    acp = {provider: acp_agent.AcpAgent(config.DB_PATH, provider)
+        acp_agent.Agents | codex_worker.WorkerClient | None, dict[str, acp_worker.AcpClient]]:
+    """What delivery runs Codex and the ACP agents (SPEC SESSION-30) through, and the ACP agents' clients: one for each
+    ACP provider setup lists, run in their worker (acp_worker.py) so a restart of this server ends none of their turns.
+    With none, delivery gets the Codex client alone, as without them."""
+    acp = {provider: acp_worker.AcpClient(config.DB_PATH, provider)
            for provider in config.ACP_PROVIDERS if provider in providers}
     return (acp_agent.Agents(codex_client, acp) if acp else codex_client), acp
 
@@ -820,7 +822,7 @@ def main() -> None:
         default_provider=setup.default_provider,
     )
     codex_client = codex_worker.WorkerClient(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
-    agent, acp = session_agents(setup.providers, codex_client)
+    agent, _ = session_agents(setup.providers, codex_client)
     claude_cache = sessions.SessionCache(
         config.ACCOUNTS, lambda: moves.moved(config.DB_PATH), lambda: removals.listed(config.DB_PATH)
     ) if "claude" in setup.providers else None
@@ -850,8 +852,6 @@ def main() -> None:
     capture, capture_writer, capture_db = server_logs.install(config.DB_PATH, started_at)
     view_pool = views.Pool(config.SETUP_PATH, parts.PACKAGE, sessions.PROJECTS_DIR)
     app = create_app(settings, deliverer, session_cache, spend_index, codex_index, parts.installed(), view_pool.read)
-    for each in acp.values():
-        each.mark_interrupted()
     usage_worker = spend_worker.start(spend_index)
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
