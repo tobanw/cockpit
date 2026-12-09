@@ -83,11 +83,22 @@ def _readable_content(content: Any) -> str:
     return "```json\n" + json.dumps(content, ensure_ascii=False, indent=2) + "\n```"
 
 
+def _transcript_paths(session: Session) -> list[Path]:
+    """Where the session's agent keeps its conversation, one JSON record per line."""
+    if session.provider == "codex":
+        return [path for home in config.CODEX_HOMES for folder_name in ("sessions", "archived_sessions")
+                for path in (home / folder_name).glob(f"**/*{session.session_id}.jsonl")]
+    if session.provider == "gemini":
+        path = config.GEMINI_BRAIN / session.session_id / ".system_generated" / "logs" / "transcript_full.jsonl"
+        return [path] if path.is_file() else []
+    if session.provider == "grok":
+        return list(config.GROK_SESSIONS.glob(f"*/{session.session_id}/chat_history.jsonl"))
+    return list(sessions.PROJECTS_DIR.glob(f"*/{session.session_id}.jsonl"))
+
+
 def _transcript(session: Session, folder: Path) -> tuple[Path, list[str], list[str]]:
-    provider = "Codex" if session.provider == "codex" else "Claude"
-    paths = ([path for home in config.CODEX_HOMES for folder_name in ("sessions", "archived_sessions")
-              for path in (home / folder_name).glob(f"**/*{session.session_id}.jsonl")]
-             if session.provider == "codex" else list(sessions.PROJECTS_DIR.glob(f"*/{session.session_id}.jsonl")))
+    provider = config.PROVIDER_NAMES[session.provider]
+    paths = _transcript_paths(session)
     if not paths:
         raise store.Conflict(f"The {provider} transcript is missing; Cockpit kept the task with {provider}.")
     path = max(paths, key=lambda candidate: candidate.stat().st_mtime)
@@ -131,6 +142,10 @@ def _turn(provider: str, entry: Any) -> tuple[str, str] | None:
     no words of the user."""
     if not isinstance(entry, dict):
         return None
+    if provider == "gemini":
+        return _gemini_turn(entry)
+    if provider == "grok":
+        return _grok_turn(entry)
     if provider != "codex":
         # Claude Code marks the user rows it writes itself with rowSource, and every prompt it was given with
         # promptSource. A slash command and its output have the first and not the second in 2.1.331, and neither
@@ -170,6 +185,38 @@ def _turn(provider: str, entry: Any) -> tuple[str, str] | None:
     if role == "assistant" and payload.get("phase") == "commentary" and text.strip():
         text = CODEX_PROGRESS_NOTE + text
     return (role, text) if text.strip() or role == "user" else None
+
+
+def _asked(text: str, tag: str) -> tuple[str, str] | None:
+    """A Gemini or Grok prompt: the words inside the tool's `tag`, without what the tool adds around them and without
+    Cockpit's note for the agent."""
+    start, end = text.find(f"<{tag}>"), text.rfind(f"</{tag}>")
+    if start < 0 or end < start:
+        return None
+    words = text[start + len(tag) + 2:end].split(CONTROL_PLANE)[0].strip()
+    return ("user", words) if words else None
+
+
+def _gemini_turn(entry: dict[str, Any]) -> tuple[str, str] | None:
+    """`_turn` for a record of Antigravity's: its tool results are GENERIC records, which are neither."""
+    content = entry.get("content")
+    if not isinstance(content, str):
+        return None
+    if entry.get("type") == "PLANNER_RESPONSE":
+        return ("assistant", content) if content.strip() else None
+    return _asked(content, "USER_REQUEST") if entry.get("type") == "USER_INPUT" else None
+
+
+def _grok_turn(entry: dict[str, Any]) -> tuple[str, str] | None:
+    """`_turn` for a record of Grok's. It also adds user records of its own (its note on the machine and its system
+    reminders), which hold no <user_query>."""
+    content = entry.get("content")
+    if entry.get("type") == "assistant":
+        return ("assistant", content) if isinstance(content, str) and content.strip() else None
+    if entry.get("type") != "user" or "synthetic_reason" in entry or not isinstance(content, list):
+        return None
+    return _asked("\n".join(block["text"] for block in content
+                            if isinstance(block, dict) and isinstance(block.get("text"), str)), "user_query")
 
 
 def _conversation(provider: str, entries: list[Any]) -> tuple[list[str], list[str]]:
@@ -219,8 +266,9 @@ def prepare(conn: sqlite3.Connection, session: Session, item_id: int, db_path: P
     with open(context_path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as handle:
         os.chmod(context_path, 0o600)
         json.dump(context, handle, ensure_ascii=False, indent=2)
-    source_name = "Codex" if session.provider == "codex" else "Claude"
-    target_name = "Claude" if draft is not None and draft["provider"] == "claude" else "Codex"
+    source_name = config.PROVIDER_NAMES[session.provider]
+    # Without a draft this is Hand to Codex.
+    target_name = config.PROVIDER_NAMES[draft["provider"] if draft is not None else "codex"]
     text = (
         f"{user_name()} handed you the unfinished work of {source_name} session {session.session_id}."
         f" Continue the existing work from its latest state. The {source_name} writer has stopped; its"

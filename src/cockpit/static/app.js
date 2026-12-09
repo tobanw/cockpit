@@ -4370,7 +4370,7 @@ function modelLabel(state, id) {
 
 function sessionModelLabel(state, session) {
   if (session.model) return modelLabel(state, session.model);
-  return `${session.provider === "codex" ? "Codex" : "Claude"} (model unknown)`;
+  return `${providerName(session.provider)} (model unknown)`;
 }
 
 // A session's name as a span, led by the session's mark (UI-25): its dot, in the colour of its state.
@@ -5122,9 +5122,12 @@ function turnCapacity(state, picks, session) {
   return capacity;
 }
 
-// The agents a session's next turn can move between.
-const HANDOVER_PROVIDERS = ["claude", "codex"];
+// The agent the session runs on now.
+function sessionAgent(session) {
+  return session.settings?.provider || session.provider || "claude";
+}
 
+// A session's next turn can go to any agent Cockpit offers (SPEC SESSION-27).
 function turnOptions(key, currentSession, changed) {
   const holder = h("div", { class: "start-options turn-options" });
   const effortLabel = (effort) => effort === "xhigh" ? "Extra high" : effort ? capitalize(effort) : "Default effort";
@@ -5132,10 +5135,12 @@ function turnOptions(key, currentSession, changed) {
     const session = currentSession();
     if (!session || session.standing) { holder.replaceChildren(); return; }
     const picks = turnPicks(key, session);
-    // A turn moves between Claude and Codex only; a Gemini or Grok session keeps its agent and model (SESSION-30).
-    const offered = Object.fromEntries(Object.entries(ui.state.session_options || {})
-      .filter(([provider]) => HANDOVER_PROVIDERS.includes(provider)));
+    const offered = ui.state.session_options || {};
     const choices = offered[picks.provider];
+    // Default leaves the model to a Gemini or Grok agent as a session starts, so a running one cannot return to it.
+    const current = sessionAgent(session);
+    const runningDefault = (session.settings?.model || session.model) === "default";
+    const takes = (provider, model) => model.name !== "default" || provider !== current || runningDefault;
     if (!choices) { holder.replaceChildren(); return; }
     const set = (next, field) => {
       ui.starts.set(key, { ...next, session_id: session.session_id });
@@ -5176,9 +5181,9 @@ function turnOptions(key, currentSession, changed) {
       selected && icon("check"));
     const modelName = picks.model ? modelLabel(ui.state, picks.model) : "Current model";
     const models = menu("model", "Model", icon(picks.provider), modelName, (close) => Object.entries(offered).map(([provider, each]) =>
-      h("div", { class: "turn-model-group", role: "group", "aria-label": provider === "codex" ? "Codex" : "Claude" },
-        h("p", { class: "menu-note", text: provider === "codex" ? "Codex" : "Claude" }),
-        each.models.map((model) => option(model.label, provider === picks.provider && model.name === picks.model,
+      h("div", { class: "turn-model-group", role: "group", "aria-label": providerName(provider) },
+        h("p", { class: "menu-note", text: providerName(provider) }),
+        each.models.filter((model) => takes(provider, model)).map((model) => option(model.label, provider === picks.provider && model.name === picks.model,
           turnCapacity(ui.state, { provider, model: model.name }, session), () => {
           close();
           const speeds = model.speeds || [];
@@ -5192,7 +5197,8 @@ function turnOptions(key, currentSession, changed) {
       })));
     const capacity = turnCapacity(ui.state, picks, session);
     models.querySelector("summary").classList.toggle("capacity-warning", Boolean(capacity));
-    holder.replaceChildren(models, efforts);
+    // Gemini and Grok pick no effort.
+    holder.replaceChildren(...(choices.efforts.length ? [models, efforts] : [models]));
   };
   holder.draw = draw;
   draw();
@@ -5383,14 +5389,13 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
     const source = currentSession();
-    const configurable = Boolean(source && !source.standing
-      && HANDOVER_PROVIDERS.includes(source.settings?.provider || source.provider || "claude"));
+    const configurable = Boolean(source && !source.standing && ui.state.session_options?.[sessionAgent(source)]);
     turning.hidden = !configurable;
     box.classList.toggle("with-turn-options", configurable);
     if (!turning.contains(document.activeElement)) turning.draw();
     const nextProvider = source && turnPicks(key, source).provider;
-    turnHint.hidden = !configurable || nextProvider === (source.settings?.provider || source.provider || "claude");
-    turnHint.textContent = turnHint.hidden ? "" : `Continues in ${nextProvider === "codex" ? "Codex" : "Claude"}`;
+    turnHint.hidden = !configurable || nextProvider === sessionAgent(source);
+    turnHint.textContent = turnHint.hidden ? "" : `Continues in ${providerName(nextProvider)}`;
     const picks = configurable ? turnPicks(key, source) : null;
     const capacity = picks && turnCapacity(ui.state, picks, source);
     turning.querySelector('[data-turn-pick="model"] > summary')?.classList.toggle("capacity-warning", Boolean(capacity));

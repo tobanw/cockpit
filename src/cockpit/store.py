@@ -5028,7 +5028,11 @@ def create_message(
 
         session_id = destination(conn, session_id)
     if selected and new_cwd is None and provider is None:
-        provider = "codex" if conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone() else "claude"
+        if conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone():
+            provider = "codex"
+        else:
+            acp = conn.execute("SELECT provider FROM acp_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            provider = acp[0] if acp else "claude"
     provider, new_options = start_options(conn, provider, chosen)
     cursor = conn.execute(
         "INSERT INTO messages (author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text,"

@@ -1872,14 +1872,17 @@ details.menu:not([open]) > .menu-list { display: none; }
 .turn-options :is(.capacity-warning, .capacity-limited, .capacity-low) { color: var(--fail); }
 .composer.has-capacity-warning > .composer-foot, .composer.has-turn-choice > .composer-foot { display: flex; }
 .turn-options .start-button { min-height: 28px; }
-.turn-options > .start-pick > .menu-list { top: auto; bottom: calc(100% + 6px); min-width: 210px; }
+/* Four agents' models make a long list: it scrolls rather than run off the window's top. */
+.turn-options > .start-pick > .menu-list {
+  top: auto; bottom: calc(100% + 6px); min-width: 210px; max-height: min(560px, 70dvh); overflow-y: auto;
+}
 .turn-model-group > .menu-note { margin: 0; padding: 6px 8px 2px; color: var(--text-3); font-size: var(--fs-meta); }
 .turn-model-group + .turn-model-group { margin-top: 4px; }
 .turn-options [role="menuitemradio"] { justify-content: space-between; }
 @media (max-width: 640px), (pointer: coarse), (hover: none) {
   .turn-options .start-button, .turn-options [role="menuitemradio"] { min-height: 44px; }
   .composer.with-turn-options > .composer-foot { position: relative; }
-  .turn-options > .start-pick > .menu-list { left: 0; right: auto; max-height: min(560px, 70dvh); overflow-y: auto; }
+  .turn-options > .start-pick > .menu-list { left: 0; right: auto; }
 }
 /* Words the user wrote and did not send: the box takes the amber of the
    user's own words, with its bar at the left like their latest message, its card carries an amber corner (look.css),

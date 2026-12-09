@@ -201,6 +201,9 @@ def transcripts(monkeypatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(sessions, "_error_stops", {})
     # Tests write a session's transcript right after looking for it; tests of the listing itself set their own time.
     monkeypatch.setattr(sessions, "TRANSCRIPTS_SECONDS", -1)
+    # Gemini's and Grok's too; a test that hands their work over writes the file there.
+    monkeypatch.setattr(config, "GEMINI_BRAIN", tmp_path / "gemini-brain", raising=False)
+    monkeypatch.setattr(config, "GROK_SESSIONS", tmp_path / "grok-sessions", raising=False)
     return folder
 
 
