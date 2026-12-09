@@ -10,14 +10,21 @@
 
 /* Each setting: what it does at the left, its controls at the right; one column on a phone. */
 .settings-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 24px; padding: 16px 0; border-top: 1px solid var(--line); align-items: start; }
-.settings-what h2 { margin: 0 0 2px; font: 600 var(--fs-read)/22px var(--sans); }
+/* Each part, this browser's and Cockpit's, under a small heading. */
+.settings-part { margin: 28px 0 4px; font: 600 12px/16px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
+.settings-part:first-child { margin-top: 0; }
+.settings-what h3 { margin: 0 0 2px; font: 600 var(--fs-read)/22px var(--sans); }
 .settings-what .note { margin: 0; }
 .settings-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .settings-pick { width: auto; min-width: 0; }
+/* The time zone's picker holds long names; its one-press device zone sits under it. */
+.settings-controls:has(> .settings-zone-pick) { flex-direction: column; align-items: flex-end; }
+.settings-zone-pick { max-width: 260px; }
 .settings-said { margin: 8px 0 0; }
 .settings-said:empty { display: none; }
 .settings-said.fail { color: var(--fail); }
 
 @media (max-width: 640px) {
   .settings-row { grid-template-columns: minmax(0, 1fr); }
+  .settings-controls:has(> .settings-zone-pick) { align-items: flex-start; }
 }

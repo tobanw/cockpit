@@ -15,6 +15,9 @@
   :root:not([data-theme="light"]) .left-row.claude { --left-ink: oklch(0.77 0.15 58); }
   :root:not([data-theme="light"]) .left-row.claude.fable { --left-ink: oklch(0.6 0.15 42); }
 }
+:root[data-theme="dark"] .left-row { --left-ink: oklch(0.64 0.006 70); }
+:root[data-theme="dark"] .left-row.claude { --left-ink: oklch(0.77 0.15 58); }
+:root[data-theme="dark"] .left-row.claude.fable { --left-ink: oklch(0.6 0.15 42); }
 
 /* The legend stands in the heading's line, in the text's colour: the rows' colours say whose line it is. */
 .left-legend { --left-ink: var(--text-3); display: inline-flex; flex-wrap: wrap; gap: 2px 16px; }

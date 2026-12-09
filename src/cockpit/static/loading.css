@@ -17,6 +17,10 @@
     --ghost-shine: var(--line-strong);
   }
 }
+:root[data-theme="dark"] {
+  --ghost: var(--line);
+  --ghost-shine: var(--line-strong);
+}
 
 /* Pages cross-fade into one another rather than flashing blank. The header is much the same on every page, so it
    reads as staying in place. */

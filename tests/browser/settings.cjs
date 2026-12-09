@@ -1,7 +1,10 @@
-// The Settings page (SPEC CONTROL-35), with the Settings page and the weekly digest on (extra-setup.toml in the work
+// The Settings page (SPEC CONTROL-35), with its schedule and the weekly digest on (extra-setup.toml in the work
 // folder). It checks:
-// - the logo menu on the main page holds one Settings entry, above Vim editing, and a click on it opens the page in
-//   the layer over the main page;
+// - the logo menu on the main page holds one Settings entry and no settings of its own (no Vim editing or Time
+//   zone), and a click on it opens the page in the layer over the main page;
+// - Dark there turns the framed page and the main page around it dark at once, and System puts both back;
+// - the send key and Vim editing are kept in this browser, and Enter sends a reply only once the send key says so;
+// - the time zone shows Cockpit's zone;
 // - the page shows the briefing's hour and the digest's day and hour at their defaults;
 // - two changes made while the first save is slow end on the second: the page and Cockpit both hold it, and the page
 //   says Saved;
@@ -66,16 +69,57 @@ async function main() {
     await main.locator(".brand-menu summary").click();
     const entries = await main.locator('.brand-menu .menu-list a[href="/settings"]').count();
     const order = await main.locator(".brand-menu .menu-list > *").evaluateAll((items) => items.map((item) => item.textContent.trim()));
-    check("the logo menu holds one Settings entry, above Vim editing", entries === 1
-      && order.indexOf("Settings") >= 0 && order.indexOf("Settings") + 1 === order.findIndex((text) => /Vim/.test(text)), JSON.stringify(order));
+    check("the logo menu holds one Settings entry and no settings of its own", entries === 1
+      && order.indexOf("Settings") + 1 === order.findIndex((text) => /Sign out/.test(text))
+      && !order.some((text) => /Vim|Time zone/.test(text)), JSON.stringify(order));
     await main.screenshot({ path: path.join(SHOTS, "settings-menu.png") });
     await main.locator('.brand-menu .menu-list a[href="/settings"]').click();
     const frame = main.locator(".center-layer iframe");
     await frame.waitFor({ timeout: 10e3 });
-    await main.frameLocator(".center-layer iframe").locator('select[aria-label="Morning briefing hour"]').waitFor({ timeout: 10e3 });
+    const framed = main.frameLocator(".center-layer iframe");
+    await framed.locator('select[aria-label="Morning briefing hour"]').waitFor({ timeout: 10e3 });
     check("the entry opens the page in the layer over the main page", new URL(main.url()).pathname === "/"
       && /\/settings/.test(await frame.getAttribute("src")), main.url());
+
+    // The look: Dark turns the framed page and the main page around it dark, System puts both back.
+    const looks = async () => [
+      await main.evaluate(() => [document.documentElement.dataset.theme || "", getComputedStyle(document.body).backgroundColor]),
+      await framed.locator("html").evaluate((root) => root.dataset.theme || ""),
+    ];
+    const light = await looks();
+    await framed.locator('select[aria-label="Theme"]').selectOption("dark");
+    await main.waitForFunction(() => document.documentElement.dataset.theme === "dark", null, { timeout: 5e3 });
+    const dark = await looks();
+    check("Dark turns the page and the main page dark at once", dark[0][0] === "dark" && dark[1] === "dark"
+      && dark[0][1] !== light[0][1], JSON.stringify({ light, dark }));
+    await main.screenshot({ path: path.join(SHOTS, "settings-dark.png") });
+    await framed.locator('select[aria-label="Theme"]').selectOption("system");
+    await main.waitForFunction(() => !document.documentElement.dataset.theme, null, { timeout: 5e3 });
+    check("System follows the device again", JSON.stringify(await looks()) === JSON.stringify(light), JSON.stringify(await looks()));
+    await main.reload();
+    const painted = await main.evaluate(() => document.documentElement.dataset.theme || "");
+    check("a reload keeps System", painted === "", painted);
     await main.close();
+
+    // The send key and Vim editing, kept in this browser.
+    const keys = await open(1280, 800);
+    await keys.goto(`${info.origin}/settings`);
+    await keys.locator('select[aria-label="Send key"]').selectOption("enter");
+    await keys.locator('select[aria-label="Vim editing"]').selectOption("on");
+    const kept = await keys.evaluate(() => [localStorage.getItem("cockpit.send"), localStorage.getItem("cockpit.vim")]);
+    check("the send key and Vim editing are kept in this browser", JSON.stringify(kept) === JSON.stringify(["enter", "true"]), JSON.stringify(kept));
+    const zone = await keys.locator('select[aria-label="Time zone"]').inputValue();
+    check("the time zone shows Cockpit's zone", zone === (await user("GET", "/api/settings")).zone, zone);
+    await keys.locator('select[aria-label="Vim editing"]').selectOption("off");
+    const sends = await keys.evaluate(() => {
+      const press = (init) => CockpitPrefs.sends(new KeyboardEvent("keydown", { key: "Enter", ...init }));
+      const withEnter = [press({}), press({ shiftKey: true }), press({ metaKey: true })];
+      CockpitPrefs.setSendKey("mod-enter");
+      return [...withEnter, press({}), press({ ctrlKey: true })];
+    });
+    check("Enter sends only with Enter as the send key; Shift+Enter never does, Cmd/Ctrl+Enter always does",
+      JSON.stringify(sends) === JSON.stringify([true, false, true, false, true]), JSON.stringify(sends));
+    await keys.close();
 
     // The page at desktop width, its defaults, and two quick changes while the first save is slow.
     const page = await open(1280, 800);
@@ -94,26 +138,26 @@ async function main() {
     await briefing.selectOption("9");
     await sleep(200);
     await briefing.selectOption("10");
-    const said = page.locator(".settings-said");
-    await page.waitForFunction(() => document.querySelector(".settings-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    const said = page.locator(".schedule-said");
+    await page.waitForFunction(() => document.querySelector(".schedule-said")?.textContent === "Saved", null, { timeout: 10e3 });
     const held = (await user("GET", "/api/settings")).schedule;
     check("two quick changes end on the second, on the page and in Cockpit", await briefing.inputValue() === "10"
       && held.briefing_hour === 10 && puts === 2, `page ${await briefing.inputValue()}, Cockpit ${held.briefing_hour}, ${puts} saves`);
 
     await day.selectOption("");
-    await page.waitForFunction(() => document.querySelector(".settings-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    await page.waitForFunction(() => document.querySelector(".schedule-said")?.textContent === "Saved", null, { timeout: 10e3 });
     const off = (await user("GET", "/api/settings")).schedule;
     check("No digest turns the hour off and Cockpit holds no digest day", await hour.isDisabled() && off.digest_day === null, JSON.stringify(off));
     await day.selectOption("0");
     await hour.selectOption("9");
-    await page.waitForFunction(() => document.querySelector(".settings-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    await page.waitForFunction(() => document.querySelector(".schedule-said")?.textContent === "Saved", null, { timeout: 10e3 });
 
     // A refused save: the page goes back to what Cockpit holds and says why.
     await page.route("**/api/settings", (route) => route.request().method() === "PUT"
       ? route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ detail: "refused for the check" }) })
       : route.continue());
     await briefing.selectOption("11");
-    await page.waitForFunction(() => /^Not saved/.test(document.querySelector(".settings-said")?.textContent || ""), null, { timeout: 10e3 });
+    await page.waitForFunction(() => /^Not saved/.test(document.querySelector(".schedule-said")?.textContent || ""), null, { timeout: 10e3 });
     check("a refused save puts back what Cockpit holds and says why", await briefing.inputValue() === "10"
       && /refused for the check/.test(await said.textContent()), `${await briefing.inputValue()} ${await said.textContent()}`);
     await page.unroute("**/api/settings");

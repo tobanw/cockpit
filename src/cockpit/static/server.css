@@ -24,6 +24,15 @@
     --fam-7: #9085e9;
   }
 }
+:root[data-theme="dark"] {
+  --fam-1: #3987e5;
+  --fam-2: #d95926;
+  --fam-3: #199e70;
+  --fam-4: #c98500;
+  --fam-5: #d55181;
+  --fam-6: #008300;
+  --fam-7: #9085e9;
+}
 
 .server-layout .spend-lede { margin-top: 8px; }
 .server-layout .spend-label { white-space: normal; }

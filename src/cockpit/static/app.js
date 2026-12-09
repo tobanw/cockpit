@@ -1899,7 +1899,7 @@ function closeBox(step) {
     });
   };
   area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
+    if (sendsMessage(event)) { event.preventDefault(); send(); }
   });
   const steps = itemOthers(step, drawn(ui.state)) + 1;
   const closeKey = h("button", { class: "button close-item", type: "button", "data-key": "Ctrl+Enter", onclick: send }, icon("archive"), h("span", { class: "label", text: "Close item" }));
@@ -3405,7 +3405,7 @@ function openFollowUp(shown, handing, mark, label, stepId) {
     sendFollowUp(shown, handing, mark, label, stepId, text);
   };
   box.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
+    if (sendsMessage(event)) { event.preventDefault(); send(); }
     else if (event.key === "Escape") { event.preventDefault(); close(); }
   });
   const form = h("div", { class: "toast-follow", "data-step": stepId }, box,
@@ -4034,7 +4034,7 @@ function renderPick() {
   }
   const area = draftArea(PICK_KEY, "What should change here?", 5, "");
   area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPick(); }
+    if (sendsMessage(event)) { event.preventDefault(); sendPick(); }
   });
   area.addEventListener("input", () => { if (ui.picking === "feedback") stopPicking(); });
   // On the whole page the head says so and nothing is wider; Narrower stays while it leads back toward
@@ -4783,6 +4783,13 @@ function coreLinks(key, step, full, html, part = "all") {
     chips.map((link) => linkAnchor(link, { class: "link-chip", title: link.label })), other);
 }
 
+// Whether a keydown in a message box sends it: Cmd/Ctrl+Enter, or Enter alone when the Settings page says so
+// (prefs.js, SPEC CONTROL-35).
+function sendsMessage(event) {
+  if (window.CockpitPrefs) return CockpitPrefs.sends(event);
+  return event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing;
+}
+
 function draftArea(key, placeholder, rows, initial) {
   const el = h("textarea", { rows, placeholder, "data-key": key });
   el.value = ui.drafts.has(key) ? ui.drafts.get(key) : initial;
@@ -5380,7 +5387,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     if (forkButton) forkButton.disabled = !filled;
   });
   area.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+    if (!sendsMessage(event)) return;
     event.preventDefault();
     send();
   });
@@ -9048,7 +9055,7 @@ function warningMessageBox(warning) {
   };
   area.addEventListener("input", shown);
   area.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+    if (!sendsMessage(event)) return;
     event.preventDefault();
     send();
   });
@@ -9262,8 +9269,6 @@ const zoneClock = (zone) => new Date().toLocaleTimeString([], { timeZone: zone, 
 function setZone(answer) {
   const askedBefore = JSON.stringify(ui.zone?.ask ?? null);
   ui.zone = answer;
-  zoneEntry.querySelector(".when").textContent = zonePlace(answer.zone);
-  zoneEntry.title = `Cockpit runs on ${answer.zone} time; press to change it`;
   if (JSON.stringify(answer.ask) !== askedBefore && ui.state) Motion.redraw(() => renderBanner(ui.state), "poll");
 }
 
@@ -9307,49 +9312,6 @@ function saveZone(zone) {
     toast(`Cockpit now runs on ${zonePlace(zone)} time`);
     reportZone();
   });
-}
-
-// The brand menu's entry, above Sign out and below the Vim switch (prefs.js), with Cockpit's zone on its right.
-const zoneEntry = h("button", { class: "zone-setting", type: "button", onclick: () => openZoneDialog() },
-  h("span", { class: "menu-label" }, icon("clock"), "Time zone"), h("span", { class: "when" }));
-
-// The picker lists every zone the browser knows, each with its time now. "Use this device's zone" picks the
-// browser's own zone in one press when it differs.
-async function openZoneDialog() {
-  const dialog = document.getElementById("zone-dialog");
-  zoneEntry.closest("details")?.removeAttribute("open");
-  if (dialog.open) return;
-  let current;
-  try {
-    current = (await api("GET", "/api/timezone")).zone;
-  } catch (error) {
-    toast(`Time zone not loaded: ${error.message}`, true);
-    return;
-  }
-  const device = browserZone();
-  const names = [...new Set([...(Intl.supportedValuesOf?.("timeZone") ?? []), current, device])].sort();
-  const pick = h("select", { class: "field zone-pick", id: "zone-pick", "aria-label": "Time zone" },
-    names.map((name) => h("option", { value: name, selected: name === current, text: `${name.replaceAll("_", " ")} · ${zoneClock(name)}` })));
-  const own = device !== current && !device.startsWith("Etc/") && device !== "UTC";
-  dialog.replaceChildren(h("form", {
-    class: "time-panel zone-panel", tabindex: "-1",
-    onsubmit: (event) => {
-      event.preventDefault();
-      dialog.close();
-      if (pick.value !== current) saveZone(pick.value);
-    },
-  },
-  h("h2", { id: "zone-dialog-title", text: "Time zone" }),
-  h("p", { class: "time-note", text: "Cockpit uses it for your morning briefing, scheduled prompts, the sweeper's work hours and the days in your time report." }),
-  pick,
-  own && h("button", {
-    class: "button small ghost zone-own", type: "button", onclick: () => { pick.value = device; },
-  }, `Use this device's zone: ${zonePlace(device)}`),
-  h("div", { class: "time-actions" },
-    h("button", { class: "button primary", type: "submit" }, "Save"),
-    h("button", { class: "button ghost", type: "button", onclick: () => dialog.close() }, "Cancel"))));
-  dialog.showModal();
-  pick.focus();
 }
 
 function resumeSweeps() {
@@ -11888,7 +11850,7 @@ function renderAddBox() {
   if (TOUCH.matches) area.setAttribute("enterkeyhint", "enter");
   area.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); }
+    if (sendsMessage(event)) { event.preventDefault(); submit(); }
     else if (event.key === "Escape") {
       event.preventDefault();
       if (lightboxOpen()) closeLightbox();
@@ -14801,7 +14763,6 @@ window.addEventListener("cockpit:choice-saved", () => {
 // A slow periodic read already checks for changes; let it finish before the next interval. Explicit refreshes
 // after an action or returning to the tab still queue a follow-up through refreshAgain.
 setInterval(() => { if (!document.hidden && !ui.refreshing) refresh(); }, POLL_MS);
-document.querySelector(".brand-menu .menu-list form")?.before(zoneEntry);
 reportZone();
 setInterval(() => { if (!document.hidden) reportZone(); }, ZONE_REPORT_MS);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) reportZone(); });

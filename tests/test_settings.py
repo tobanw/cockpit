@@ -1,5 +1,5 @@
-"""The Settings page (SPEC CONTROL-35): off unless the setup turns it on; the briefing's hour and the weekly digest's
-day and hour it sets, and how the scheduler, its retries and the Briefing page follow them."""
+"""The Settings page (SPEC CONTROL-35): its schedule is off unless the setup turns it on; the briefing's hour and the
+weekly digest's day and hour it sets, and how the scheduler, its retries and the Briefing page follow them."""
 
 from __future__ import annotations
 
@@ -84,12 +84,13 @@ def fail(world: World, message: dict) -> None:
 
 
 @pytest.mark.usefixtures("team")
-def test_the_settings_page_is_off_by_default_and_a_stored_schedule_then_counts_for_nothing(world: World) -> None:
-    assert world.client.get("/settings").status_code == 404
-    assert world.client.get("/api/settings", headers=world.user()).status_code == 404
+def test_the_schedule_is_off_by_default_and_a_stored_schedule_then_counts_for_nothing(world: World) -> None:
+    # The page itself is always there, for this browser's settings and the time zone; every page paints its look.
+    assert world.client.get("/settings").status_code == 200
+    assert '<script src="/static/theme.js?v=' in world.client.get("/").text
+    shown = world.client.get("/api/settings", headers=world.user()).json()
+    assert shown == {"schedule": None, "digest": False, "zone": config.setup().timezone.key}
     assert world.client.put("/api/settings", json=DEFAULTS, headers=world.user()).status_code == 404
-    for path in ("/", "/briefing"):
-        assert 'name="cockpit-settings"' not in world.client.get(path).text
     conn = db.connect(world.db_path)
     try:
         with db.transaction(conn):
@@ -101,11 +102,10 @@ def test_the_settings_page_is_off_by_default_and_a_stored_schedule_then_counts_f
 
 
 @pytest.mark.usefixtures("settings_on")
-def test_the_page_opens_from_the_menu_mark_and_stores_only_what_the_user_changed(world: World) -> None:
+def test_the_page_stores_only_what_the_user_changed(world: World) -> None:
     page = world.client.get("/settings")
     assert page.status_code == 200
     assert "frame-ancestors 'self'" in page.headers["content-security-policy"]
-    assert 'name="cockpit-settings"' in world.client.get("/").text
     shown = world.client.get("/api/settings", headers=world.user()).json()
     assert shown == {"schedule": DEFAULTS, "digest": True, "zone": config.setup().timezone.key}
     assert put(world, briefing_hour=9, digest_day=None) == {"briefing_hour": 9, "digest_day": None, "digest_hour": 8}

@@ -139,15 +139,15 @@ let browser, page;
   await editor.waitFor();
   assert.equal(await area.inputValue(), "alpha beta gamma delta");
   assert.match(await status.innerText(), /INSERT/);
-  await page.locator(".brand-menu > summary").click();
-  const toggle = page.getByRole("switch", { name: "Vim editing", exact: true });
-  assert.equal(await toggle.getAttribute("aria-checked"), "true");
-  await toggle.click();
-  assert.equal(await toggle.evaluate((node) => node === document.activeElement), true);
-  assert.equal(await toggle.getAttribute("aria-checked"), "false");
-  assert.equal(await page.locator(".cm-editor").count(), 0);
+  // The Settings page (CONTROL-35), in another tab, turns it off here.
+  const settings = await context.newPage();
+  await settings.goto(origin + "/settings");
+  const toggle = settings.getByRole("combobox", { name: "Vim editing", exact: true });
+  assert.equal(await toggle.inputValue(), "on");
+  await toggle.selectOption("off");
+  await page.waitForFunction(() => !document.querySelector(".cm-editor"));
   assert.equal(await area.inputValue(), "alpha beta gamma delta");
-  await page.locator(".brand-menu > summary").click();
+  await settings.close();
   await command("Enable Vim editing");
   console.log("PASS Preference and drafts survive reload; settings switch restores the native field without losing text");
 
@@ -162,6 +162,8 @@ let browser, page;
 
   await editor.focus();
   assert.match(await status.innerText(), /INSERT/);
+  // The switches above leave the cursor wherever the last mount put it; the words go at the end.
+  await area.evaluate((node) => CockpitEditor.end(node));
   await page.keyboard.type(" more");
   const text = await area.inputValue();
   const beforeIme = sends.length;

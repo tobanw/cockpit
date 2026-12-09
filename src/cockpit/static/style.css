@@ -258,6 +258,90 @@
      for 12, 14 and 16 px text, so what follows a paragraph starts on a whole pixel. */
   :root:not([data-theme="light"]) body { letter-spacing: .005em; line-height: 1.55; }
 }
+:root[data-theme="dark"] {
+  --bg: #09262e;
+  --surface: #0a303a;
+  --surface-2: #103640;
+  --surface-pop: #143c46;
+  --hover: #19434d;
+  --selected: #224e58;
+  --chip: #1c4650;
+  --text: #f9eee4;
+  --text-2: #c4d2d4;
+  --text-3: #9bb2b6;
+  --text-4: #8aa6ab;
+  --placeholder: #a7bec2;
+  --line: #234953;
+  --line-strong: #3b626b;
+  --margin: #0b2b34;
+  --margin-line: #28505a;
+  --sepia: var(--text-2);
+  --clay: oklch(0.75 0.11 35);
+  --accent: #f7bf91;
+  --accent-hover: #ffd0ac;
+  --accent-text: var(--accent);
+  --accent-bg: #263b3b;
+  --accent-line: #846955;
+  --field-line: var(--line-strong);
+  --field-focus: var(--accent);
+  --accent-wash: oklch(0.33 0.03 62);
+  --on-accent: var(--bg);
+  /* The state and stage colours sit at one lightness, about 0.76 to 0.82, with soft chroma, so none shouts over the
+     apricot accent; each reads at 7:1 or more on the petrol ground. The blue and teal washes are the colour mixed into
+     the card surface, which sits near their hue. Red, pink and plum would turn grey in that mix, so their washes sit
+     at the surface's lightness, about 0.31, with their own hue kept; their text keeps 5.9:1 or more there (UI-29). */
+  --fail: oklch(0.76 0.13 27);
+  --fail-bg: oklch(0.31 0.045 27);
+  --fail-line: oklch(0.47 0.08 27);
+  --working: oklch(0.79 0.09 243);
+  --working-bg: color-mix(in oklab, var(--working) 16%, var(--surface));
+  --merge: oklch(0.79 0.13 354);
+  --merge-bg: oklch(0.31 0.05 354);
+  --merge-line: oklch(0.52 0.1 354);
+  --rewrite: oklch(0.82 0.09 188);
+  --rewrite-bg: color-mix(in oklab, var(--rewrite) 16%, var(--surface));
+  --rewrite-line: color-mix(in oklab, var(--rewrite) 45%, var(--surface));
+  --ok: oklch(0.8 0.12 155);
+  --pr-merged: oklch(0.78 0.11 300);
+  /* Darker than --ok, so the light text keeps 4.5:1 on the strongest green. */
+  --fresh-green: oklch(0.5 0.1 155);
+  --planning: oklch(0.76 0.03 240);
+  --building: oklch(0.78 0.1 330);
+  --review: oklch(0.77 0.1 295);
+  --dev: oklch(0.8 0.08 215);
+  --staging: oklch(0.81 0.09 180);
+  --prod: oklch(0.8 0.12 148);
+  --done: #758f95;
+  --shadow-card: 0 0 0 1px oklch(1 0 0 / .075);
+  --shadow-flat: 0 0 0 1px oklch(1 0 0 / .065);
+  --shadow-pop: 0 0 0 1px oklch(1 0 0 / .1), 0 14px 36px -6px oklch(0 0 0 / .6);
+  --shadow-button: 0 0 0 1px oklch(1 0 0 / .09), inset 0 1px 0 oklch(1 0 0 / .04);
+  --shadow-float: 0 10px 28px -8px oklch(0 0 0 / .6), inset 0 1px 0 oklch(1 0 0 / .05);
+  --shadow-next: 0 0 0 1px oklch(1 0 0 / .09), 0 18px 40px -20px oklch(0 0 0 / .7);
+  --toast-bg: var(--surface-pop);
+  --toast-text: var(--text);
+  --frame: var(--line-strong);
+  --frame-drop: transparent;
+  --display-hi: transparent;
+  --well-top: var(--line-strong);
+  --well-rim: var(--line);
+  --well-lip: transparent;
+  --key: var(--surface);
+  --key-edge: var(--line-strong);
+  --key-hover: var(--hover);
+  --key-accent: var(--accent);
+  --key-accent-edge: color-mix(in oklab, var(--accent) 80%, black);
+  --lamp-orange: oklch(0.72 0.15 64);
+  --lamp-orange-fill: var(--lamp-orange);
+  --etch: #839fa5;
+  --lamp-slate: oklch(0.66 0.035 250);
+  --sh-keyword: oklch(0.76 0.11 300);
+  --sh-string: oklch(0.78 0.1 150);
+  color-scheme: dark;
+}
+/* Light text on dark reads tighter: a little more tracking. The line height stays 1.5, whole pixels
+   for 12, 14 and 16 px text, so what follows a paragraph starts on a whole pixel. */
+:root[data-theme="dark"] body { letter-spacing: .005em; line-height: 1.55; }
 
 /* The picked row in the main page's list (sidebar.css), and the current page in a helper page's rail (page-rail.css),
    stand out in the accent's own family, so they are found at a glance and stay in the page's warm colours (UI-58): a
@@ -282,6 +366,15 @@
     --picked-working: oklch(0.41 0.11 243);
     --picked-merge: oklch(0.43 0.16 354);
   }
+}
+:root[data-theme="dark"] {
+  --picked-bg: var(--accent);
+  --picked-text: var(--bg);
+  --picked-text-2: #294c54;
+  --picked-accent: #694225;
+  --picked-fail: oklch(0.42 0.13 27);
+  --picked-working: oklch(0.41 0.11 243);
+  --picked-merge: oklch(0.43 0.16 354);
 }
 
 /* Base */
@@ -547,6 +640,7 @@ body[data-briefing-unread] .top-inner:not(:has(.page-tabs)) .brand-mark::before 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .ramp { color: var(--ramp-dark); }
 }
+:root[data-theme="dark"] .ramp { color: var(--ramp-dark); }
 .acct-bar { position: relative; height: 6px; border-radius: 1px; background: var(--line-strong); }
 .acct-bar.under { --pace: var(--lamp-green); }
 .acct-bar.near { --pace: var(--lamp-orange-fill); }
@@ -1785,9 +1879,6 @@ details.menu:not([open]) > .menu-list { display: none; }
   .step-menu .menu-group > :is(button, a) { min-height: 44px; padding: 10px 12px; }
   .step-menu .menu-choices > button { padding-left: 36px; }
 }
-.vim-setting .when, .zone-setting .when { margin-left: auto; }
-.zone-panel .zone-pick { width: 100%; }
-.zone-panel .zone-own { margin-top: 8px; }
 /* Composer: one box with the target, the text and the send buttons. */
 
 .composer {

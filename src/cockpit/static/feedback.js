@@ -386,7 +386,7 @@
       if (ui.picking) stopPicking();
     });
     area.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPick(); }
+      if (window.CockpitPrefs ? CockpitPrefs.sends(event) : event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPick(); }
     });
     const whole = pick.el === document.body;
     const step = (name, title) => h("button", {

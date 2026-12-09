@@ -1788,10 +1788,10 @@ def create_app(
 
     app.router.routes.append(Route(connector_gateway.MCP_PATH, endpoint=connectors, methods=["GET", "POST", "DELETE"]))
 
-    # The Settings page and its schedule (SPEC CONTROL-35) answer only when the setup turns the page on.
+    # The briefing's schedule on the Settings page (SPEC CONTROL-35) changes only when the setup turns it on.
     def settings_only() -> None:
         if not briefing.settings_on(config.setup()):
-            raise store.NotFound("the Settings page is off in this Cockpit's setup")
+            raise store.NotFound("the briefing schedule is off in this Cockpit's setup")
 
     def session_only(request: Request) -> None:
         if request.state.me != "agent":
@@ -1917,12 +1917,12 @@ def create_app(
     # Each page says which Cockpit sent it. Its Reload (UI-13) compares against this, not against the first answer it
     # happens to get, which may already come from a newer Cockpit. The parts' first scripts (Part.first_scripts) follow,
     # ahead of the page's own.
-    # With the Settings page on (SPEC CONTROL-35), a mark tells prefs.js to add its entry to the logo menu.
+    # theme.js comes first of all, so the page paints in the look this browser picked on the Settings page (CONTROL-35).
     def with_version(page: str) -> str:
         first = "".join(f'\n  <script src="/static/{path}?v={static_tag}"></script>'
                         for part in built for path in part.first_scripts)
-        settings = '\n  <meta name="cockpit-settings">' if briefing.settings_on(config.setup()) else ""
-        return page.replace("<head>", f'<head>\n  <meta name="cockpit-version" content="{version}">{settings}{first}', 1)
+        theme = f'\n  <script src="/static/theme.js?v={static_tag}"></script>'
+        return page.replace("<head>", f'<head>\n  <meta name="cockpit-version" content="{version}">{theme}{first}', 1)
 
     def scoped_page(request: Request, response: HTMLResponse) -> HTMLResponse:
         """Give authenticated helper pages the same opaque outbox partition as the board."""
@@ -2053,7 +2053,7 @@ def create_app(
     def briefing_page(request: Request) -> HTMLResponse:
         return scoped_page(request, framed_page("briefing.html"))
 
-    @app.get("/settings", dependencies=[Depends(settings_only)])
+    @app.get("/settings")
     def settings_page(request: Request) -> HTMLResponse:
         return scoped_page(request, framed_page("settings.html"))
 
@@ -3672,12 +3672,14 @@ def create_app(
     def put_digest(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
         return briefing.put_digest(conn, config.setup(), request.state.actor, body.day, body.body)
 
-    # The Settings page's schedule (SPEC CONTROL-35), when the setup turns the page on.
-    @app.get("/api/settings", dependencies=[Depends(settings_only), Depends(user_only)])
+    # The Settings page (SPEC CONTROL-35): the briefing's schedule, null while the setup leaves it off, and the zone.
+    # The page's other settings belong to the browser (prefs.js).
+    @app.get("/api/settings", dependencies=[Depends(user_only)])
     def get_settings(conn: Conn) -> dict[str, Any]:
         setup = config.setup()
         return {
-            "schedule": briefing.schedule(conn, setup), "digest": briefing.digest_on(setup), "zone": setup.timezone.key,
+            "schedule": briefing.schedule(conn, setup) if briefing.settings_on(setup) else None,
+            "digest": briefing.digest_on(setup), "zone": setup.timezone.key,
         }
 
     @app.put("/api/settings", dependencies=[Depends(settings_only), Depends(user_only)])

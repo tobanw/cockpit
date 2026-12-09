@@ -169,6 +169,17 @@
     --complete-flash: color-mix(in oklab, var(--complete-bg), var(--complete) 20%);
   }
 }
+:root[data-theme="dark"] {
+  --complete: oklch(0.76 0.1 318);
+  --complete-hover: oklch(0.8 0.1 318);
+  --complete-edge: oklch(0.68 0.09 318);
+  --complete-text: oklch(0.8 0.09 318);
+  --complete-bg: oklch(0.31 0.045 318);
+  --complete-line: oklch(0.49 0.07 318);
+  --on-complete: var(--bg);
+  --complete-drain: color-mix(in oklab, var(--complete-bg), var(--complete) 20%);
+  --complete-flash: color-mix(in oklab, var(--complete-bg), var(--complete) 20%);
+}
 
 /* After a close or a Send on Next up, the page starts a shade darker under the leaving card's animation
    and lightens into place as the next step comes in; motion.js's dimNext adds this shade and fades it out. It
@@ -179,6 +190,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --arrive-dim: oklch(0 0 0 / .42); }
 }
+:root[data-theme="dark"] { --arrive-dim: oklch(0 0 0 / .42); }
 .arrive-shade {
   position: fixed;
   inset: 0;

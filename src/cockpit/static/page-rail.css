@@ -38,13 +38,11 @@
   :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list { position: static; display: flex; min-width: 0; margin: 0 -8px; padding: 0; border-radius: 0; background: none; box-shadow: none; }
   :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list > :is(a, button):not(.phone-only),
   :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list > form > button { display: flex; align-items: center; min-height: 32px; padding: 4px 16px 4px 18px; border-radius: 0; background: none; color: var(--text); }
-  /* The preference has no icon; its name starts where the other rows' names do. */
-  :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list > button.vim-setting { padding-left: 42px; }
   :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list :is(a, button):hover { background: var(--hover); }
   :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list :is(a, button):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list > a[aria-current="page"] { background: var(--picked-bg); color: var(--picked-text); }
   :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list > a[aria-current="page"] .icon { color: var(--picked-text-2); }
-  /* A hairline sets the pages apart from Emergency session, the preferences and Sign out. */
+  /* A hairline sets the pages apart from Emergency session, Settings and Sign out. */
   :root:not(.center-frame) body:not(.pages-overlay-mode, .briefing-overlay-mode) .brand-menu > .menu-list > a[href="/skills"] { margin-bottom: 4px; box-shadow: 0 1px 0 0 var(--margin-line); }
 }
 /* Beside the rail, Spec's text reaches the window's right edge until the window is 1500 px wide, so a block's

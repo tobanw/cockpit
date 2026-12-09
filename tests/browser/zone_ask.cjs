@@ -1,7 +1,7 @@
 // The time zone question and picker (SPEC CONTROL-32), at desktop light and phone dark, on a synthetic database
 // through serve_preview.py. Cockpit is set to Jakarta; the browser runs in Tokyo, seen there for seven hours. Desktop
 // keeps Jakarta time and checks the card goes, then that a page left open reports and offers the device's new zone
-// once it moves; phone switches through the brand menu's picker and checks the setup.
+// once it moves; phone switches through the Settings page's picker (CONTROL-35) and checks the setup.
 "use strict";
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
@@ -58,28 +58,31 @@ function seedTrip() {
         const reported = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/timezone/report"));
         await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
         assert.equal(JSON.parse((await reported).postData()).zone, "Europe/Paris");
-        const menu = page.locator(".brand-menu");
-        await menu.locator(":scope > summary").click();
-        await menu.locator(".zone-setting").click();
-        const dialog = page.locator("#zone-dialog[open]");
-        await dialog.locator(".zone-own", { hasText: "Use this device's zone: Paris" }).waitFor();
-        await dialog.locator("button", { hasText: "Cancel" }).click();
+        const settings = await context.newPage();
+        settings.on("pageerror", (e) => errors.push(e.message));
+        await settings.addInitScript(() => {
+          const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+          Intl.DateTimeFormat.prototype.resolvedOptions = function () { return { ...real.call(this), timeZone: "Europe/Paris" }; };
+        });
+        await settings.goto(`${info.origin}/settings`);
+        await settings.locator("button", { hasText: "Use this device's zone: Paris" }).waitFor();
+        await settings.close();
       } else {
-        // On a phone the brand menu sits in the list behind "Your items".
-        await page.locator(".phone-back").click();
-        const menu = page.locator(".brand-menu");
-        await menu.locator(":scope > summary").click();
-        const entry = menu.locator(".zone-setting");
-        assert.match(await entry.innerText(), /Time zone\s*Jakarta/);
-        await entry.click();
-        const dialog = page.locator("#zone-dialog[open]");
-        await dialog.locator(".zone-own", { hasText: "Use this device's zone: Tokyo" }).click();
-        assert.equal(await dialog.locator("select").inputValue(), "Asia/Tokyo");
-        await page.screenshot({ path: path.join(work, `zone-dialog-${width}-${scheme}.png`) });
-        await dialog.locator("button", { hasText: "Save" }).click();
-        await page.locator(".toast", { hasText: "Cockpit now runs on Tokyo time" }).waitFor();
-        await card.waitFor({ state: "detached" });
+        const settings = await context.newPage();
+        settings.on("pageerror", (e) => errors.push(e.message));
+        await settings.goto(`${info.origin}/settings`);
+        const pick = settings.locator('select[aria-label="Time zone"]');
+        assert.equal(await pick.inputValue(), "Asia/Jakarta");
+        await settings.locator("button", { hasText: "Use this device's zone: Tokyo" }).click();
+        await settings.locator(".zone-said", { hasText: "Saved" }).waitFor();
+        assert.equal(await pick.inputValue(), "Asia/Tokyo");
+        assert(await settings.locator("button", { hasText: "Use this device's zone" }).isHidden());
+        await settings.screenshot({ path: path.join(work, `zone-settings-${width}-${scheme}.png`) });
+        await settings.close();
         assert.match(fs.readFileSync(path.join(work, "setup.toml"), "utf8"), /^timezone = "Asia\/Tokyo"$/m);
+        // The main page's next look at Cockpit's zone drops the question.
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await card.waitFor({ state: "detached" });
       }
       assert.deepEqual(errors, []);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "page overflows");

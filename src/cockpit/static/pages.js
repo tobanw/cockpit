@@ -849,7 +849,7 @@ function renderReply() {
       sendButton.disabled = !ready(area.value);
     });
     area.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sending(); }
+      if (window.CockpitPrefs ? CockpitPrefs.sends(event) : event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sending(); }
     });
   }
   box.replaceChildren(...[

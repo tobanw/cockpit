@@ -153,6 +153,7 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --group-band: color-mix(in oklab, var(--margin) 55%, var(--bg)); }
 }
+:root[data-theme="dark"] { --group-band: color-mix(in oklab, var(--margin) 55%, var(--bg)); }
 .sidebar-groups { flex: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 /* Motion in the list (motion.js): a row that changes group glides there over the rows between, on the page's colour;

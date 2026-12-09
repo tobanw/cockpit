@@ -1,9 +1,10 @@
 "use strict";
 
-// The Settings page (SPEC CONTROL-35): the hour the morning briefing comes and, with the weekly digest on, the
-// digest's day and hour or no digest (briefing.schedule). Each change sends the whole schedule. One save is in
-// flight at a time; a change made meanwhile goes out once it returns, so the page ends on what Cockpit holds after
-// the last save.
+// The Settings page (SPEC CONTROL-35), in two parts. This browser's: the look, the key that sends a message and Vim
+// editing, kept in the browser (prefs.js), so they apply at once. Cockpit's: its time zone and, with the schedule
+// on in the setup, the hour the morning briefing comes and, with the weekly digest on, the digest's day and hour or
+// no digest (briefing.schedule). Each schedule change sends the whole schedule. One save is in flight at a time; a
+// change made meanwhile goes out once it returns, so the page ends on what Cockpit holds after the last save.
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -47,8 +48,78 @@ function hourPick(label) {
 // A setting: what it does at the left, its controls at the right.
 function row(title, about, ...controls) {
   return h("div", { class: "settings-row" },
-    h("div", { class: "settings-what" }, h("h2", { text: title }), h("p", { class: "note", text: about })),
+    h("div", { class: "settings-what" }, h("h3", { text: title }), h("p", { class: "note" }, about)),
     h("div", { class: "settings-controls" }, ...controls));
+}
+
+function pick(label, choices, value, onchange) {
+  const select = h("select", { class: "field settings-pick", "aria-label": label },
+    choices.map(([key, text]) => h("option", { value: key, text })));
+  select.value = value;
+  select.addEventListener("change", () => onchange(select.value));
+  return select;
+}
+
+// This browser's settings: each applies as it is picked, here and in Cockpit's other open pages.
+function browserRows() {
+  const prefs = window.CockpitPrefs;
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const mod = mac ? "⌘" : "Ctrl";
+  const theme = pick("Theme", [["system", "System"], ["light", "Light"], ["dark", "Dark"]], prefs.theme(),
+    (value) => prefs.setTheme(value));
+  const send = pick("Send key", [["mod-enter", `${mod}+Enter`], ["enter", "Enter"]], prefs.sendKey(),
+    (value) => prefs.setSendKey(value));
+  const vim = pick("Vim editing", [["off", "Off"], ["on", "On"]], prefs.vim() ? "on" : "off",
+    (value) => prefs.setVim(value === "on"));
+  // Another tab may change them meanwhile.
+  window.addEventListener("storage", () => {
+    theme.value = prefs.theme();
+    send.value = prefs.sendKey();
+    vim.value = prefs.vim() ? "on" : "off";
+  });
+  return [
+    h("h2", { class: "settings-part", text: "This browser" }),
+    row("Theme", "System follows your device's light or dark look.", theme),
+    row("Send key", `What sends a reply, a message or a new item. With Enter, Shift+Enter starts a new line and ${mod}+Enter still sends; on a phone Enter always starts a new line.`, send),
+    row("Vim editing", "Vim keys in reply boxes.", vim),
+  ];
+}
+
+// Cockpit's time zone, which its times, briefing and schedules run on (CONTROL-32).
+function zoneRow(data, changed) {
+  const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const names = [...new Set([...(Intl.supportedValuesOf?.("timeZone") ?? []), data.zone, device])].sort();
+  const clock = (name) => new Date().toLocaleTimeString([], { timeZone: name, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const said = h("p", { class: "note settings-said zone-said", role: "status" });
+  let held = data.zone;
+  // "Use this device's zone" picks the browser's own zone in one press while it differs.
+  const own = h("button", { class: "button small ghost", type: "button" });
+  const showOwn = () => {
+    own.hidden = device === held || device.startsWith("Etc/") || device === "UTC";
+    own.textContent = `Use this device's zone: ${device.split("/").pop().replaceAll("_", " ")}`;
+  };
+  const zone = pick("Time zone", names.map((name) => [name, `${name.replaceAll("_", " ")} · ${clock(name)}`]), data.zone, async (value) => {
+    said.textContent = "Saving…";
+    said.classList.remove("fail");
+    try {
+      held = (await api("PUT", "/api/timezone", { zone: value })).zone;
+      said.textContent = "Saved";
+      changed(held);
+    } catch (error) {
+      logError("saving the time zone", error);
+      said.textContent = `Not saved: ${error.message}`;
+      said.classList.add("fail");
+    }
+    zone.value = held;
+    showOwn();
+  });
+  own.addEventListener("click", () => {
+    zone.value = device;
+    zone.dispatchEvent(new Event("change"));
+  });
+  zone.classList.add("settings-zone-pick");
+  showOwn();
+  return [row("Time zone", "Cockpit uses it for your morning briefing, scheduled prompts, the sweeper's work hours and the days in your time report.", zone, own), said];
 }
 
 function form(data) {
@@ -59,7 +130,7 @@ function form(data) {
   const digestDay = h("select", { class: "field settings-pick", "aria-label": "Weekly digest day" },
     DAYS.map((name, index) => h("option", { value: index, text: name })), h("option", { value: "", text: "No digest" }));
   const digestHour = hourPick("Weekly digest hour");
-  const said = h("p", { class: "note settings-said", role: "status" });
+  const said = h("p", { class: "note settings-said schedule-said", role: "status" });
 
   const show = (schedule) => {
     briefingHour.value = String(schedule.briefing_hour);
@@ -103,10 +174,10 @@ function form(data) {
   for (const pick of [briefingHour, digestDay, digestHour]) pick.addEventListener("change", save);
   digestDay.addEventListener("change", () => { digestHour.disabled = digestDay.value === ""; });
 
-  const zone = data.zone.replaceAll("_", " ");
   // The digest's wait is briefing.DIGEST_WAIT_HOURS.
+  const zone = h("span", { class: "settings-zone", text: data.zone.replaceAll("_", " ") });
   return [
-    row("Morning briefing", `The hour your briefing on the team comes each day, ${zone} time.`, briefingHour),
+    row("Morning briefing", h("span", {}, "The hour your briefing on the team comes each day, ", zone, " time."), briefingHour),
     data.digest && row("Weekly digest",
       "The day and hour of your catch-up on the week. It waits up to four hours for that day's briefing.",
       digestDay, digestHour),
@@ -119,7 +190,14 @@ async function load() {
   try {
     const data = await api("GET", "/api/settings");
     Loading.settle(holder);
-    holder.replaceChildren(...form(data).filter(Boolean));
+    const schedule = data.schedule ? form(data) : [];
+    const shown = (zone) => holder.querySelectorAll(".settings-zone").forEach((span) => { span.textContent = zone.replaceAll("_", " "); });
+    holder.replaceChildren(...[
+      ...browserRows(),
+      h("h2", { class: "settings-part", text: "Cockpit" }),
+      ...zoneRow(data, shown),
+      ...schedule,
+    ].filter(Boolean));
     document.getElementById("banner").replaceChildren();
   } catch (error) {
     logError("loading the settings", error);

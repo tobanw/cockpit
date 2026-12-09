@@ -48,11 +48,20 @@ function mount(area) {
           // Sending belongs to the composer in every Vim mode. The highest
           // priority keymap also prevents Vim from consuming Cmd/Ctrl+Enter.
           // Shift adds nothing to Send, as in the plain box.
-          Prec.highest(keymap.of(["Mod-Enter", "Shift-Mod-Enter"].map((key) => ({ key, run(view) {
-            // compositionStarted covers the start of a composition, before composing turns true.
-            if (!view.composing && !view.compositionStarted && entry.area.value.trim()) entry.submit();
-            return true;
-          } })))),
+          Prec.highest(keymap.of([
+            ...["Mod-Enter", "Shift-Mod-Enter"].map((key) => ({ key, run(view) {
+              // compositionStarted covers the start of a composition, before composing turns true.
+              if (!view.composing && !view.compositionStarted && entry.area.value.trim()) entry.submit();
+              return true;
+            } })),
+            // With Enter to send (Settings, prefs.js), Enter sends from Insert mode; Shift+Enter starts a new line,
+            // and in Normal mode Enter stays Vim's.
+            { key: "Enter", run(view) {
+              if (window.CockpitPrefs?.sendKey() !== "enter" || !getCM(view)?.state.vim?.insertMode) return false;
+              if (!view.composing && !view.compositionStarted && entry.area.value.trim()) entry.submit();
+              return true;
+            } },
+          ])),
           vim({ status: true }),
           drawSelection(), history(), keymap.of([...defaultKeymap, ...historyKeymap]),
           markdown(), syntaxHighlighting(classHighlighter), EditorView.lineWrapping,
@@ -156,7 +165,7 @@ new MutationObserver(() => {
 const hint = document.createElement("span");
 hint.id = "vim-editor-hint";
 hint.hidden = true;
-hint.textContent = "Vim editor. Starts in Insert mode. Press Escape for Normal mode, i to insert. Cmd or Ctrl Enter sends. Tab leaves the editor.";
+hint.textContent = "Vim editor. Starts in Insert mode. Press Escape for Normal mode, i to insert. Cmd or Ctrl Enter sends, as does Enter in Insert mode when Settings says Enter sends. Tab leaves the editor.";
 document.body.append(hint);
 
 window.CockpitEditor = {
