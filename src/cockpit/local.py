@@ -254,12 +254,24 @@ def _report_waiting(note: str) -> None:
         conn.close()
 
 
+def _deploy_wait_lock(data_dir: Path) -> Path:
+    """The lock a deploy holds from its start until the detached restart ends, so two deploys do not overlap."""
+    return config.deploy_lock(data_dir).with_name("deploy-wait.lock")
+
+
+def _install(install: list[str], what: str) -> None:
+    """Replace the installed package under the shared deploy lock, so a worker snapshot never sees half an install."""
+    with open(config.deploy_lock(config.DATA_DIR), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _run(install, what)
+
+
 def restart_when_idle(check: list[str], command: list[str], install: list[str], folder: str) -> None:
     """Finish the staged deploy once a restart cuts nothing off (_wait_for_idle)."""
     try:
         _wait_for_idle(check)
         print("Installing the staged Cockpit build.", flush=True)
-        _run(install, "installing the staged Cockpit build")
+        _install(install, "installing the staged Cockpit build")
         # A session may have begun work during installation.
         _wait_for_idle(check, after_install=True)
     finally:
@@ -278,7 +290,7 @@ def _run(args: list[str], what: str) -> bytes:
 
 def _detach(args: list[str], lock: IO) -> None:
     """Start `args` in a new session so it outlives the deploy command.
-    It holds the deploy lock until it ends, so another deploy cannot replace the staged build while it waits."""
+    It holds the deploy wait lock until it ends, so another deploy cannot replace the staged build while it waits."""
     logs = config.DATA_DIR / "logs"
     logs.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (logs / "deploy.log").open("a") as output:
@@ -308,7 +320,7 @@ def deploy() -> str:
     installed into a scratch venv and imported there first; if that fails the running Cockpit is left alone.
     The restart changes the page's build version, so open pages offer Reload (SPEC UI-13).
     """
-    with open(config.deploy_lock(config.DATA_DIR), "a") as lock:
+    with open(_deploy_wait_lock(config.DATA_DIR), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -400,7 +412,7 @@ def _deploy(lock: IO) -> str:
             restart = ("Cockpit will install and restart once a restart cuts no session off, at once when the running"
                        " Cockpit says its sessions outlive it. Open pages then offer Reload.")
             return " ".join([f"Prepared {branch} at {commit[:12]}.", restart, *notes])
-        _run(install, f"installing {branch} into {python.parent.parent}")
+        _install(install, f"installing {branch} into {python.parent.parent}")
         return " ".join([f"Deployed {branch} at {commit[:12]}.", "Restart cockpit-server after active sessions go idle.", *notes])
     finally:
         if not detached:

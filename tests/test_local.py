@@ -431,6 +431,7 @@ def test_restart_checks_manager_when_cockpit_is_unreachable(monkeypatch):
 
 
 def test_staged_install_waits_for_idle_then_checks_again_before_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     staged = tmp_path / "staged"
     staged.mkdir()
     sequence = []
@@ -441,13 +442,20 @@ def test_staged_install_waits_for_idle_then_checks_again_before_restart(tmp_path
     states = iter([busy, idle, idle, busy, idle, idle])
 
     def state(*_):
+        with open(config.deploy_lock(tmp_path), "a") as probe:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
         value = next(states)
         sequence.append("busy" if value == busy else "idle")
         return value
 
+    def install(args, what):
+        with open(config.deploy_lock(tmp_path), "a") as probe, pytest.raises(BlockingIOError):
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sequence.extend(args)
+
     monkeypatch.setattr(local.cli, "call", state)
     monkeypatch.setattr(local.time, "sleep", lambda _: None)
-    monkeypatch.setattr(local, "_run", lambda args, what: sequence.extend(args))
+    monkeypatch.setattr(local, "_run", install)
     monkeypatch.setattr(local.subprocess, "run", lambda args, **kwargs: sequence.extend(args))
     local.restart_when_idle(["check"], ["restart"], ["install"], str(staged))
     assert sequence == ["busy", "idle", "idle", "install", "busy", "idle", "idle", "restart"]
@@ -648,12 +656,15 @@ def test_deploy_refuses_an_off_branch_checkout_behind_origin(tmp_path, monkeypat
 
 
 def test_the_restart_holds_the_deploy_lock_until_it_ends(tmp_path, monkeypatch):
-    """Refuse a second deploy immediately so it cannot keep an active turn open."""
+    """Refuse a second deploy immediately so it cannot keep an active turn open, while leaving the package
+    install lock free for workers until installation begins."""
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    lock_path = config.deploy_lock(tmp_path)
+    lock_path = local._deploy_wait_lock(tmp_path)
     with open(lock_path, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         local._detach(["/bin/sh", "-c", "sleep 1"], lock)
+    with open(config.deploy_lock(tmp_path), "a") as install_lock:
+        fcntl.flock(install_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with pytest.raises(ValueError, match="already in progress"):
         local.deploy()
     with open(lock_path, "a") as other:
