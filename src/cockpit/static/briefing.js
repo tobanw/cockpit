@@ -224,12 +224,14 @@ async function load() {
   document.title = `Cockpit ${weekly ? "digest" : "briefing"} ${dayWords(shown.day, "short")}`;
   const written = shown.updated_at === shown.created_at ? `written ${at(shown.created_at)}` : `written ${at(shown.created_at)}, rewritten ${at(shown.updated_at)}`;
   Loading.settle(article);
+  const body = h("div", { class: "prose briefing-body", html: shown.body_html });
+  if (globalThis.ProseBlocks) globalThis.ProseBlocks.enhance(body);
   article.replaceChildren(
     ...notes,
     h("header", { class: "briefing-head" },
       h("h1", { text: `${weekly ? "Weekly digest for the week to" : "Briefing for"} ${dayWords(shown.day, "long")}` }),
       h("p", { class: "note", text: `${at(shown.since)}–${at(shown.until)}, local time · ${written}` })),
-    h("div", { class: "prose briefing-body", html: shown.body_html }),
+    body,
   );
   renderDays(listing, shown.id);
   overlayReady();

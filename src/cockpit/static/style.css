@@ -169,6 +169,17 @@
   --sh-keyword: oklch(0.5 0.15 300);
   --sh-variable: var(--working);
   --sh-string: oklch(0.47 0.1 150);
+  /* Syntax highlighting tokens in prose code blocks, tuned to Cockpit's light and dark grounds. */
+  --syn-comment: var(--text-3);
+  --syn-keyword: var(--sh-keyword);
+  --syn-string: var(--sh-string);
+  --syn-number: oklch(0.5 0.14 48);
+  --syn-title: oklch(0.48 0.15 255);
+  --syn-attr: oklch(0.45 0.11 215);
+  --syn-builtin: oklch(0.48 0.14 25);
+  --syn-meta: var(--text-2);
+  --syn-add-bg: color-mix(in oklab, var(--ok) 12%, transparent);
+  --syn-del-bg: color-mix(in oklab, var(--fail) 12%, transparent);
   color-scheme: light;
 }
 
@@ -252,6 +263,12 @@
     --lamp-slate: oklch(0.66 0.035 250);
     --sh-keyword: oklch(0.76 0.11 300);
     --sh-string: oklch(0.78 0.1 150);
+    --syn-number: oklch(0.81 0.11 65);
+    --syn-title: oklch(0.8 0.09 243);
+    --syn-attr: oklch(0.82 0.08 195);
+    --syn-builtin: oklch(0.78 0.11 35);
+    --syn-add-bg: color-mix(in oklab, var(--ok) 16%, transparent);
+    --syn-del-bg: color-mix(in oklab, var(--fail) 16%, transparent);
     color-scheme: dark;
   }
   /* Light text on dark reads tighter: a little more tracking. The line height stays 1.5, whole pixels
@@ -337,6 +354,12 @@
   --lamp-slate: oklch(0.66 0.035 250);
   --sh-keyword: oklch(0.76 0.11 300);
   --sh-string: oklch(0.78 0.1 150);
+  --syn-number: oklch(0.81 0.11 65);
+  --syn-title: oklch(0.8 0.09 243);
+  --syn-attr: oklch(0.82 0.08 195);
+  --syn-builtin: oklch(0.78 0.11 35);
+  --syn-add-bg: color-mix(in oklab, var(--ok) 16%, transparent);
+  --syn-del-bg: color-mix(in oklab, var(--fail) 16%, transparent);
   color-scheme: dark;
 }
 /* Light text on dark reads tighter: a little more tracking. The line height stays 1.5, whole pixels
@@ -1371,6 +1394,112 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .prose pre { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: 0; padding: 8px 12px; overflow: auto; }
 .prose pre code { padding: 0; background: none; }
+/* Code blocks: header bar with declared or auto-detected language and always-visible copy button,
+   over a horizontally scrolling code area (prose-blocks.js). */
+.prose .code-block {
+  max-width: 100%;
+  margin: 0 0 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.prose .code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 2px 6px 2px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface-2) 84%, var(--line));
+}
+.prose .code-lang {
+  font: 500 11px/1 var(--mono);
+  color: var(--text-3);
+  letter-spacing: .01em;
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prose .code-block > pre {
+  margin: 0;
+  padding: 10px 12px;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.prose .code-block > pre code {
+  display: block;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  font: var(--fs-meta)/1.55 var(--mono);
+  tab-size: 4;
+}
+.prose-copy {
+  flex-shrink: 0;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+  border-radius: var(--radius-xs);
+  box-shadow: none;
+}
+.prose-copy .prose-copy-icon { display: inline-flex; align-items: center; }
+.prose-copy .icon { width: 13px; height: 13px; }
+.prose-copy.copied,
+.prose-copy.copied .icon { color: var(--ok); }
+@media (hover: hover) {
+  .prose-copy:hover { color: var(--text); background: var(--hover); }
+  .prose-copy.copied:hover { color: var(--ok); }
+}
+@media (pointer: coarse) {
+  .prose-copy { height: 30px; min-height: 30px; padding: 0 9px; }
+  .blockquote-copy { width: 30px; height: 30px; padding: 0; }
+}
+/* Syntax highlighting classes produced by highlight.js in prose-blocks.js. */
+.hljs-comment,
+.hljs-quote { color: var(--syn-comment); font-style: italic; }
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-template-tag { color: var(--syn-keyword); font-weight: 500; }
+.hljs-string,
+.hljs-regexp,
+.hljs-template-variable,
+.hljs-selector-attr,
+.hljs-selector-pseudo { color: var(--syn-string); }
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link { color: var(--syn-number); }
+.hljs-title,
+.hljs-section,
+.hljs-selector-id,
+.hljs-selector-class { color: var(--syn-title); }
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-variable { color: var(--syn-attr); }
+.hljs-built_in,
+.hljs-type,
+.hljs-name { color: var(--syn-builtin); }
+.hljs-tag { color: var(--text-3); }
+.hljs-meta,
+.hljs-meta .hljs-keyword,
+.hljs-subst { color: var(--syn-meta); }
+.hljs-addition { color: var(--ok); background: var(--syn-add-bg); }
+.hljs-deletion { color: var(--fail); background: var(--syn-del-bg); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
 /* A table keeps its columns and scrolls sideways when it is wider than the text. */
 /* Figures in a step (SPEC NEXT-17): a shared page in a frame, which takes the height its page reports, or an
    item image; the words under each say what it shows. */
@@ -1404,6 +1533,25 @@ summary.button::-webkit-details-marker { display: none; }
 .prose :is(th, td).align-right { text-align: right; }
 .prose :is(th, td).align-center { text-align: center; }
 .prose blockquote { margin: 0 0 8px; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); }
+.prose blockquote.has-copy,
+blockquote.writing-text.plain.has-copy {
+  position: relative;
+  padding-right: 36px;
+  min-height: 28px;
+}
+.prose blockquote.has-copy > :is(p, blockquote):last-of-type,
+.next-card .prose.body blockquote.has-copy > :is(p, blockquote):last-of-type,
+.prose blockquote blockquote > p:last-child,
+.next-card .prose.body blockquote blockquote > p:last-child { margin-bottom: 0; }
+.blockquote-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--text-3);
+}
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 
 .body { margin: 0 0 12px; }

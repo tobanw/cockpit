@@ -329,8 +329,14 @@ function writingText(example, open) {
       : "The page was removed from its item; its HTML is kept (cockpit writing get " + example.id + ").");
   }
   const clamp = example.text.length > LONG_EXAMPLE && !open ? " clamped" : "";
-  if (example.format === "markdown") return h("div", { class: `writing-text prose${clamp}`, html: example.text_html });
-  return h("blockquote", { class: `writing-text plain${clamp}`, text: example.text });
+  if (example.format === "markdown") {
+    const el = h("div", { class: `writing-text prose${clamp}`, html: example.text_html });
+    if (globalThis.ProseBlocks) globalThis.ProseBlocks.enhance(el);
+    return el;
+  }
+  const quote = h("blockquote", { class: `writing-text plain${clamp}`, text: example.text });
+  if (globalThis.ProseBlocks) globalThis.ProseBlocks.enhance(quote);
+  return quote;
 }
 
 function writingCard(example) {
@@ -765,7 +771,11 @@ function proseBlock(block) {
     ? h(`h${Math.min(block.level, 3)}`, { id: slug(block.title), text: block.title })
     : isFrontmatter(block)
       ? h("p", { class: "skill-lead", text: frontmatterDescription(block.text) })
-      : h("div", { class: "prose", html: block.html });
+      : (() => {
+        const el = h("div", { class: "prose", html: block.html });
+        if (globalThis.ProseBlocks) globalThis.ProseBlocks.enhance(el);
+        return el;
+      })();
   return h("div", { class: `block block-${block.kind}${editing ? " editing" : ""}${selectedClass(block)}`, "data-block": block.key },
     h("div", { class: "block-line" }, editing ? null : content, actions(block)),
     editing && proseEditor(block),

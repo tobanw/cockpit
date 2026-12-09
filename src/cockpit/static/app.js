@@ -6417,6 +6417,7 @@ function prose(key, cls, html) {
     fold.open = ui.open.has(id);
     rememberOpen(fold, (open) => { if (open) ui.open.add(id); else ui.open.delete(id); });
   });
+  if (globalThis.ProseBlocks) globalThis.ProseBlocks.enhance(el);
   return el;
 }
 

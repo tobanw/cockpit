@@ -395,6 +395,8 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 /* Fenced code: whole blocks, their long lines wrapped so all of it reads at any width. */
 .block-code { padding: 2px 0; }
 .block-code .prose pre { margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.block-code .prose .code-block { margin: 0 0 4px; }
+.block-code .prose .code-block > pre { margin: 0; }
 .block-code + .block-heading:has(h1) { margin-top: 16px; }
 /* A skill's frontmatter shows as its description, above the skill's title. */
 .skill-lead { margin: 0; color: var(--text-2); }
@@ -470,6 +472,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 .writing-note b { display: block; font-size: var(--fs-meta); color: var(--accent-text); font-weight: 600; }
 .writing-text { position: relative; margin: 14px 0 0; font-size: var(--fs-read); line-height: 1.6; overflow-wrap: anywhere; }
 .writing-text.plain { padding: 0 0 0 14px; border-left: 1px solid var(--line-strong); white-space: pre-wrap; color: var(--text); }
+.writing-text.plain.has-copy { padding-right: 36px; }
 :root .spec-doc .writing-text.prose :is(h1, h2, h3) { margin: 18px 0 6px; font: 650 var(--fs-read)/1.4 var(--sans); letter-spacing: 0; text-transform: none; color: var(--text); }
 /* A step's ask is the card's title already. */
 .writing-text.prose > h1:first-child { display: none; }

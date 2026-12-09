@@ -1606,7 +1606,9 @@ function drawSessionLog(first) {
           h("span", { class: "log-who", "data-time": part.at || null, text: `${you ? "You" : part.author}${part.at ? `, ${clock(part.at)}` : ""}` }),
           h("div", { class: "log-text", text: clip(part.text, 4000) })));
       } else {
-        nodes.push(h("div", { class: "log-says prose", html: part.html || "" }));
+        const says = h("div", { class: "log-says prose", html: part.html || "" });
+        if (globalThis.ProseBlocks) globalThis.ProseBlocks.enhance(says);
+        nodes.push(says);
         if (part.at) nodes.push(h("p", { class: "log-time", "data-time": part.at, text: clock(part.at) }));
       }
     }
@@ -1622,7 +1624,11 @@ function drawSessionLog(first) {
       h("p", { class: "log-question", text: chat.question }),
       chat.state === "asking" ? h("p", { class: "note", text: "A copy is answering…" })
         : chat.state === "failed" ? h("p", { class: "note fail-text", text: `No answer: ${chat.error}` })
-          : h("div", { class: "prose", html: chat.answer_html || "" })));
+          : (() => {
+            const answer = h("div", { class: "prose", html: chat.answer_html || "" });
+            if (globalThis.ProseBlocks) globalThis.ProseBlocks.enhance(answer);
+            return answer;
+          })()));
   }
   if (session.working_now) {
     const last = log && log.parts.at(-1);

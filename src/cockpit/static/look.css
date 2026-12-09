@@ -212,7 +212,8 @@
 :root .state-dot { border-radius: 50%; }
 
 /* Rounded blocks, fields and menus; no foot bars. The feedback field takes the Add field's corners (style.css). */
-:root :is(.prose pre, .label-part-block, .step-run-last .step-run-text, .menu-list, .composer, .field, .panel textarea, .item-controls input, .blocked-card .call, .seg, .sentence-option, .blocked-card .request-error, .blocked-card .request-note) { border-radius: var(--radius-sm); }
+:root :is(.prose pre, .prose .code-block, .label-part-block, .step-run-last .step-run-text, .menu-list, .composer, .field, .panel textarea, .item-controls input, .blocked-card .call, .seg, .sentence-option, .blocked-card .request-error, .blocked-card .request-note) { border-radius: var(--radius-sm); }
+:root .prose .code-block > pre { border-radius: 0; }
 :root .day-bar { border-radius: 2px; }
 /* A focused box keeps its one hairline frame, turned soft amber (UI-32): no dark line, no halo. A box picked in
    feedback mode keeps the pick's outline. */
