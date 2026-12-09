@@ -41,7 +41,8 @@ def _stamp(moment: datetime) -> str:
 
 def parse(text: str) -> list[dict[str, Any]]:
     """The groups in `agy -p /quota`'s output, in its order: {name, limits: {window key: {used_percentage,
-    resets_at}}}, `resets_at` in seconds. Raises ValueError on a line it cannot read, or on none."""
+    resets_at}}}, `resets_at` in seconds or None when the window has not started yet. Raises ValueError on a line it
+    cannot read, or on none."""
     groups: dict[str, dict[str, Any]] = {}
     for line in text.splitlines():
         if not line.strip():
@@ -54,7 +55,9 @@ def parse(text: str) -> list[dict[str, Any]]:
         # float() also reads "nan" and "inf", which no share can be.
         if not 0 <= left <= 100:
             raise ValueError(f"unexpected share {remaining!r} in {line.strip()[:120]!r}")
-        resets_at = datetime.fromisoformat(resets).timestamp()
+        resets = resets.strip()
+        # Antigravity leaves the reset time blank for an unused window whose clock has not started yet.
+        resets_at = datetime.fromisoformat(resets).timestamp() if resets else None
         group = groups.setdefault(name, {"name": name, "limits": {}})
         group["limits"][LIMITS[limit]] = {"used_percentage": 100 - left, "resets_at": resets_at}
     if not groups:

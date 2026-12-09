@@ -45,6 +45,19 @@ function reading() {
   };
 }
 
+// A window as usage.window gives it when Antigravity reports 100% remaining with no reset time yet.
+function unstarted(key) {
+  return { ...limit(key, 0, null, 0, null), elapsed: null, resets_at: null };
+}
+
+// Gemini's models active, and Claude and GPT models unused with blank reset times.
+function withUnstarted() {
+  const gemini = reading();
+  gemini.groups[1].week = unstarted("seven_day");
+  gemini.groups[1].five_hour = unstarted("five_hour");
+  return gemini;
+}
+
 // A window as usage.window gives it without figures: Antigravity left it out, or it reset since the last reading.
 function unknown(key) {
   return { ...limit(key, null, null, 0, null), elapsed: null, resets_at: null };
@@ -235,6 +248,36 @@ async function main() {
         check(`${variant}, gaps: the hover card says "Not reported yet" for both missing windows`,
           (card.text.match(/Not reported yet/g) || []).length === 2 && !card.text.includes("No use since it reset"), card.text);
         await screenshotRedrawn(page.locator(".tip.tip-card"), { path: path.join(work, "card-gaps.png") });
+        await page.unrouteAll({ behavior: "wait" });
+        await context.close();
+      }
+      // Unused windows with no reset time yet show 0% used without a reset date or tick.
+      {
+        const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+        await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+        const page = await context.newPage();
+        page.on("pageerror", (error) => pageErrors.push(error.message));
+        await routeGemini(page, withUnstarted());
+        await page.goto(`${info.origin}/`);
+        await page.waitForSelector("#usage .fam.gemini .wk", { state: "attached", timeout: 60e3 });
+        const foot = await page.evaluate(footNow);
+        check(`${variant}, unstarted: the spoken words say 0% and the lane shows one bar`,
+          foot.bars === 1 && foot.fits && foot.said.includes("Gemini: Gemini models 45%, Claude and GPT models 0%"), JSON.stringify(foot));
+        const card = await cardNow(page);
+        const detail = await page.evaluate(() => {
+          const tip = document.querySelector(".tip.tip-card");
+          const account = [...tip.querySelectorAll(".uc-account")].find((el) => el.querySelector(".uc-email")?.textContent === "Gemini");
+          const groups = account ? [...account.querySelectorAll(".uc-group")] : [];
+          const second = groups[1];
+          return {
+            text: second ? second.innerText.replace(/\s+/g, " ").trim() : "",
+            ticks: second ? second.querySelectorAll(".acct-tick").length : -1,
+            nullClass: second ? Boolean(second.querySelector(".null")) : true,
+          };
+        });
+        check(`${variant}, unstarted: the hover card shows 0% used with no reset time, tick or null class`,
+          card.fits && (detail.text.match(/0% used/g) || []).length === 2 && !detail.text.includes("Resets")
+          && !detail.text.includes("null") && detail.ticks === 0 && !detail.nullClass, JSON.stringify(detail));
         await page.unrouteAll({ behavior: "wait" });
         await context.close();
       }

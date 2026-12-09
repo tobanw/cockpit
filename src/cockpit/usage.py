@@ -110,24 +110,30 @@ def week_counted(email: str, used: float, resets_at: float, now: float) -> dict[
 
 def window(key: str, reported: dict[str, Any] | None, now: float, email: str) -> dict[str, Any]:
     """One limit window of `email`'s account at `now`, from its reported {used_percentage, resets_at} (None when not
-    reported): its use, share of the time gone and pace, as the usage bars draw them."""
+    reported; `resets_at` may be None when the window has not started yet): its use, share of the time gone and pace,
+    as the usage bars draw them."""
     label, name, length = WINDOWS[key]
     window: dict[str, Any] = {
         "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None,
         "counted_until": None, "span": 100,
     }
-    # A window that has reset since the numbers were saved has unknown use.
-    if reported is None or reported["resets_at"] <= now:
+    if reported is None:
         return window
     used = float(reported["used_percentage"])
+    resets_at = reported["resets_at"]
+    if resets_at is None:
+        return window | {"used": round(used)}
+    # A window that has reset since the numbers were saved has unknown use.
+    if resets_at <= now:
+        return window
     if key == "seven_day":
-        return window | week_counted(email, used, reported["resets_at"], now) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
-    elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
+        return window | week_counted(email, used, resets_at, now) | {"used": round(used), "resets_at": _iso(resets_at)}
+    elapsed_share = min(1.0, max(0.0, 1 - (resets_at - now) / length))
     return window | {
         "used": round(used),
         "elapsed": round(elapsed_share * 100),
         "pace": pace(used, elapsed_share),
-        "resets_at": _iso(reported["resets_at"]),
+        "resets_at": _iso(resets_at),
     }
 
 

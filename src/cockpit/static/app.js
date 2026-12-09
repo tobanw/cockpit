@@ -7881,11 +7881,14 @@ function signedOut(account) {
 function usageBar(limit) {
   const bar = h("span", { class: "acct-bar" });
   if (limit.used === null) return bar;
-  bar.classList.add(limit.used >= 100 ? "full" : limit.pace);
+  const tone = limit.used >= 100 ? "full" : limit.pace;
+  if (tone) bar.classList.add(tone);
   bar.style.setProperty("--used", `${Math.min(100, limit.used)}%`);
-  bar.style.setProperty("--gone", `${Math.min(100, limit.elapsed)}%`);
   if (limit.used > 0) bar.append(h("span", { class: "acct-fill" }));
-  bar.append(h("span", { class: "acct-tick" }));
+  if (Number.isFinite(limit.elapsed)) {
+    bar.style.setProperty("--gone", `${Math.min(100, limit.elapsed)}%`);
+    bar.append(h("span", { class: "acct-tick" }));
+  }
   return bar;
 }
 
@@ -8078,8 +8081,15 @@ function ramped(node, t) {
 // A window's two lines beside its label: the shares, then when it resets.
 function usageWindowLine(limit, reported) {
   if (limit.used === null) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: reported ? "No use since it reset" : "Not reported yet" })];
+  const tone = limit.used >= 100 ? "full" : limit.pace;
+  if (!limit.resets_at) {
+    return [
+      h("span", { class: tone ? `uc-label ${tone}` : "uc-label", text: limit.label }),
+      h("span", { class: "uc-window", text: `${limit.used}% used` }),
+    ];
+  }
   return [
-    h("span", { class: `uc-label ${limit.used >= 100 ? "full" : limit.pace}`, text: limit.label }),
+    h("span", { class: `uc-label ${tone}`, text: limit.label }),
     h("span", { class: "uc-window" },
       h("span", { text: limit.counted_until
         ? `${limit.used}% used, ${limit.elapsed}% of the time until ${dayWords(new Date(limit.counted_until))} at ${clock(limit.counted_until)} gone`

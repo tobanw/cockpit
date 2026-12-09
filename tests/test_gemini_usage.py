@@ -41,11 +41,36 @@ def test_the_output_parses_into_groups_of_limits() -> None:
 
 @pytest.mark.parametrize("text", [
     "", "Please sign in to Antigravity\n", "Gemini Models\tDaily Limit Remaining\t5%\t2026-12-02T19:40:00Z\n",
+    "Gemini Models\tWeekly Limit Remaining\t50%\tnot-a-date\n",
     *(f"Gemini Models\tWeekly Limit Remaining\t{share}%\t2026-12-02T19:40:00Z\n" for share in ["nan", "inf", "101", "-1"]),
 ])
 def test_output_it_cannot_read_is_an_error(text: str) -> None:
     with pytest.raises(ValueError):
         gemini_usage.parse(text)
+
+
+def test_blank_reset_times_parse_as_unstarted_windows() -> None:
+    raw = (
+        "Gemini Models\tWeekly Limit Remaining\t82%\t2026-12-02T19:40:00Z\n"
+        "Gemini Models\tFive Hour Limit Remaining\t78%\t2026-11-26T11:50:00Z\n"
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t\n"
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n"
+    )
+    groups = gemini_usage.parse(raw)
+    assert groups[1]["limits"]["seven_day"] == {"used_percentage": 0.0, "resets_at": None}
+    assert groups[1]["limits"]["five_hour"] == {"used_percentage": 0.0, "resets_at": None}
+    reading = settled(gemini_usage.Quota(lambda: raw), NOW)
+    assert reading["error"] == ""
+    gemini, other = reading["groups"]
+    assert gemini["week"]["used"] == 18 and gemini["week"]["resets_at"] == "2026-12-02T19:40:00Z"
+    assert other["week"] == {
+        "key": "seven_day", "label": "7d", "name": "7-day", "used": 0, "elapsed": None, "pace": None,
+        "resets_at": None, "counted_until": None, "span": 100,
+    }
+    assert other["five_hour"] == {
+        "key": "five_hour", "label": "5h", "name": "5-hour", "used": 0, "elapsed": None, "pace": None,
+        "resets_at": None, "counted_until": None, "span": 100,
+    }
 
 
 def test_a_reading_gives_each_groups_week_and_five_hours() -> None:

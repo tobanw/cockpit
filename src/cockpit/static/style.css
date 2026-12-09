@@ -551,7 +551,7 @@ body[data-briefing-unread] .top-inner:not(:has(.page-tabs)) .brand-mark::before 
 .acct-bar.under { --pace: var(--lamp-green); }
 .acct-bar.near { --pace: var(--lamp-orange-fill); }
 .acct-bar:is(.over, .full) { --pace: var(--lamp-red); }
-.acct-fill { position: absolute; inset: 0 auto 0 0; width: max(2px, var(--used)); border-radius: inherit; background: var(--pace); }
+.acct-fill { position: absolute; inset: 0 auto 0 0; width: max(2px, var(--used)); border-radius: inherit; background: var(--pace, var(--uc-dim, var(--text-3))); }
 .acct-bar.full .acct-fill { width: 100%; }
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
