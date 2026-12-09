@@ -8,6 +8,7 @@ that many connections and the server keeps free file descriptors.
 
 from __future__ import annotations
 
+import resource
 import socket
 import sqlite3
 import threading
@@ -16,7 +17,9 @@ from urllib.parse import urlsplit
 
 import anyio
 import httpx
+import pytest
 import uvicorn
+from fastapi import BackgroundTasks
 
 from cockpit import auth, db, server
 from cockpit.app import Conn
@@ -116,3 +119,46 @@ def test_a_burst_holds_at_most_the_request_limit(world: World, monkeypatch) -> N
     assert 0 < peak <= server.REQUEST_LIMIT
     assert statuses.count(503) >= REQUESTS - server.REQUEST_LIMIT
     assert statuses.count(200) == running
+
+
+def test_request_closes_connection_before_background_work(world: World) -> None:
+    closed = False
+
+    def check_connection(conn: sqlite3.Connection) -> None:
+        nonlocal closed
+        try:
+            conn.execute("SELECT 1")
+        except sqlite3.ProgrammingError as exc:
+            closed = "closed database" in str(exc)
+
+    def schedule(background: BackgroundTasks, conn: Conn) -> dict[str, int]:
+        background.add_task(check_connection, conn)
+        return {"result": conn.execute("SELECT 1").fetchone()[0]}
+
+    world.client.app.add_api_route("/api/check-connection", schedule, methods=["GET"])
+    response = world.client.get("/api/check-connection")
+    assert response.status_code == 200
+    assert response.json() == {"result": 1}
+    assert closed
+
+
+@pytest.mark.parametrize(("soft", "hard", "raise_fails", "attempt", "expected"), [
+    (256, resource.RLIM_INFINITY, False, 1024, 128),
+    (128, 256, False, 256, 42),
+    (256, resource.RLIM_INFINITY, True, 1024, 42),
+    (256, 256, False, None, 42),
+    (2048, 2048, False, None, 128),
+    (resource.RLIM_INFINITY, resource.RLIM_INFINITY, False, None, 128),
+])
+def test_request_limit_respects_open_file_budget(monkeypatch, soft, hard, raise_fails, attempt, expected) -> None:
+    def limits(kind, new_limits):
+        assert kind == resource.RLIMIT_NOFILE
+        attempts.append(new_limits)
+        if raise_fails:
+            raise OSError("soft limit unchanged")
+
+    attempts = []
+    monkeypatch.setattr(resource, "getrlimit", lambda kind: (soft, hard))
+    monkeypatch.setattr(resource, "setrlimit", limits)
+    assert server.configure_request_limit() == expected
+    assert attempts == ([(attempt, hard)] if attempt is not None else [])

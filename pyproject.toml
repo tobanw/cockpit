@@ -5,7 +5,7 @@ description = "Cockpit, the user's view of all their work: what needs the user n
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.115",
+    "fastapi>=0.121",
     "uvicorn>=0.32",
     "markdown-it-py[linkify]>=3.0",
     # Zone data with every name a browser may report, such as Asia/Calcutta, which system data may lack.

@@ -245,6 +245,10 @@ that header never counts as the token.
 ### Conventions
 
 SQLite connections use write-ahead logging, foreign keys and a busy timeout.
+HTTP routes close their connections before sending the response or running
+background tasks. The server raises its own soft open-file limit to 1,024 when
+allowed and derives its HTTP concurrency limit from the descriptors available
+after reserving room for background work.
 Multi-statement changes run in transactions. Keep slow reads and external work
 outside a write transaction so other writers can proceed. Timestamps are ISO 8601
 UTC; API timestamps with offsets are normalized before storage.

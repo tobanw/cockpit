@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import resource
 import signal
 import sys
 import threading
@@ -70,6 +71,29 @@ log = logging.getLogger(__name__)
 BACKUP_INTERVAL_SECONDS = 24 * 60 * 60
 ACTIVITY_FOLD_SECONDS = 60 * 60
 REQUEST_LIMIT = 128
+FILE_LIMIT_TARGET = 1024
+BACKGROUND_FDS = 128
+REQUEST_FDS = 3  # HTTP socket, database, write-ahead log
+
+
+def configure_request_limit() -> int:
+    """Raise this process's soft limit when allowed and budget for hosts with a lower hard limit."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft == resource.RLIM_INFINITY:
+        return REQUEST_LIMIT
+    target = FILE_LIMIT_TARGET if hard == resource.RLIM_INFINITY else min(FILE_LIMIT_TARGET, hard)
+    if soft < target:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+        except (OSError, ValueError) as exc:
+            log.warning("Could not raise Cockpit's open-file limit from %d to %d: %s", soft, target, exc)
+        else:
+            soft = target
+    # Leave room for the server's worker pipes, background connections, files and subprocesses.
+    # Uvicorn's limit includes the request under consideration, so two allows one request.
+    request_limit = max(2, min(REQUEST_LIMIT, (soft - BACKGROUND_FDS) // REQUEST_FDS))
+    log.info("Cockpit open-file limit is %d; HTTP concurrency limit is %d", soft, request_limit)
+    return request_limit
 
 
 def backup_once() -> None:
@@ -759,6 +783,7 @@ def explain_ask(session_cache: codex_agent.ProviderSessions, text: str) -> dict[
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    http_limit = configure_request_limit()
     started_at = db.now_iso()
     setup = config.setup()
     # Before anything starts a process, so every session and run it starts belongs to this instance (SPEC SCOPE-7).
@@ -859,9 +884,8 @@ def main() -> None:
     logging.getLogger("uvicorn.access").addFilter(HidePublicLinks())
     server_config = uvicorn.Config(
         app, host=config.LISTEN_HOST, port=setup.port, proxy_headers=False, log_level="info",
-        # Sync dependencies open their connections before handlers get a worker thread. Bound the requests too,
-        # so a burst gets retryable 503s while the server stays below its 1024-descriptor service limit.
-        limit_concurrency=REQUEST_LIMIT,
+        # A sync dependency can open a connection before its handler gets a worker thread.
+        limit_concurrency=http_limit,
     )
     # Building the Config sets up uvicorn's loggers and drops their handlers, so their capture goes on after it.
     # Uvicorn's loggers keep their lines from the root logger, so "uvicorn" needs its own.

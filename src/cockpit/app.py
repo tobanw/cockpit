@@ -1472,7 +1472,8 @@ def _connection(request: Request) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-Conn = Annotated[sqlite3.Connection, Depends(_connection)]
+# Routes finish using SQLite before sending a response or starting a background task.
+Conn = Annotated[sqlite3.Connection, Depends(_connection, scope="function")]
 
 
 def create_app(
