@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
-import { vim } from "@replit/codemirror-vim";
+import { Vim, getCM, vim } from "@replit/codemirror-vim";
 
 // The textarea remains the draft's backing field. Each rendered composer binds
 // its own Send callback; a view follows its draft key across synchronous redraws
@@ -21,6 +21,15 @@ function kept() {
 
 function fields() {
   return [...document.querySelectorAll(".prompt-field > textarea")].filter((area) => !area.closest(".motion-ghost"));
+}
+
+function enterInsert(view) {
+  const cm = getCM(view);
+  if (!cm || cm.state.vim?.insertMode) return;
+  const { anchor, head } = view.state.selection.main;
+  Vim.handleKey(cm, "<Esc>", "mapping");
+  Vim.handleKey(cm, "i", "mapping");
+  if (anchor !== head) view.dispatch({ selection: { anchor, head } });
 }
 
 function mount(area) {
@@ -62,6 +71,7 @@ function mount(area) {
         ],
       }),
     });
+    enterInsert(view);
     entry.view = view;
     entries.set(key, entry);
   } else {
@@ -72,6 +82,8 @@ function mount(area) {
         changes: { from: 0, to: entry.view.state.doc.length, insert: area.value },
         annotations: Transaction.addToHistory.of(false),
       });
+      // After a send or external clear empties an unfocused box, start the next prompt in Insert mode.
+      if (!area.value && !entry.view.hasFocus) enterInsert(entry.view);
     }
   }
   area.hidden = true;
@@ -144,7 +156,7 @@ new MutationObserver(() => {
 const hint = document.createElement("span");
 hint.id = "vim-editor-hint";
 hint.hidden = true;
-hint.textContent = "Vim editor. Press i to insert, Escape for Normal mode. Cmd or Ctrl Enter sends. Tab leaves the editor.";
+hint.textContent = "Vim editor. Starts in Insert mode. Press Escape for Normal mode, i to insert. Cmd or Ctrl Enter sends. Tab leaves the editor.";
 document.body.append(hint);
 
 window.CockpitEditor = {

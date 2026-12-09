@@ -331,7 +331,6 @@ async function main() {
     const editor = other.locator(`.cm-content[data-key="${key}"]`);
     await editor.waitFor();
     await editor.focus();
-    await other.keyboard.press("A");
     await other.keyboard.type(" in vim");
     await putBack("Vim words");
     const vimJoined = await until(async () => (await box.inputValue()) === "Vim words\n\nWords put back\n\nstill typing more in vim"
