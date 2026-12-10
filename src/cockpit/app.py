@@ -55,6 +55,7 @@ from cockpit import (
     accounts,
     actions,
     activity,
+    agent_use,
     auth,
     briefing,
     checker,
@@ -1547,7 +1548,11 @@ def create_app(
     codex_sign_in = codex_login.SignIn()
     # Antigravity's limits, read only while Gemini is enabled.
     gemini_quota = gemini_usage.Quota(gemini_usage.run_quota) if "gemini" in settings.providers else None
-    local = settings.auth_mode == "local"
+    # The use of the enabled ACP agents, for the Usage page, in config.ACP_PROVIDERS' order.
+    acp_use = {provider: use for provider, use in (("gemini", agent_use.GeminiUse(config.GEMINI_BRAIN)),
+                                                   ("grok", agent_use.GrokUse(config.GROK_SESSIONS)))
+               if provider in settings.providers}
+    local= settings.auth_mode == "local"
     public_host = urlsplit(settings.public_origin).netloc.lower()
     session_cookie = auth.LOCAL_SESSION_COOKIE if local else auth.SESSION_COOKIE
     cookie_attributes = auth.LOCAL_COOKIE_ATTRIBUTES if local else auth.COOKIE_ATTRIBUTES
@@ -4008,14 +4013,15 @@ def create_app(
         return report | {"repeats": report["repeats"] + requests.pop("repeats"), "permissions": requests}
 
     # Claude use per session and per skill at API list prices and as a share of a weekly limit (SPEC SESSION-9),
-    # the accounts' own weekly meters, Codex use (SPEC SESSION-10), and the last DAILY_DAYS of use and closed steps. `period` is "week", since the earliest start
-    # of the accounts' current weeks, or a number of days.
+    # the accounts' own weekly meters, Codex use (SPEC SESSION-10), Gemini's and Grok's use in `agents`, and the last
+    # DAILY_DAYS of use and closed steps. `period` is "week", since the earliest start of the accounts' current weeks,
+    # or a number of days.
     @app.get("/api/spend")
     def get_spend(conn: Conn, period: Annotated[str, Query(pattern=r"^(week|[0-9]{1,2})$")]) -> dict[str, Any]:
         now = datetime.now(UTC)
         # Keep the page's last completed reading across restarts while both indexes rebuild. The key's version changes
         # whenever the report's shape changes, so the page never gets a saved report it cannot draw.
-        cache_key = f"spend-report-v2:{period}" if period in ("week", "1", "7", "30") else None
+        cache_key = f"spend-report-v3:{period}" if period in ("week", "1", "7", "30") else None
         refreshing = spend_index.ready_at is None or codex_index.ready_at is None
         if refreshing and cache_key:
             saved = db.kv_get(conn, cache_key)
@@ -4041,8 +4047,18 @@ def create_app(
         hub_codex = installed_parts.codex_weeks(conn)
         daily = {"since": daily_since.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours": spend_index.hours(daily_since),
                  "codex_hours": codex_index.hours(daily_since, hub_codex), "steps": store.steps_closed(conn, daily_since)}
+        agents = []
+        for provider, use in acp_use.items():
+            used = use.summary(since, now)
+            for row in used["sessions"]:
+                row["name"] = names.get(row["session_id"]) or row["title"]
+            agents.append(used | {
+                "provider": provider, "hours": use.hours(daily_since, now),
+                # Grok reports its plan's limit only inside its own terminal.
+                "limits": gemini_quota.read(now) if provider == "gemini" and gemini_quota is not None else None,
+            })
         report = result | {"period": period, "limits": limits, "codex": codex_index.summary(since, now, hub_codex), "daily": daily,
-                           "refreshing": refreshing}
+                           "agents": agents, "refreshing": refreshing}
         if cache_key and not refreshing:
             db.kv_set(conn, cache_key, report)
         return report

@@ -13,6 +13,17 @@ const use = {
   calls: 1, usd: 0.02, week_percent: 0.001, plan_usd: 0.0005,
   subagent_usd: 0, woken_usd: 0, misses: 0, miss_tokens: 0, miss_usd: 0, paused_miss_usd: 0,
 };
+// Gemini before Antigravity has answered, with no use; Grok with one session.
+const kinds = { fresh: 1000, cached: 3000, output: 500, reasoning: 100 };
+const none = { fresh: 0, cached: 0, output: 0, reasoning: 0 };
+const agents = [
+  { provider: "gemini", total: none, calls: 0, usd: null, sessions: [], hours: [],
+    limits: { groups: [], captured_at: null, error: "" } },
+  { provider: "grok", total: kinds, calls: 2, usd: 0.25, limits: null,
+    hours: [{ hour: stamp, calls: 2, tokens: kinds, usd: 0.25 }],
+    sessions: [{ session_id: "grok-session-1", name: "Grok parser fix", title: "", cwd: "/example/parser", tokens: kinds,
+      calls: 2, usd: 0.25, models: ["grok-example"], first: stamp, last: stamp }] },
+];
 function report(period) {
   return {
     period, ready_at: stamp, since: stamp, total: use,
@@ -20,7 +31,7 @@ function report(period) {
       cwd: "/example/parser", kind: "terminal", first: stamp, last: stamp, turns: 1, use }],
     skills: [], origins: [], session_kinds: [], models: [], top_turns: [], miss_turns: [], unpriced_models: [],
     other_models: { calls: 0, tokens: { fresh: 0, cached: 0, output: 0 }, sessions: [] },
-    week_list_usd: 4000, plan_usd_per_percent: 0.5,
+    week_list_usd: 4000, plan_usd_per_percent: 0.5, agents,
     limits: { accounts: [], error: null },
     codex: { calls: 0, sessions: [], accounts: [], total: { fresh: 0, cached: 0, output: 0, reasoning: 0 },
       week_percent: 0, weeks: 0 },
@@ -51,6 +62,15 @@ async function main() {
       await page.waitForFunction(() => !document.querySelector("#spend-lede").textContent.includes("Updating usage"), null,
         { timeout: 12000 });
       assert.equal(await page.locator("#spend-more table").count(), 0, "closed tables wait for opening");
+      assert.match(await page.locator("#spend-limits").textContent(), /Reading Antigravity's limits/);
+      assert.match(await page.locator("#spend-limits").textContent(), /Run \/usage in Grok/);
+      assert.match(await page.locator("#spend-totals").textContent(), /4\.5 k.*Grok tokens, \$0\.25/);
+      assert.match(await page.locator("#spend-totals").textContent(), /Gemini tokens/);
+      assert.match(await page.locator(".daily-chart.grok").textContent(), /Grok/);
+      assert.match(await page.locator(".daily-chart.gemini").textContent(), /None/);
+      assert.match(await page.locator("#spend-where .rank-list.grok").textContent(), /Grok parser fix/);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0,
+        "the page does not scroll sideways");
       await page.getByRole("button", { name: "API price", exact: true }).click();
       await page.getByRole("button", { name: "24 hours", exact: true }).click();
       await page.waitForFunction(() => document.querySelector("#spend-lede").textContent.startsWith("The last 24 hours"));
@@ -59,6 +79,8 @@ async function main() {
       await page.waitForSelector(".sessions-table");
       assert.match(await page.locator(".sessions-table").textContent(), /Session for 1/);
       assert.match(await page.locator(".sessions-table").textContent(), /API price/);
+      assert.match(await page.locator("#spend-grok table").textContent(), /Grok parser fix.*\$0\.25/);
+      assert.match(await page.locator("#spend-gemini").textContent(), /Choose a longer period to find Gemini use/);
       await page.getByRole("button", { name: "Plan price", exact: true }).click();
       assert.match(await page.locator(".sessions-table").textContent(), /Plan price/);
       await page.locator("#spend-more > summary").click();

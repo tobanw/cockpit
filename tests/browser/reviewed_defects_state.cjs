@@ -200,7 +200,7 @@ check("usage keeps a refused account choice on show through redraws until one sa
   const w = world({ holdLeave: noop, TRY_MS: 30000, load: noop, render: () => w.run("draw()"),
     sendAction: async () => answer, h: (tag, props) => ({ tag, ...props }),
     document: { querySelectorAll: () => [], getElementById: () => ({ addEventListener: noop, replaceChildren: (...children) => { shown = children; } }) },
-    ui: { data: { unpriced_models: [] } }, MISS_DEFINITION: "" });
+    ui: { data: { unpriced_models: [], agents: [] } }, MISS_DEFINITION: "" });
   for (const name of ["renderLimits", "renderDaily", "fill", "lede", "renderTotals", "renderWhere", "renderMisses", "renderModels",
     "renderSessions", "renderSkills", "renderOrigins", "renderSessionKinds", "renderTop", "renderCodex", "dollars"]) w.context[name] = noop;
   w.run(part("usage.js", "let preferring =", "// The weekly resets inside the period"));

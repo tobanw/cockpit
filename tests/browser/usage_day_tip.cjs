@@ -25,7 +25,7 @@ function report(period) {
       cwd: "/example/parser", kind: "terminal", first: stamp, last: stamp, turns: 2, use }],
     skills: [], origins: [], session_kinds: [], models: [], top_turns: [], miss_turns: [], unpriced_models: [],
     other_models: { calls: 0, tokens: { fresh: 0, cached: 0, output: 0 }, sessions: [] },
-    week_list_usd: 4000, plan_usd_per_percent: 0.5,
+    week_list_usd: 4000, plan_usd_per_percent: 0.5, agents: [],
     limits: { accounts: [], error: null },
     codex: { calls: 0, sessions: [], accounts: [], total: { fresh: 0, cached: 0, output: 0, reasoning: 0 },
       week_percent: 0, weeks: 0 },

@@ -62,6 +62,8 @@ button.spend-readout { border: 0; margin: 0; background: none; color: inherit; f
 
 /* Four aligned figures, then one slim token-kind bar. */
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 24px; }
+/* With Gemini or Grok among them, the figures and the ranked lists stand three to a row. */
+.tiles:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .spend-note { min-height: 18px; margin: 8px 0 0; color: var(--text-3); font-size: var(--fs-meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kinds { margin-top: 12px; }
 .kinds[data-ghost] { min-height: 36px; }
@@ -77,6 +79,7 @@ button.spend-readout { border: 0; margin: 0; background: none; color: inherit; f
 
 /* Ranked bars align in open columns; extensions can still use .spend-card. */
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+.cards:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .cards.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .rank-list { min-width: 0; }
 .rank-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 28px; }
@@ -114,6 +117,7 @@ button.spend-readout { border: 0; margin: 0; background: none; color: inherit; f
 .rank-bar { height: 2px; background: var(--line); border-radius: 2px; }
 .rank-fill { display: block; height: 100%; min-width: 2px; background: var(--working); border-radius: 2px; }
 .rank-list.codex .rank-fill, .spend-card.codex .rank-fill { background: var(--codex); }
+.rank-list:is(.gemini, .grok) .rank-fill { background: var(--text-3); }
 /* The full tables, behind one disclosure. */
 .spend-more { margin-top: 20px; border-top: 1px solid var(--line); }
 .spend-more > summary {
@@ -178,9 +182,10 @@ details.spend-more.at-once::details-content { transition: none; }
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 96px;
   border-bottom: 1px solid var(--line-strong);
 }
-:is(.codex, .steps) .daily-days { height: 56px; }
+:is(.codex, .gemini, .grok, .steps) .daily-days { height: 56px; }
 .use { --daily-fill: var(--working); }
 .daily-chart.codex { --daily-fill: var(--codex); }
+.daily-chart:is(.gemini, .grok) { --daily-fill: var(--text-3); }
 .steps { --daily-fill: var(--accent); }
 .daily-day {
   display: flex; align-items: flex-end; justify-content: center; min-width: 0; margin: 0; padding: 0; border: 0;
@@ -269,12 +274,12 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 .prefer .seg button.prefer-chosen { position: relative; }
 .prefer-passed { position: absolute; inset: auto 6px 3px 6px; height: 2px; overflow: hidden; border-radius: 1px; background: color-mix(in oklab, var(--surface) 28%, transparent); }
 .prefer-passed::before { content: ""; display: block; width: var(--passed); height: 100%; background: var(--surface); }
-#spend-codex .section-head h2::before { --glyph: var(--mark-bot); }
+:is(#spend-codex, #spend-gemini, #spend-grok) .section-head h2::before { --glyph: var(--mark-bot); }
 
 @media (max-width: 900px) {
   .spend-layout { padding-top: 16px; }
   .spend-figure, :root .spend-figure { font-size: 20px; }
-  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cards, .cards:has(> :nth-child(5)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .spend-use-head .spend-controls { width: 100%; margin-left: 0; }
 }
 
@@ -284,9 +289,9 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   .spend-controls { margin-left: 0; }
   /* Two meters to a row, so Claude's accounts and Codex fit on one screen. */
   .meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cards, .cards.two { grid-template-columns: minmax(0, 1fr); }
+  .cards, .cards.two, .cards:has(> :nth-child(5)) { grid-template-columns: minmax(0, 1fr); }
   /* The four figures stand two to a row; an opened one takes the row for its explanation. */
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
+  .tiles, .tiles:has(> :nth-child(5)) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
   .spend-readout[aria-expanded="true"] { grid-column: 1 / -1; }
   .spend-readout { min-height: 44px; }
   .spend-controls { width: 100%; }
@@ -301,7 +306,7 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   .measure .kind-bar { width: 64px; }
   .daily-plot { grid-template-columns: 40px minmax(0, 1fr); }
   .daily-days { height: 72px; }
-  :is(.codex, .steps) .daily-days { height: 44px; }
+  :is(.codex, .gemini, .grok, .steps) .daily-days { height: 44px; }
   .sort-key { min-height: 32px; }
 }
 

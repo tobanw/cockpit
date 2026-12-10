@@ -5,11 +5,12 @@
 // host (spend.py) and Codex's own session files (codex.py): Claude's total, Codex's total, the share used by
 // subagents and the cost of cache misses as figures, the cost by kind of token, where the use went (sessions,
 // skills, what started the work, Codex sessions) and the work with the costliest cache misses as ranked bars. The
-// full tables per model, session, skill and turn, and per Codex session, sit behind one disclosure. Claude use shows
+// full tables per model, session, skill and turn, and per Codex, Gemini and Grok session, sit behind one disclosure. Claude use shows
 // in one measure the user picks: the share of one account's weekly limit (the default), the cost at API list prices,
 // or that share at the plan's price (400 % = $200); hovers give all three. Codex has no price, so its use shows as a
-// share of its own weekly limit in every measure (SESSION-10). The tables sort by any column; the page checks for
-// new numbers every minute.
+// share of its own weekly limit in every measure (SESSION-10). Gemini and Grok, where enabled, show in tokens beside
+// them, with Antigravity's weekly limits as Gemini's meters and the price Grok records. The tables sort by any column;
+// the page checks for new numbers every minute.
 
 const POLL_MS = 60e3;
 // While Cockpit has just started and is still reading the transcripts, the page asks again this soon.
@@ -89,7 +90,10 @@ const ui = {
   lineOn: false,
   tablesDirty: true,
   sort: { models: "value", origins: "value", session_kinds: "value", sessions: "value", skills: "value" },
-  all: { models: false, origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false, other: false },
+  all: {
+    models: false, origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false, other: false,
+    gemini: false, grok: false,
+  },
   // The rows whose breakdown is open, and the day whose figures show under the charts; a poll's redraw keeps them.
   opened: new Set(), day: null,
 };
@@ -242,9 +246,13 @@ function meter({ name, plan, used, elapsed, pace, line, title }) {
   if (used !== null) {
     const fill = h("span", { class: "meter-used" });
     fill.style.width = `${Math.min(100, used)}%`;
-    const tick = h("span", { class: "meter-tick" });
-    tick.style.left = `${elapsed}%`;
-    bar.append(fill, tick);
+    bar.append(fill);
+    // A week that has not started has no time gone to mark.
+    if (elapsed !== null) {
+      const tick = h("span", { class: "meter-tick" });
+      tick.style.left = `${elapsed}%`;
+      bar.append(tick);
+    }
   }
   return h("div", { class: `meter ${pace || "unknown"}`, title },
     h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: name }), plan && h("span", { class: "meter-plan", text: plan })),
@@ -275,6 +283,37 @@ function modelMeter(account, week) {
     name: `${week.model} · ${account.email}`, plan: "", used: week.used, elapsed: week.elapsed, pace: week.pace,
     line: week.used === null ? `No ${week.model} use reported since it reset` : weekLine(week),
     title: `The weekly limit that counts ${week.model}'s use alone\nReported ${moment(account.captured_at)}`,
+  });
+}
+
+// Gemini and Grok (agent_use.py), where enabled. Neither records what share of a limit a call took, so their use
+// shows in tokens in every measure.
+const AGENT_NAMES = { gemini: "Gemini", grok: "Grok" };
+
+// An agent's tokens: the input, cached part included, and the output, which holds the reasoning.
+const agentTokens = ({ fresh, cached, output }) => fresh + cached + output;
+
+// Antigravity records no reasoning count.
+const agentKinds = (provider) => CODEX_KINDS.filter(([kind]) => provider !== "gemini" || kind !== "reasoning");
+
+// Gemini's meters are Antigravity's week for each group of models it runs (gemini_usage.py); Grok gives Cockpit no
+// limit to read.
+function agentMeters({ provider, limits }) {
+  const unknown = (name, line, title) => meter({ name, plan: "", used: null, elapsed: null, pace: null, line, title });
+  if (provider === "grok") return [unknown("Grok", "Run /usage in Grok to see its limit", "Grok reports its plan's limit only in its own terminal")];
+  if (!limits.groups.length) {
+    return [unknown("Gemini", limits.error ? "Its limits could not be read" : "Reading Antigravity's limits…",
+      limits.error || "Antigravity's weekly limits")];
+  }
+  return limits.groups.map(({ name, week }) => {
+    // "Gemini Models" and "Claude and GPT models" without their last word, which a card has no room for.
+    const group = name.replace(/ models$/i, "");
+    return meter({
+      name: group, plan: "Antigravity", used: week.used, elapsed: week.elapsed, pace: week.pace,
+      line: limits.error ? `Last read ${moment(limits.captured_at)}; reading it again failed`
+        : week.used !== null && week.resets_at === null ? "Its week has not started" : weekLine(week),
+      title: [`Antigravity's weekly limit for ${group}`, `Reported ${moment(limits.captured_at)}`, limits.error].filter(Boolean).join("\n"),
+    });
   });
 }
 
@@ -323,7 +362,8 @@ function renderLimits(data) {
     !accounts.length && !error ? h("p", { class: "note", text: "Run a Claude session to report its limits" }) : null,
     h("div", { class: "meters" }, claudeCards),
     preferenceRow(accounts),
-    codex.length ? h("div", { class: "meters" }, codexCards) : null);
+    codex.length ? h("div", { class: "meters" }, codexCards) : null,
+    data.agents.length ? h("div", { class: "meters" }, data.agents.flatMap(agentMeters)) : null);
 }
 
 // Which account new sessions start on (SPEC SESSION-17), and the user's choice to send them to one account for a
@@ -474,6 +514,20 @@ function codexTile(codex) {
   return readout;
 }
 
+function agentTile({ provider, total, calls, sessions, usd }) {
+  const name = AGENT_NAMES[provider];
+  const made = `${calls.toLocaleString("en-US")} calls in ${sessions.length} sessions`;
+  const price = usd === null ? null : `${dollars(usd)} at ${name}'s price`;
+  const label = `${name}, ${tokens(agentTokens(total))} tokens`;
+  const detail = [label,
+    calls ? `${made}; ${shareOf(total.cached, total.fresh + total.cached)} of the input read from the cache, ${tokens(total.output)} tokens out.`
+      : `Choose a longer period to find ${name} use`,
+    price, "", ...agentKinds(provider).map(([kind, words]) => `${words}: ${tokens(total[kind])} tokens`),
+  ].filter((line) => line !== null).join("\n");
+  return tile(tokens(agentTokens(total)), [h("strong", { text: name }), usd === null ? " tokens" : ` tokens, ${dollars(usd)}`],
+    shortHover(label, price || made), detail, `tile:${provider}`);
+}
+
 // The share a part makes of a whole, as a percent.
 function shareOf(part, whole) {
   return percent(whole ? (part / whole) * 100 : 0);
@@ -510,6 +564,7 @@ function renderTotals(data) {
     h("div", { class: "tiles" },
       tile(measured(use.usd), label, shortHover(totalLabel(data), calls), claudeDetail, "tile:claude"),
       codexTile(data.codex),
+      data.agents.map(agentTile),
       tile(shareOf(use.subagent_usd, use.usd), ["used by ", h("strong", { text: "subagents" })],
         shortHover(`${shareOf(use.subagent_usd, use.usd)} of Claude use, ${measured(use.subagent_usd)}`, `${shareOf(use.woken_usd, use.usd)} after background tasks`),
         `Subagents: ${measured(use.subagent_usd)}, ${shareOf(use.subagent_usd, use.usd)} of Claude use.\n`
@@ -596,7 +651,12 @@ function renderWhere(data) {
       card("Codex", rankList(data.codex.sessions.slice(0, RANK_ROWS).map((row) => ({
         value: row.week_percent, figure: percent(row.week_percent), exact: exactValue(row.week_percent, "%"), name: folder(row.cwd) || row.session_id,
         key: `where-codex:${row.session_id}`, more: codexTitle(row), meta: `${codexAccount(data.codex, row)}${CODEX_SOURCES[row.source] || row.source || "unknown start"}, ${row.calls} calls, from ${moment(row.first)}`,
-      })), "Choose a longer period to find Codex use"), "spend-codex", "codex")));
+      })), "Choose a longer period to find Codex use"), "spend-codex", "codex"),
+      data.agents.map(({ provider, sessions }) => card(AGENT_NAMES[provider], rankList(sessions.slice(0, RANK_ROWS).map((row) => ({
+        value: agentTokens(row.tokens), figure: tokens(agentTokens(row.tokens)), exact: exactValue(agentTokens(row.tokens), "tokens"),
+        name: row.name || folder(row.cwd) || row.session_id, key: `where-${provider}:${row.session_id}`, more: agentTitle(provider, row),
+        meta: `${folder(row.cwd) || "unknown folder"}, ${row.calls} calls, from ${moment(row.first)}`,
+      })), `Choose a longer period to find ${AGENT_NAMES[provider]} use`), `spend-${provider}`, provider))));
 }
 
 // What a cache miss is, in the words spend.py counts it by.
@@ -662,7 +722,7 @@ function renderDaily(data) {
   first.setHours(24, 0, 0, 0);
   const days = [];
   for (let start = first; start <= new Date(); start = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1)) {
-    days.push({ start, use: null, codex: 0, done: 0, dismissed: 0 });
+    days.push({ start, use: null, codex: 0, agents: Object.fromEntries(data.agents.map(({ provider }) => [provider, 0])), done: 0, dismissed: 0 });
   }
   const byKey = new Map(days.map((day) => [dayKey(day.start), day]));
   for (const day of localDays(hours)) {
@@ -672,6 +732,12 @@ function renderDaily(data) {
   for (const hour of data.daily.codex_hours) {
     const row = byKey.get(dayKey(new Date(hour.hour)));
     if (row) row.codex += hour.week_percent;
+  }
+  for (const { provider, hours: used } of data.agents) {
+    for (const hour of used) {
+      const row = byKey.get(dayKey(new Date(hour.hour)));
+      if (row) row.agents[provider] += agentTokens(hour.tokens);
+    }
   }
   for (const step of steps) {
     const row = byKey.get(dayKey(new Date(step.closed_at)));
@@ -691,7 +757,7 @@ function renderDaily(data) {
   // `anyOf` is what a day's tooltip can say under this chart: a chart keeps its days while one of them has any of it.
   const chart = (kind, title, valueOf, anyOf, tick) => {
     const top = niceTop(Math.max(0, ...days.map(valueOf)));
-    const words = kind === "use" ? "Claude" : kind === "codex" ? "Codex" : title;
+    const words = kind === "use" ? "Claude" : kind === "codex" ? "Codex" : AGENT_NAMES[kind] || title;
     // The hover says what the name leaves out.
     const name = h("div", { class: "daily-title", text: words, title: title === words ? null : shortHover(title) });
     // A measure with nothing on any day is its name and "None": an empty plot would take a chart's room to say so.
@@ -739,6 +805,8 @@ function renderDaily(data) {
     h("div", { class: "daily" },
       chart("use", measure.words, useOf, useOf, (at) => (ui.measure === "week" ? `${axisFigure(at)} %` : `$${axisFigure(at)}`)),
       chart("codex", "Codex, as a share of its own weekly limit", (day) => day.codex, (day) => day.codex, (at) => `${axisFigure(at)} %`),
+      data.agents.map(({ provider }) => chart(provider, `${AGENT_NAMES[provider]}, in tokens`,
+        (day) => day.agents[provider], (day) => day.agents[provider], tokens)),
       chart("steps", "Steps done", (day) => day.done, (day) => day.done + day.dismissed, (at) => String(at)),
       h("div", { class: "daily-dates daily-axis", "aria-hidden": "true" }, days.flatMap((day, at) => {
         if (day.start.getDay() !== 1) return [];
@@ -753,11 +821,12 @@ function renderDaily(data) {
 
 // The tooltip and the pinned breakdown use the same figures and units.
 function dayFigures(day) {
-  const { use, codex, done, dismissed } = day;
+  const { use, codex, agents, done, dismissed } = day;
   return [
     ["Claude", `${exactValue(use?.week_percent || 0, "%")} of a week`],
     ["Claude API price", exactValue(use?.usd || 0, "$")],
     ["Codex", `${exactValue(codex, "%")} of its own week`],
+    ...Object.entries(agents).map(([provider, count]) => [AGENT_NAMES[provider], exactValue(count, "tokens")]),
     ["Steps done", String(done)],
     ["Steps dismissed", String(dismissed)],
     ...(use && done ? [
@@ -1096,6 +1165,51 @@ function renderCodex(data) {
     otherModelUse(data.other_models));
 }
 
+// A Gemini or Grok session's breakdown: where it ran, its models, its price where the agent records one and its tokens.
+function agentTitle(provider, row) {
+  return [
+    row.cwd, row.session_id, `Models ${row.models.join(", ")}`, `First call ${moment(row.first)}, last ${moment(row.last)}`, "",
+    row.usd === null ? null : `${dollars(row.usd)} at ${AGENT_NAMES[provider]}'s price`,
+    ...agentKinds(provider).map(([kind, label]) => `${label}: ${tokens(row.tokens[kind])} tokens`),
+  ].filter((line) => line !== null).join("\n");
+}
+
+// An agent that is not enabled leaves its section out.
+function renderAgent(data, provider) {
+  const section = document.getElementById(`spend-${provider}`);
+  const agent = data.agents.find((each) => each.provider === provider);
+  section.hidden = !agent;
+  if (!agent) return;
+  const name = AGENT_NAMES[provider];
+  const priced = agent.usd !== null;
+  const kinds = agentKinds(provider);
+  const rows = ui.all[provider] ? agent.sessions : agent.sessions.slice(0, TOP_ROWS);
+  const mostCalls = Math.max(0, ...agent.sessions.map((row) => row.calls));
+  const mostUsd = Math.max(0, ...agent.sessions.map((row) => row.usd || 0));
+  const most = Object.fromEntries(kinds.map(([kind]) => [kind, Math.max(0, ...agent.sessions.map((row) => row.tokens[kind]))]));
+  fill(`spend-${provider}`,
+    head(`${provider}-title`, name, `Counted apart from Claude, from ${name}'s session files on the host.`
+      + (priced ? ` The price is the one ${name} records for each turn.` : "")),
+    agent.sessions.length
+      ? [
+          h("p", { class: "spend-count", text: `${agent.calls.toLocaleString("en-US")} model calls in ${agent.sessions.length} sessions, `
+            + `${tokens(agentTokens(agent.total))} tokens${priced ? `, ${dollars(agent.usd)}` : ""}.` }),
+          h("div", { class: "table-scroll" },
+            h("table", { class: "spend-table codex-table" },
+              h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "name-col", text: "Session" }),
+                h("th", { scope: "col", text: "Calls" }), priced && h("th", { scope: "col", text: "Price" }),
+                kinds.map(([, label, meaning]) => h("th", { scope: "col", title: meaning, text: label })))),
+              h("tbody", {}, rows.map((row) => openRow(`${provider}:${row.session_id}`, kinds.length + (priced ? 3 : 2), agentTitle(provider, row),
+                [h("span", { class: "row-name", text: row.name || folder(row.cwd) || row.session_id }),
+                  h("span", { class: "row-meta", text: `${folder(row.cwd) || "unknown folder"} · ${row.session_id.slice(0, 8)} · last call ${moment(row.last)}` })],
+                [heatCell(row.calls.toLocaleString("en-US"), row.calls, mostCalls, false),
+                  priced ? heatCell(dollars(row.usd), row.usd, mostUsd, false) : null,
+                  kinds.map(([kind]) => heatCell(tokens(row.tokens[kind]), row.tokens[kind], most[kind], false))]))))),
+          showAll(provider, agent.sessions.length, TOP_ROWS),
+        ]
+      : h("p", { class: "note", text: `Choose a longer period to find ${name} use` }));
+}
+
 // One line: the period the figures cover and when they were read; how they are counted is under the figures.
 function lede(data) {
   const updated = `Updated ${clock(data.ready_at)}.${data.refreshing ? " Updating usage from session files…" : ""}`;
@@ -1131,6 +1245,7 @@ function draw() {
   if (document.getElementById("spend-more").open) renderTables();
   fill("spend-method",
     `Claude Code's and Codex's calls, read from their session files on the host; this week begins when the earlier of the Claude accounts' current weeks began. `
+    + (data.agents.length ? `${data.agents.map(({ provider }) => `${AGENT_NAMES[provider]}'s`).join(" and ")} tokens come from their own session files. ` : "")
     + `List prices per million tokens on Opus 5.5: $4 input, $20 output, $0.20 for a cache read. `
     + `The weekly share is an estimate using ${dollars(data.week_list_usd)} of list-price use as its reference budget. A turn runs from one prompt to the next; a subagent's calls count in the turn it started in, `
     + `and so does the work after a background command or subagent finished and woke the session.\n\n${MISS_DEFINITION}`);
@@ -1149,6 +1264,7 @@ function renderTables() {
   renderSessionKinds(data);
   renderTop(data);
   renderCodex(data);
+  for (const provider of Object.keys(AGENT_NAMES)) renderAgent(data, provider);
   ui.tablesDirty = false;
 }
 
