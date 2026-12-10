@@ -32,13 +32,9 @@
 .spend-controls button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
 .spend-lede { min-height: 18px; margin: 0 0 12px; color: var(--text-3); font-size: var(--fs-meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Weekly meters keep their shared component; use figures align directly on the page. */
+/* The Server page's row of figures. */
 .meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .meters + .meters { margin-top: 8px; }
-.meter {
-  display: flex; flex-direction: column; gap: 3px; padding: 8px 12px;
-  background: var(--shield-well); box-shadow: var(--shield-well-in); cursor: help;
-}
 /* A figure opens its explanation in place. */
 .spend-readout { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 60px; padding: 0; }
 .spend-readout .spend-figure { color: var(--text); }
@@ -47,25 +43,53 @@
 button.spend-readout { border: 0; margin: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .spend-readout > .breakdown { display: block; margin-bottom: 0; }
 .spend-figure { font: 400 32px/1 var(--sans); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--shield-lit); }
-:is(.spend-label, .meter-line) { font-size: var(--fs-meta); line-height: 16px; color: var(--lamp-grey); }
-.meter-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-meta); line-height: 16px; color: var(--shield-text); }
-.meter-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meter-plan { flex-shrink: 0; color: var(--lamp-grey); }
+.spend-label { font-size: var(--fs-meta); line-height: 16px; color: var(--lamp-grey); }
+/* The weekly limits: one panel, a row per limit with its columns lined up and a rule between agents. */
+.limits { padding: 2px 14px; background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
+.limit-group { padding: 4px 0; }
+.limit-group + .limit-group { border-top: 1px solid var(--line); }
+.meter {
+  display: grid; grid-template-columns: 56px minmax(0, 240px) 52px minmax(80px, 1fr) minmax(0, 250px);
+  grid-template-areas: "agent who figure bar line"; align-items: center; column-gap: 16px; min-height: 28px;
+  font-size: var(--fs-meta); line-height: 16px; cursor: help;
+}
+/* A long account name or reset time wraps: cut short, it could not be read anywhere. */
+.meter > span { min-width: 0; overflow-wrap: anywhere; }
+.meter-agent { grid-area: agent; color: var(--text); font-weight: 600; }
+/* An agent is named once; its further rows keep the name for a reader. */
+.meter + .meter .meter-agent { opacity: 0; }
+.meter-who { grid-area: who; color: var(--text-2); }
+.meter-figure { grid-area: figure; color: var(--text); font-size: 15px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.meter.unknown .meter-figure { color: var(--text-3); }
+.meter-line { grid-area: line; color: var(--text-3); }
 /* A meter's bar, as the header's: filled to the share used in the pace's colour, a tick where the clock is. */
 .meter.under { --pace: var(--lamp-green); }
-.meter.near { --pace: var(--lamp-orange); }
+.meter.near { --pace: var(--lamp-orange); --pace-fill: var(--lamp-orange-fill); }
 .meter.over { --pace: var(--lamp-red); }
-.meter-bar { position: relative; height: 4px; margin: 2px 0; background: repeating-linear-gradient(to right, oklch(0.27 0.02 258) 0 3px, transparent 3px 4px); }
-.meter-used { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(to right, var(--pace, var(--shield-label)) 0 3px, transparent 3px 4px); }
-.meter-tick { position: absolute; top: -3px; width: 1px; height: 10px; margin-left: -1px; background: var(--shield-text); }
-.meter.unknown .spend-figure { color: var(--lamp-grey); }
+.meter > .meter-bar { grid-area: bar; position: relative; height: 3px; overflow: visible; background: var(--line-strong); }
+.meter > .meter-bar.blank { background: none; }
+.meter-used { position: absolute; inset: 0 auto 0 0; background: var(--pace-fill, var(--pace, var(--text-3))); }
+.meter-tick { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--text); }
+@media (max-width: 900px) {
+  /* The bar and the reset move under the name. */
+  .meter {
+    grid-template-columns: 56px minmax(0, 1fr) auto; grid-template-areas: "agent who figure" ". bar bar" ". line line";
+    row-gap: 4px; padding: 6px 0;
+  }
+  .meter.sum { grid-template-areas: "agent who figure" ". line line"; }
+  .meter > .meter-bar.blank { display: none; }
+}
 
 /* Four aligned figures, then one slim token-kind bar. */
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 24px; }
-/* With Gemini or Grok among them, the figures and the ranked lists stand three to a row. */
-.tiles:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: start; gap: 24px; }
 .spend-note { min-height: 18px; margin: 8px 0 0; color: var(--text-3); font-size: var(--fs-meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kinds { margin-top: 12px; }
+.kinds-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.kinds-head .card-title { margin: 0; white-space: nowrap; }
+.kinds-head .spend-note { min-width: 0; margin: 0; }
+.kinds { margin-top: 6px; }
+/* The shares of Claude's use stand apart from the token kinds, at the line's end. */
+.kinds-legend .kinds-share:first-of-type, .kinds-legend li:not(.kinds-share) + .kinds-share { margin-left: auto; }
+.kinds-share .kind-detail { color: var(--text-2); }
 .kinds[data-ghost] { min-height: 36px; }
 .kinds[data-ghost] > .ghost-bar { height: 6px; }
 .kinds .kind-bar { height: 6px; gap: 2px; border-radius: 0; }
@@ -79,6 +103,7 @@ button.spend-readout { border: 0; margin: 0; background: none; color: inherit; f
 
 /* Ranked bars align in open columns; extensions can still use .spend-card. */
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+/* With Gemini or Grok among them, the ranked lists stand three to a row: Claude's, then each agent's sessions. */
 .cards:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .cards.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .rank-list { min-width: 0; }
@@ -166,7 +191,7 @@ details.spend-more.at-once::details-content { transition: none; }
 .kinds-table tbody th { cursor: help; }
 
 /* Daily columns keep only a top-scale value, the zero baseline and a shared date axis. */
-.daily { display: grid; gap: 12px; }
+.daily { display: grid; gap: 8px; }
 .daily-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 22px; }
 .daily-title { color: var(--text-2); font-size: var(--fs-meta); }
 .daily-scale { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
@@ -179,10 +204,10 @@ details.spend-more.at-once::details-content { transition: none; }
 .daily-axis:not(.daily-dates) > span:nth-child(2) { top: 50%; }
 .daily-axis:not(.daily-dates) > span:nth-child(3) { top: 100%; }
 .daily-days {
-  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 96px;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 72px;
   border-bottom: 1px solid var(--line-strong);
 }
-:is(.codex, .gemini, .grok, .steps) .daily-days { height: 56px; }
+:is(.codex, .gemini, .grok, .steps) .daily-days { height: 40px; }
 .use { --daily-fill: var(--working); }
 .daily-chart.codex { --daily-fill: var(--codex); }
 .daily-chart:is(.gemini, .grok) { --daily-fill: var(--text-3); }
@@ -239,15 +264,8 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 /* Other models in Claude Code sessions, under Codex's own sessions. */
 .other-title { margin-top: 20px; }
 
-/* The readouts are cards of the page, the figures in Inter, the bars plain lines as in the header. Under
-:root, so they win over the base rules above. */
-:root .meter { background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius); }
+/* The figures in Inter, under :root so they win over the base rule above. */
 :root .spend-figure { font: 600 30px/1 var(--sans); letter-spacing: -.02em; }
-:root .meter-name { color: var(--text-2); }
-:root .meter.near { --pace-fill: var(--lamp-orange-fill); }
-:root .meter-bar { height: 3px; background: var(--line-strong); }
-:root .meter-used { background: var(--pace-fill, var(--pace, var(--text-3))); }
-:root .meter-tick { top: -2px; height: 7px; background: var(--text); }
 
 /* Section headings: an emblem per section (icons.js). */
 #spend-where .section-head h2::before { --glyph: var(--mark-chart); }
@@ -287,11 +305,11 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   .spend-layout { padding: 14px 16px 32px; }
   .spend-head h1 { font-size: 22px; }
   .spend-controls { margin-left: 0; }
-  /* Two meters to a row, so Claude's accounts and Codex fit on one screen. */
+  /* The Server page's figures, two to a row. */
   .meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cards, .cards.two, .cards:has(> :nth-child(5)) { grid-template-columns: minmax(0, 1fr); }
   /* The four figures stand two to a row; an opened one takes the row for its explanation. */
-  .tiles, .tiles:has(> :nth-child(5)) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
   .spend-readout[aria-expanded="true"] { grid-column: 1 / -1; }
   .spend-readout { min-height: 44px; }
   .spend-controls { width: 100%; }
@@ -301,12 +319,14 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   .card-more { min-width: 44px; }
   .kinds[data-ghost] { min-height: 104px; }
   #spend-misses .section-head .hint { flex-basis: 100%; }
-  :is(.meter, .spend-card) { padding: 7px 10px; }
+  .spend-card { padding: 7px 10px; }
+  .kinds-head { flex-wrap: wrap; gap: 2px 12px; }
+  .kinds-head .spend-note { white-space: normal; }
   .spend-table .name-col { max-width: 200px; }
   .measure .kind-bar { width: 64px; }
   .daily-plot { grid-template-columns: 40px minmax(0, 1fr); }
-  .daily-days { height: 72px; }
-  :is(.codex, .gemini, .grok, .steps) .daily-days { height: 44px; }
+  .daily-days { height: 56px; }
+  :is(.codex, .gemini, .grok, .steps) .daily-days { height: 32px; }
   .sort-key { min-height: 32px; }
 }
 

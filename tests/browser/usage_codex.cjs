@@ -40,7 +40,9 @@ function pageNow() {
   };
   const card = document.querySelector(".rank-list.codex");
   return {
-    meters: [...document.querySelectorAll("#spend-limits .meter")].map(text).filter((line) => line.startsWith("Codex")),
+    // A limit's row as its words: the agent, whose limit, the share used and the reset.
+    meters: [...document.querySelectorAll("#spend-limits .meter")]
+      .map((row) => [...row.children].map(text).filter(Boolean).join(" ")).filter((line) => line.startsWith("Codex ")),
     chart: text(document.querySelector(".daily-chart.codex .daily-title")),
     chartTitle: hover(".daily-chart.codex .daily-title"),
     tile: text(document.querySelector(".spend-readout.codex")),
@@ -92,7 +94,8 @@ async function main() {
         await page.waitForSelector(".rank-list.codex", { timeout: COUNTED_MS });
         // Cockpit's first count reads the Codex accounts one after another, and the page asks again every minute.
         await page.waitForFunction((count) => [...document.querySelectorAll("#spend-limits .meter")]
-          .filter((el) => el.textContent.startsWith("Codex · ") && /%/.test(el.querySelector(".spend-figure").textContent)).length >= count,
+          .filter((el) => el.querySelector(".meter-agent").textContent === "Codex" && !el.classList.contains("sum")
+            && /%/.test(el.querySelector(".meter-figure").textContent)).length >= count,
         CODEX_ACCOUNTS, { timeout: COUNTED_MS }).catch(() => {});
         await page.evaluate(() => { document.getElementById("spend-more").open = true; });
         await page.evaluate(() => document.fonts.ready);
@@ -102,11 +105,11 @@ async function main() {
         now.tileDetails = await page.locator(".spend-readout.codex .breakdown").textContent();
         await context.close();
         const where = `${width} px ${scheme}`;
-        const accounts = now.meters.filter((line) => line.startsWith("Codex · "));
+        const accounts = now.meters.filter((line) => !line.startsWith("Codex All accounts "));
         check(`${where}: a weekly meter for each Codex account`, accounts.length === CODEX_ACCOUNTS && accounts.every((line) => /%/.test(line)),
           now.meters.join(" | "));
         check(`${where}: the Codex accounts' sum when there are several`,
-          (CODEX_ACCOUNTS > 1) === now.meters.some((line) => line.startsWith("Codex, all accounts")), now.meters.join(" | "));
+          (CODEX_ACCOUNTS > 1) === now.meters.some((line) => line.startsWith("Codex All accounts ")), now.meters.join(" | "));
         check(`${where}: Codex's chart in the last 30 days`, now.chart === "Codex" && /weekly limit|own week/.test(now.chartTitle), now.chart);
         check(`${where}: Codex's readout with detail on hover`, /%.*Codex/.test(now.tile) && /own weekly limit|weeks in this period allow/.test(now.tileTitle), `${now.tile}; ${now.tileTitle}`);
         check(`${where}: Codex's full weekly allowance and tokens in its breakdown`,

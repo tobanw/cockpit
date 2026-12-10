@@ -239,10 +239,12 @@ const SHARE_COLUMNS = [
   },
 ];
 
-// One weekly meter: the share used, a bar filled to it with a tick where the clock is, coloured by pace as in the
-// header (usage.py pace), and when it resets. `used` is the figure the account reports, which the bar fills to.
-function meter({ name, plan, used, elapsed, pace, line, title }) {
-  const bar = h("span", { class: "meter-bar", "aria-hidden": "true" });
+// One weekly limit as a row: whose it is, the share used, a bar filled to it with a tick where the clock is, coloured
+// by pace as in the header (usage.py pace), and when it resets. `used` is the figure the account reports, which the
+// bar fills to. The rows' columns line up, so the limits read down as one table.
+function meter({ agent, name, used, elapsed, pace, line, title }) {
+  // An unknown share has no track: an empty one would read as unused.
+  const bar = h("span", { class: used === null ? "meter-bar blank" : "meter-bar", "aria-hidden": "true" });
   if (used !== null) {
     const fill = h("span", { class: "meter-used" });
     fill.style.width = `${Math.min(100, used)}%`;
@@ -255,35 +257,98 @@ function meter({ name, plan, used, elapsed, pace, line, title }) {
     }
   }
   return h("div", { class: `meter ${pace || "unknown"}`, title },
-    h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: name }), plan && h("span", { class: "meter-plan", text: plan })),
-    h("span", { class: "spend-figure", text: used === null ? "–" : meterPercent(used) }),
+    h("span", { class: "meter-agent", text: agent }),
+    h("span", { class: "meter-who", text: name }),
+    h("span", { class: "meter-figure", text: used === null ? "–" : meterPercent(used) }),
     bar,
     h("span", { class: "meter-line", text: line }));
 }
 
 // Several accounts' meters added up. Each account allows 100 % a week.
-function sumMeter(name, used, count) {
-  return h("div", {
-    class: "meter sum",
-  },
-    h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: name })),
-    h("span", { class: "spend-figure", text: meterPercent(used) }),
-    h("span", { class: "meter-line", text: `of ${count * 100} % for ${count} accounts` }));
+function sumMeter(agent, used, count) {
+  return h("div", { class: "meter sum" },
+    h("span", { class: "meter-agent", text: agent }),
+    h("span", { class: "meter-who", text: "All accounts" }),
+    h("span", { class: "meter-figure", text: meterPercent(used) }),
+    h("span", { class: "meter-bar blank", "aria-hidden": "true" }),
+    h("span", { class: "meter-line", text: `Of ${count * 100} % for ${count} accounts` }));
 }
 
 function weekLine(week) {
   if (week.used === null) return "No use since its week reset";
-  const gone = week.counted_until ? `${week.elapsed} % of the time until ${moment(week.counted_until)} gone` : `${week.elapsed} % of its week gone`;
-  return `${gone} · resets ${moment(week.resets_at)}, in ${countdown(week.resets_at)}`;
+  if (week.counted_until) return `Counts until ${moment(week.counted_until)}, in ${countdown(week.counted_until)}`;
+  return `Resets ${moment(week.resets_at)}, in ${countdown(week.resets_at)}`;
 }
 
-// A Claude account's weekly limit that counts one model's use alone (usage.py model_week), beside its week for all models.
+// How far through its week a limit is, for its hover: the bar's tick in words.
+function weekGone(week) {
+  if (week.used === null || week.elapsed === null) return null;
+  return week.counted_until
+    ? `${week.elapsed} % of the time until ${moment(week.counted_until)} gone; resets ${moment(week.resets_at)}`
+    : `${week.elapsed} % of its week gone`;
+}
+
+const hoverLines = (...lines) => lines.filter(Boolean).join("\n");
+
+// An account's name with its plan, where it reports one.
+const withPlan = (name, plan) => [name, plan].filter(Boolean).join(" · ");
+
+// A Claude account's weekly limit that counts one model's use alone (usage.py model_week), under its week for all models.
 function modelMeter(account, week) {
   return meter({
-    name: `${week.model} · ${account.email}`, plan: "", used: week.used, elapsed: week.elapsed, pace: week.pace,
+    agent: "Claude", name: `${week.model} · ${account.email}`, used: week.used, elapsed: week.elapsed, pace: week.pace,
     line: week.used === null ? `No ${week.model} use reported since it reset` : weekLine(week),
-    title: `The weekly limit that counts ${week.model}'s use alone\nReported ${moment(account.captured_at)}`,
+    title: hoverLines(`The weekly limit that counts ${week.model}'s use alone`, weekGone(week), `Reported ${moment(account.captured_at)}`),
   });
+}
+
+// A part of this install (window.cockpitUsagePart) may draw limits in place of the machine's own: while its
+// ownsLimits() says so, they hide. It calls redrawLimits when that answer changes.
+function redrawLimits() {
+  if (ui.data) renderLimits(ui.data);
+}
+
+// The machine's own accounts, a group of rows per agent.
+function renderLimits(data) {
+  const part = document.getElementById("spend-limits");
+  part.hidden = Boolean(window.cockpitUsagePart?.ownsLimits());
+  if (part.hidden) return;
+  const { accounts, error } = data.limits;
+  const weeks = accounts.map((account) => ({ account, week: account.windows.find((window) => window.key === "seven_day") }));
+  const known = weeks.filter(({ week }) => week.used !== null);
+  const sum = known.reduce((total, { week }) => total + week.used, 0);
+  const codex = data.codex.accounts;
+  const codexSum = codex.reduce((total, { week }) => total + (week && week.used !== null ? week.used : 0), 0);
+  const claudeRows = [
+    accounts.length > 1 && sumMeter("Claude", sum, accounts.length),
+    ...weeks.flatMap(({ account, week }) => [meter({
+      agent: "Claude", name: withPlan(account.email, account.plan), used: week.used, elapsed: week.elapsed, pace: week.pace,
+      line: weekLine(week),
+      title: hoverLines(account.model_weeks.length ? "The weekly limit all models share" : null, weekGone(week),
+        `Reported ${moment(account.captured_at)}`),
+    }), ...account.model_weeks.map((modelWeek) => modelMeter(account, modelWeek))]),
+  ];
+  const codexRows = [
+    codex.length > 1 && sumMeter("Codex", codexSum, codex.length),
+    ...codex.map(({ email, folder, week }) => week
+      ? meter({
+          agent: "Codex", name: withPlan(email || folder, week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`),
+          used: week.used, elapsed: week.elapsed, pace: week.pace, line: weekLine(week),
+          title: hoverLines("Codex's own weekly limit", weekGone(week), `Reported ${moment(week.captured_at)}`),
+        })
+      : meter({
+          agent: "Codex", name: email || folder, used: null, elapsed: null, pace: null,
+          line: "Not reported yet", title: "Codex's own weekly limit\nNo Codex session has read it yet",
+        })),
+  ];
+  const groups = [claudeRows, codexRows, ...data.agents.map(agentMeters)]
+    .map((rows) => rows.filter(Boolean)).filter((rows) => rows.length);
+  fill("spend-limits",
+    head("limits-title", "Weekly limits", null),
+    error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
+    !accounts.length && !error ? h("p", { class: "note", text: "Run a Claude session to report its limits" }) : null,
+    groups.length ? h("div", { class: "limits" }, groups.map((rows) => h("div", { class: "limit-group" }, rows))) : null,
+    preferenceRow(accounts));
 }
 
 // Gemini and Grok (agent_use.py), where enabled. Neither records what share of a limit a call took, so their use
@@ -299,71 +364,20 @@ const agentKinds = (provider) => CODEX_KINDS.filter(([kind]) => provider !== "ge
 // Gemini's meters are Antigravity's week for each group of models it runs (gemini_usage.py); Grok gives Cockpit no
 // limit to read.
 function agentMeters({ provider, limits }) {
-  const unknown = (name, line, title) => meter({ name, plan: "", used: null, elapsed: null, pace: null, line, title });
-  if (provider === "grok") return [unknown("Grok", "Run /usage in Grok to see its limit", "Grok reports its plan's limit only in its own terminal")];
+  const agent = AGENT_NAMES[provider];
+  const unknown = (line, title) => meter({ agent, name: "", used: null, elapsed: null, pace: null, line, title });
+  if (provider === "grok") return [unknown("Run /usage in Grok to see its limit", "Grok reports its plan's limit only in its own terminal")];
   if (!limits.groups.length) {
-    return [unknown("Gemini", limits.error ? "Its limits could not be read" : "Reading Antigravity's limits…",
+    return [unknown(limits.error ? "Its limits could not be read" : "Reading Antigravity's limits…",
       limits.error || "Antigravity's weekly limits")];
   }
-  return limits.groups.map(({ name, week }) => {
-    // "Gemini Models" and "Claude and GPT models" without their last word, which a card has no room for.
-    const group = name.replace(/ models$/i, "");
-    return meter({
-      name: group, plan: "Antigravity", used: week.used, elapsed: week.elapsed, pace: week.pace,
-      line: limits.error ? `Last read ${moment(limits.captured_at)}; reading it again failed`
-        : week.used !== null && week.resets_at === null ? "Its week has not started" : weekLine(week),
-      title: [`Antigravity's weekly limit for ${group}`, `Reported ${moment(limits.captured_at)}`, limits.error].filter(Boolean).join("\n"),
-    });
-  });
-}
-
-// A part of this install (window.cockpitUsagePart) may draw limits in place of the machine's own: while its
-// ownsLimits() says so, they hide. It calls redrawLimits when that answer changes.
-function redrawLimits() {
-  if (ui.data) renderLimits(ui.data);
-}
-
-// The machine's own accounts.
-function renderLimits(data) {
-  const part = document.getElementById("spend-limits");
-  part.hidden = Boolean(window.cockpitUsagePart?.ownsLimits());
-  if (part.hidden) return;
-  const { accounts, error } = data.limits;
-  const weeks = accounts.map((account) => ({ account, week: account.windows.find((window) => window.key === "seven_day") }));
-  const known = weeks.filter(({ week }) => week.used !== null);
-  const sum = known.reduce((total, { week }) => total + week.used, 0);
-  const codex = data.codex.accounts;
-  const codexSum = codex.reduce((total, { week }) => total + (week && week.used !== null ? week.used : 0), 0);
-  // Claude's accounts on one row and Codex's on the next, each with its sum first.
-  const claudeCards = [
-    accounts.length > 1 && sumMeter("Claude, all accounts", sum, accounts.length),
-    ...weeks.flatMap(({ account, week }) => [meter({
-      name: account.email, plan: account.plan, used: week.used, elapsed: week.elapsed, pace: week.pace,
-      line: weekLine(week),
-      title: account.model_weeks.length ? `The weekly limit all models share\nReported ${moment(account.captured_at)}` : `Reported ${moment(account.captured_at)}`,
-    }), ...account.model_weeks.map((modelWeek) => modelMeter(account, modelWeek))]),
-  ];
-  const codexCards = [
-    codex.length > 1 && sumMeter("Codex, all accounts", codexSum, codex.length),
-    ...codex.map(({ email, folder, week }) => week
-      ? meter({
-          name: `Codex · ${email || folder}`, plan: week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`, used: week.used,
-          elapsed: week.elapsed, pace: week.pace, line: weekLine(week),
-          title: `Codex's own weekly limit\nReported ${moment(week.captured_at)}`,
-        })
-      : meter({
-          name: `Codex · ${email || folder}`, plan: "", used: null, elapsed: null, pace: null,
-          line: "Not reported yet", title: `Codex's own weekly limit\nNo Codex session has read it yet`,
-        })),
-  ];
-  fill("spend-limits",
-    head("limits-title", "Weekly limits", null),
-    error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
-    !accounts.length && !error ? h("p", { class: "note", text: "Run a Claude session to report its limits" }) : null,
-    h("div", { class: "meters" }, claudeCards),
-    preferenceRow(accounts),
-    codex.length ? h("div", { class: "meters" }, codexCards) : null,
-    data.agents.length ? h("div", { class: "meters" }, data.agents.flatMap(agentMeters)) : null);
+  return limits.groups.map(({ name, week }) => meter({
+    agent, name: name.replace(/ Models$/, " models"), used: week.used, elapsed: week.elapsed, pace: week.pace,
+    line: limits.error ? `Last read ${moment(limits.captured_at)}; reading it again failed`
+      : week.used !== null && week.resets_at === null ? "Its week has not started" : weekLine(week),
+    title: hoverLines(`Antigravity's weekly limit for ${name.replace(/ Models$/, " models")}`,
+      week.resets_at === null ? null : weekGone(week), `Reported ${moment(limits.captured_at)}`, limits.error),
+  }));
 }
 
 // Which account new sessions start on (SPEC SESSION-17), and the user's choice to send them to one account for a
@@ -560,25 +574,37 @@ function renderTotals(data) {
   const summary = note && (ui.shownPeriod === "week"
     ? `Meters ${meterPercent(data.limits.accounts.reduce((sum, account) => sum + account.windows.find((window) => window.key === "seven_day").used, 0))}; transcript estimate ${measured(use.usd)}`
     : `Includes ${resets} weekly ${resets === 1 ? "reset" : "resets"}`);
+  // The parts of Claude's use that subagents and cache misses make up, each as a share of that use.
+  const shares = [
+    {
+      key: "tile:subagents", words: `Subagents ${shareOf(use.subagent_usd, use.usd)}`,
+      hover: shortHover(`${shareOf(use.subagent_usd, use.usd)} of Claude use, ${measured(use.subagent_usd)}`, `${shareOf(use.woken_usd, use.usd)} after background tasks`),
+      more: `Subagents: ${measured(use.subagent_usd)}, ${shareOf(use.subagent_usd, use.usd)} of Claude use.\n`
+        + `Work after background tasks: ${measured(use.woken_usd)}, ${shareOf(use.woken_usd, use.usd)} of Claude use.`,
+    },
+    {
+      key: "tile:misses", words: `Cache misses ${shareOf(use.miss_usd, use.usd)}`,
+      hover: shortHover(`${use.misses.toLocaleString("en-US")} misses, ${measured(use.miss_usd)}`, `${shareOf(use.paused_miss_usd, use.miss_usd)} after pauses of 5 minutes or more`),
+      more: missDetail,
+    },
+  ];
   fill("spend-totals",
     h("div", { class: "tiles" },
       tile(measured(use.usd), label, shortHover(totalLabel(data), calls), claudeDetail, "tile:claude"),
       codexTile(data.codex),
-      data.agents.map(agentTile),
-      tile(shareOf(use.subagent_usd, use.usd), ["used by ", h("strong", { text: "subagents" })],
-        shortHover(`${shareOf(use.subagent_usd, use.usd)} of Claude use, ${measured(use.subagent_usd)}`, `${shareOf(use.woken_usd, use.usd)} after background tasks`),
-        `Subagents: ${measured(use.subagent_usd)}, ${shareOf(use.subagent_usd, use.usd)} of Claude use.\n`
-        + `Work after background tasks: ${measured(use.woken_usd)}, ${shareOf(use.woken_usd, use.usd)} of Claude use.`, "tile:subagents"),
-      tile(measured(use.miss_usd), ["lost to ", h("strong", { text: "cache misses" })],
-        shortHover(`${use.misses.toLocaleString("en-US")} misses, ${shareOf(use.miss_usd, use.usd)} of Claude use`, `${shareOf(use.paused_miss_usd, use.miss_usd)} after pauses of 5 minutes or more`),
-        missDetail, "tile:misses")),
-    h("p", { class: "spend-note", text: summary || "" }),
-    h("div", { class: "kinds", "aria-label": "Cost by kind of token" }, kindStrip,
+      data.agents.map(agentTile)),
+    h("div", { class: "kinds-head" }, h("h3", { class: "card-title", text: "Claude by kind of token" }),
+      h("p", { class: "spend-note", text: summary || "" })),
+    h("div", { class: "kinds", "aria-label": "Claude's cost by kind of token" }, kindStrip,
       h("ul", { class: "kinds-legend" }, KINDS.map(([kind, name]) => h("li", {},
         h("button", { type: "button", class: "kind-detail", title: kindTitle(use, kind, name),
           "aria-expanded": String(ui.opened.has(`kind:${kind}`)), "data-focus": `kind:${kind}`, onclick: () => toggle(`kind:${kind}`) },
-          h("span", { class: `kind-key kind-${kind}`, "aria-hidden": "true" }), h("span", { class: "kinds-name", text: name }))))),
-      KINDS.filter(([kind]) => ui.opened.has(`kind:${kind}`)).map(([kind, name, meaning]) => breakdown(`${kindTitle(use, kind, name)}\n${meaning}`))));
+          h("span", { class: `kind-key kind-${kind}`, "aria-hidden": "true" }), h("span", { class: "kinds-name", text: name })))),
+        shares.map(({ key, words, hover }) => h("li", { class: "kinds-share" },
+          h("button", { type: "button", class: "kind-detail", title: hover, "aria-expanded": String(ui.opened.has(key)),
+            "data-focus": key, onclick: () => toggle(key) }, words)))),
+      KINDS.filter(([kind]) => ui.opened.has(`kind:${kind}`)).map(([kind, name, meaning]) => breakdown(`${kindTitle(use, kind, name)}\n${meaning}`)),
+      shares.filter(({ key }) => ui.opened.has(key)).map(({ more }) => breakdown(more))));
 }
 
 // Opens or closes the breakdown under a row. Breakdowns open on a press rather than in a hover, so they work on a
@@ -617,7 +643,7 @@ function rankList(rows, empty) {
 function card(title, body, table, kind) {
   return h("div", { class: kind ? `rank-list ${kind}` : "rank-list" },
     h("div", { class: "rank-head" }, h("h3", { class: "card-title", text: title }),
-      table && h("button", { type: "button", class: "link-button card-more", "aria-label": `All ${title.toLowerCase()}`, "data-focus": `all:${table}`, onclick: () => openTable(table) }, "All")), body);
+      table && h("button", { type: "button", class: "link-button card-more", "aria-label": `All ${title}`, "data-focus": `all:${table}`, onclick: () => openTable(table) }, "All")), body);
 }
 
 // Opens the tables and scrolls to one of them. The tables open at once rather than growing open (motion.css), since a
@@ -638,21 +664,21 @@ function renderWhere(data) {
   fill("spend-where",
     head("where-title", "Where it went", null),
     h("div", { class: "cards" },
-      card("Sessions", rankList(rows(data.sessions, (row) => ({
+      card("Claude sessions", rankList(rows(data.sessions, (row) => ({
         key: `where-session:${row.session_id}`, name: row.name || row.session_id,
         meta: `${(SESSION_KINDS[row.kind] || [row.kind])[0]}, ${row.turns} turns`,
       })), "Choose a longer period to find sessions"), "spend-sessions"),
-      card("Skills", rankList(rows(data.skills, (row) => ({
+      card("Claude skills", rankList(rows(data.skills, (row) => ({
         key: `where-skill:${row.skill}`, name: row.skill || "No skill loaded", meta: `${row.turns} turns in ${row.sessions} sessions`,
       })), "Choose a longer period to find skill use"), "spend-skills"),
-      card("Kinds of work", rankList(rows(data.origins, (row) => ({
+      card("Claude kinds of work", rankList(rows(data.origins, (row) => ({
         key: `where-origin:${row.origin}`, name: (ORIGINS[row.origin] || [row.origin])[0], meta: `${row.turns} turns in ${row.sessions} sessions`,
       })), "Choose a longer period to find work"), "spend-origins"),
-      card("Codex", rankList(data.codex.sessions.slice(0, RANK_ROWS).map((row) => ({
+      card("Codex sessions", rankList(data.codex.sessions.slice(0, RANK_ROWS).map((row) => ({
         value: row.week_percent, figure: percent(row.week_percent), exact: exactValue(row.week_percent, "%"), name: folder(row.cwd) || row.session_id,
         key: `where-codex:${row.session_id}`, more: codexTitle(row), meta: `${codexAccount(data.codex, row)}${CODEX_SOURCES[row.source] || row.source || "unknown start"}, ${row.calls} calls, from ${moment(row.first)}`,
       })), "Choose a longer period to find Codex use"), "spend-codex", "codex"),
-      data.agents.map(({ provider, sessions }) => card(AGENT_NAMES[provider], rankList(sessions.slice(0, RANK_ROWS).map((row) => ({
+      data.agents.map(({ provider, sessions }) => card(`${AGENT_NAMES[provider]} sessions`, rankList(sessions.slice(0, RANK_ROWS).map((row) => ({
         value: agentTokens(row.tokens), figure: tokens(agentTokens(row.tokens)), exact: exactValue(agentTokens(row.tokens), "tokens"),
         name: row.name || folder(row.cwd) || row.session_id, key: `where-${provider}:${row.session_id}`, more: agentTitle(provider, row),
         meta: `${folder(row.cwd) || "unknown folder"}, ${row.calls} calls, from ${moment(row.first)}`,

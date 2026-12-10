@@ -109,10 +109,10 @@ async function main() {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       await page.locator("#spend-limits").screenshot({ path: path.join(work, width === 1280 ? "limits.png" : "limits-phone.png") });
       await context.close();
-      const own = meters.findIndex((line) => line.startsWith(WITH_MODEL));
-      check(`${width} px: the model's meter follows its account's`, own >= 0 && (meters[own + 1] || "").startsWith(`Fable · ${WITH_MODEL}`) && /38/.test(meters[own + 1]),
+      const own = meters.findIndex((line) => line.startsWith(`Claude ${WITH_MODEL}`));
+      check(`${width} px: the model's meter follows its account's`, own >= 0 && (meters[own + 1] || "").startsWith(`Claude Fable · ${WITH_MODEL}`) && /38/.test(meters[own + 1]),
         meters.join(" | "));
-      check(`${width} px: one model meter, for the account that has the limit`, meters.filter((line) => line.startsWith("Fable · ")).length === 1, meters.join(" | "));
+      check(`${width} px: one model meter, for the account that has the limit`, meters.filter((line) => line.startsWith("Claude Fable · ")).length === 1, meters.join(" | "));
       check(`${width} px: nothing wider than the window`, overflow <= 0, `${overflow} px over`);
     }
     check("no page errors", pageErrors.length === 0, pageErrors.join(" | "));

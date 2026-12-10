@@ -74,9 +74,12 @@ async function main() {
       const kindHovers = await page.evaluate(() => {
         const hover = (el) => el.title || el.dataset.tip || "";
         return { segments: [...document.querySelectorAll(".kinds > .kind-bar > span")].map(hover),
-          legends: [...document.querySelectorAll(".kind-detail")].map(hover) };
+          legends: [...document.querySelectorAll(".kinds-legend li:not(.kinds-share) .kind-detail")].map(hover) };
       });
       assert.equal(kindHovers.legends.length, 4);
+      const shares = await page.locator(".kinds-share .kind-detail").allTextContents();
+      assert.ok(shares.length === 2 && /^Subagents .* %$/.test(shares[0]) && /^Cache misses .* %$/.test(shares[1]),
+        `Claude's subagent and cache-miss shares stand beside the token kinds: ${shares}`);
       assert.deepEqual(kindHovers.segments, kindHovers.legends, "token kinds give the same detail on segment and legend");
       for (const [at, value] of ["0.1 %", "0.25 %", "0.015 %", "2 %"].entries()) {
         assert.ok(kindHovers.legends[at].includes(value), `kind ${at} is missing its exact value`);
