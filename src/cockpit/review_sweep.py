@@ -522,13 +522,18 @@ def _record_pull(
     current = active_sessions.get(session) if session else None
     if current is not None and (current.working_now or current.waits_on_dialog or session in claude_recovery):
         return None
-    provider = model_defaults.review_pick(conn, repo.provider, repo.model)[0]
+    configured_provider, model, effort = model_defaults.review_pick(conn, repo.provider, repo.model)
+    provider = configured_provider
     if current is not None:
         provider = current.provider
     elif session and conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (session,)).fetchone():
         provider = "codex"
     elif session and old_message:
         provider = old_message["provider"] or "claude"
+    if session and provider != configured_provider:
+        # The configured review provider changed: start a fresh session on it instead of resuming the old provider.
+        session = None
+        provider = configured_provider
     previous_reset = datetime.fromisoformat(previous["quota_reset"]) if previous.get("quota_reset") else None
     if provider == "codex":
         # Keep the recorded wait across a restart, before the account reader has its first reading.
@@ -560,8 +565,7 @@ def _record_pull(
         target = {"session_id": session}
     else:
         # The repository's own provider and model from the setup, then the Settings page's review default.
-        runs, model, effort = model_defaults.review_pick(conn, repo.provider, repo.model)
-        target = {"new_cwd": str(repo.checkout), "provider": runs, "model": model, "effort": effort}
+        target = {"new_cwd": str(repo.checkout), "provider": configured_provider, "model": model, "effort": effort}
     message = store.create_message(conn, ACTOR, _prompt(pull, entry, reason), {"item_id": item["id"], **target},
                                    setup.checkouts)
     entry["message"] = message["id"]

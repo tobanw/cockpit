@@ -120,8 +120,11 @@ async function main() {
     const firstModel = await taskModel.inputValue();
     const options = await taskModel.locator("option").evaluateAll((all) => all.map((each) => each.value));
     await taskModel.selectOption(options[options.length - 1]);
-    await taskEffort.selectOption("low");
-    await models.waitForFunction(() => document.querySelector(".models-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    // "Saved" can still be the model's save: wait for the effort's own answer.
+    await Promise.all([
+      models.waitForResponse((response) => response.request().method() === "PUT" && response.request().postDataJSON()?.effort === "low"),
+      taskEffort.selectOption("low"),
+    ]);
     const picked = (await user("GET", "/api/settings")).models.picks.task;
     check("a picked provider, model and effort are what Cockpit holds", firstModel === options[0]
       && JSON.stringify(picked) === JSON.stringify({ provider: "claude", model: options[options.length - 1], effort: "low" }), JSON.stringify(picked));
@@ -214,6 +217,20 @@ async function main() {
     check("the page fits a phone's width", wide <= 390, `${wide}px`);
     await phone.screenshot({ path: path.join(SHOTS, "settings-phone.png") });
     await phone.close();
+
+    // A browser that saved the page's script under an earlier build: the service worker answers a saved name without
+    // asking the server, so the page has to name this build's script.
+    const stale = await open(1280, 800);
+    await stale.goto(`${info.origin}/`);
+    await stale.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30e3 });
+    await stale.evaluate(() => caches.open("cockpit-static-v1").then((cache) => cache.put("/static/settings.js",
+      new Response("document.getElementById('settings').textContent = 'an older copy';", { headers: { "Content-Type": "text/javascript" } }))));
+    await stale.goto(`${info.origin}/settings`);
+    await stale.waitForFunction(() => /an older copy/.test(document.getElementById("settings").textContent)
+      || document.querySelector('select[aria-label="Theme"]'), null, { timeout: 10e3 });
+    check("a script the browser saved under an earlier build is not what the page runs",
+      await stale.locator('select[aria-label="Theme"]').count() === 1, await stale.locator("#settings").textContent());
+    await stale.close();
 
     check("no page errors and no Content Security Policy errors", errors.length === 0, errors.join(" | "));
   } finally {

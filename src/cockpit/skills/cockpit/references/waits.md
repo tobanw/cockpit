@@ -26,6 +26,7 @@ When it needs the user's choice, show the cost, timing and consequence of each f
 
 Every waiting item has a way to wake again. Sessions and stall detection cover active agent work.
 Every bot, person or release entry needs `until`, when the item's session should check again.
+Choose `until` to match how soon the wait can plausibly move: 6 to 12 hours or the next working day for a teammate's review, rebase or reply, rather than every two hours. Short intervals wake cold sessions repeatedly and burn uncached input tokens.
 Where supported, add a `check` that wakes it sooner:
 
 ```json

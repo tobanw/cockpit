@@ -5,6 +5,7 @@ import json
 import re
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import auth
@@ -180,3 +181,12 @@ def test_security_headers(world: World) -> None:
     response = world.client.get("/api/state")
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
     assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("path", ["/settings", "/spec", "/briefing", "/usage", "/emergency"])
+def test_every_framed_page_names_its_files_with_the_build_so_a_deploy_replaces_a_browser_s_saved_copy(
+        world: World, path: str) -> None:
+    # The service worker (offline-worker.js) answers a /static/ name it has saved without asking the server: a script
+    # named without the build would stay at the first copy this browser saved, through every deploy.
+    files = re.findall(r'(?:href|src)="(/static/[^"]+)"', world.client.get(path).text)
+    assert files and [file for file in files if "?v=" not in file] == []

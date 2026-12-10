@@ -92,7 +92,7 @@ def test_the_sweepers_message_goes_out_on_its_own_thread(world: World, monkeypat
     monkeypatch.setattr(server, "finish_withdrawals", lambda: None)
     monkeypatch.setattr(server, "launch_briefing_once", lambda deliverer: None)
     monkeypatch.setattr(server, "launch_projects_tidy_once", lambda deliverer: None)
-    monkeypatch.setattr(server.sweeper, "pause_once", lambda conn, cwd, exists: 7)
+    monkeypatch.setattr(server.sweeper, "pause_once", lambda conn, cwd, exists, cache=None: 7)
 
     def sleep(seconds: float) -> None:
         raise Stop
@@ -149,7 +149,7 @@ def test_a_sweep_launch_a_timed_out_session_listing_cut_short_is_a_warning(
         def lookup(self, session_id: str) -> None:
             raise sessions.LookupFailed("Listing the work account's Claude sessions failed: timed out after 30 seconds")
 
-    def pause_once(conn: Any, cwd: Any, exists: Any) -> None:
+    def pause_once(conn: Any, cwd: Any, exists: Any, cache: Any = None) -> None:
         exists("the sweeper's session")
 
     monkeypatch.setattr(server.sweeper, "pause_once", pause_once)

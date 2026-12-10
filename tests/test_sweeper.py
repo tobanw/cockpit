@@ -1283,3 +1283,75 @@ def test_a_rejected_sweep_shows_the_failure_and_allows_update_without_ten_minute
     assert state["sweep_launch"]["state"] == "failed"
     assert "usage limit" in state["sweep_launch"]["detail"]
     assert world.client.post("/api/update", headers=world.user()).status_code == 200
+
+
+def test_resumable_rotates_bloated_or_cold_sweeper_sessions(world: World) -> None:
+    now = datetime.now(UTC)
+    warm = iso(now + timedelta(minutes=30))
+    cold = iso(now - timedelta(minutes=5))
+    conn = db.connect(world.db_path)
+    try:
+        # Warm session below ROTATE_TOKENS stays resumable; at ROTATE_TOKENS it rotates.
+        keep_warm = sweeper.resumable(
+            conn, lambda sid: sid == SESSION_B, lambda _: config.MAIN_MODEL,
+            lambda _: {"tokens": sweeper.ROTATE_TOKENS - 1, "warm_until": warm}, now=now,
+        )
+        assert keep_warm(SESSION_B) is True
+        rotate_big = sweeper.resumable(
+            conn, lambda sid: sid == SESSION_B, lambda _: config.MAIN_MODEL,
+            lambda _: {"tokens": sweeper.ROTATE_TOKENS, "warm_until": warm}, now=now,
+        )
+        assert rotate_big(SESSION_B) is False
+        # Cold session below COLD_ROTATE_TOKENS stays resumable; at COLD_ROTATE_TOKENS it rotates.
+        keep_small_cold = sweeper.resumable(
+            conn, lambda sid: sid == SESSION_B, lambda _: config.MAIN_MODEL,
+            lambda _: {"tokens": sweeper.COLD_ROTATE_TOKENS - 1, "warm_until": cold}, now=now,
+        )
+        assert keep_small_cold(SESSION_B) is True
+        rotate_cold = sweeper.resumable(
+            conn, lambda sid: sid == SESSION_B, lambda _: config.MAIN_MODEL,
+            lambda _: {"tokens": sweeper.COLD_ROTATE_TOKENS, "warm_until": cold}, now=now,
+        )
+        assert rotate_cold(SESSION_B) is False
+    finally:
+        conn.close()
+
+
+def test_pause_skips_llm_check_when_sweeper_cache_is_cold_and_runs_when_warm(world: World) -> None:
+    put_steps(world, 2)
+    # Seed a live sweeper session (SESSION_B) via an initial update.
+    first = world.client.post("/api/update", headers=world.user()).json()
+    world.deliverer.send(first["id"])
+    # Mark its check done after the launch second so pause_once sees the sweeper as idle.
+    run_sql(world, "UPDATE steps SET checked_at = ?", (iso(datetime.now(UTC) + timedelta(seconds=5)),))
+    away = user_away(world, sweeper.PAUSE_AFTER_MINUTES + 1)
+    cold = iso(datetime.now(UTC) - timedelta(minutes=10))
+    conn = db.connect(world.db_path)
+    try:
+        msg_id = sweeper.pause_once(
+            conn, world.checkout, lambda sid: sid == SESSION_B,
+            cache=lambda sid: {"tokens": 120_000, "warm_until": cold} if sid == SESSION_B else None,
+        )
+    finally:
+        conn.close()
+    assert msg_id is None
+    assert world.client.get("/api/state").json()["sweeps_paused"]["away_since"] == away
+
+    # Resume, go away again, and confirm a warm sweeper still gets the pause check.
+    conn = db.connect(world.db_path)
+    try:
+        sweeper.resume(conn, "restarted")
+    finally:
+        conn.close()
+    user_away(world, sweeper.PAUSE_AFTER_MINUTES + 1)
+    warm = iso(datetime.now(UTC) + timedelta(minutes=30))
+    conn = db.connect(world.db_path)
+    try:
+        warm_msg_id = sweeper.pause_once(
+            conn, world.checkout, lambda sid: sid == SESSION_B,
+            cache=lambda sid: {"tokens": 90_000, "warm_until": warm} if sid == SESSION_B else None,
+        )
+    finally:
+        conn.close()
+    assert warm_msg_id is not None
+    assert world.client.get("/api/state").json()["sweeps_paused"] is not None

@@ -215,12 +215,10 @@ def launch_digest_once(deliverer: delivery.Deliverer) -> None:
 
 
 def launch_projects_tidy_once(deliverer: delivery.Deliverer) -> None:
-    """Ask the projects session to tidy the projects when it is due (projects.py, SPEC SWEEP-23)."""
+    """Ask a fresh projects session to tidy the projects when it is due (projects.py, SPEC SWEEP-23)."""
     conn = db.connect(config.DB_PATH)
     try:
-        message_id = projects.launch_once(
-            conn, config.setup(), lambda session_id: deliverer.lookup(session_id) is not None, datetime.now(UTC)
-        )
+        message_id = projects.launch_once(conn, config.setup(), datetime.now(UTC))
     finally:
         conn.close()
     if message_id is not None:
@@ -240,7 +238,10 @@ def cut_short(what: str, exc: Exception) -> bool:
 
 
 def wake_sweeper_forever(
-    deliverer: delivery.Deliverer, session_cache: sessions.SessionCache, spend_index: spend.SpendIndex
+    deliverer: delivery.Deliverer,
+    session_cache: sessions.SessionCache,
+    spend_index: spend.SpendIndex,
+    codex_index: codex.CodexIndex | None = None,
 ) -> None:
     """Every poll: close held permission withdrawals; ask for the morning briefing, and the weekly digest when it
     is on, when due (briefing.py); put each session's question to
@@ -358,13 +359,14 @@ def wake_sweeper_forever(
                 def found(session_id: str) -> bool:
                     return deliverer.lookup(session_id) is not None
 
-                exists = sweeper.resumable(conn, found, spend_index.latest_model)
+                caches = {**(codex_index.caches() if codex_index is not None else {}), **spend_index.caches()}
+                exists = sweeper.resumable(conn, found, spend_index.latest_model, caches.get)
 
                 # On its own: a failed lookup here must not keep the messages queued above from going out.
                 try:
                     # Keep the install's background availability read fresh between launches, also with no page open.
                     sweeper.provider(conn, datetime.now(UTC))
-                    message_id = sweeper.pause_once(conn, config.setup().checkouts, exists)
+                    message_id = sweeper.pause_once(conn, config.setup().checkouts, exists, caches.get)
                     purpose = f"a last check before sweeps stop while {user_name()} is away"
                     if message_id is None and swept is not None and sweeper.paused(conn) is None:
                         try:
@@ -857,7 +859,8 @@ def main() -> None:
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
     threading.Thread(target=fold_activity_forever, name="activity-fold", daemon=True).start()
     threading.Thread(
-        target=wake_sweeper_forever, args=(deliverer, session_cache, spend_index), name="sweeper-wake", daemon=True
+        target=wake_sweeper_forever, args=(deliverer, session_cache, spend_index, codex_index),
+        name="sweeper-wake", daemon=True,
     ).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     threading.Thread(target=check_wakes_forever, args=(deliverer,), name="wakes", daemon=True).start()

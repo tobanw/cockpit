@@ -9,11 +9,12 @@ project's own name.
 
 Projects are a few broad areas of work, or big bodies of work that span many tasks, at most MAX_PROJECTS, since each
 shows its logo before every task in the list.
-Now and then Cockpit asks one long-lived session, named "Cockpit projects", to tidy them (SWEEP-23): put each task,
+Now and then Cockpit asks a fresh session, named "Cockpit projects", to tidy them (SWEEP-23): put each task,
 open or closed, without a project into the one it belongs to, merge narrow projects into the broad area they belong
-to, and design a logo for each project without one. As with the briefing, a launch goes to the session the last one
-reached while that session exists, else to a new one. It is due TIDY_HOURS after the last, and sooner, though at most
-once every TIDY_SOON_MINUTES, while a task has gone UNSORTED_MINUTES without a project or a project has no logo.
+to, and design a logo for each project without one. Each run starts a fresh session at low effort (when the provider
+supports effort) rather than resuming an old conversation whose prompt cache has expired. It is due TIDY_HOURS after
+the last, and sooner, though at most once every TIDY_SOON_MINUTES, while a task has gone UNSORTED_MINUTES without a
+project or a project has no logo.
 """
 
 from __future__ import annotations
@@ -24,12 +25,11 @@ import re
 import sqlite3
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, parts, store
+from cockpit import config, db, model_defaults, parts, store
 from cockpit.config import Setup
 
 SESSION_NAME = "Cockpit projects"
@@ -43,8 +43,6 @@ TIDY_SOON_MINUTES = 60
 UNSORTED_MINUTES = 30
 # A launch whose message failed is tried again after this long.
 RETRY_MINUTES = 60
-
-SessionExists = Callable[[str], bool]
 
 # What a logo may hold: shapes, groups, gradients and a title, with their presentation attributes. No scripts,
 # styles, links, images, text or foreign content: the page shows a logo as an <img>, which runs nothing, and the
@@ -319,14 +317,16 @@ Cockpit's own project ({store.COCKPIT_PROJECT}) keeps the Cockpit logo and needs
 Change nothing else on Cockpit and post nothing anywhere. Then end your turn with a one-line note of what you changed.""")
 
 
-def _launch_session(conn: sqlite3.Connection, record: dict[str, Any] | None, exists: SessionExists) -> str | None:
-    """The session the last launch reached, while it exists."""
-    if record is None:
-        return None
-    launched = store.get_message(conn, record["message_id"])
-    if launched["state"] != "sent" or not exists(launched["session_id"]):
-        return None
-    return launched["session_id"]
+def _tidy_options(conn: sqlite3.Connection, setup: Setup) -> tuple[str | None, str | None]:
+    """Start each tidy run fresh at low effort when the chosen provider supports effort."""
+    default = model_defaults.get(conn, "task")
+    provider = default["provider"] if default else setup.default_provider
+    options: dict[str, str] = {}
+    if default is not None:
+        options["model"] = default["model"]
+    if "low" in config.SESSION_OPTIONS[provider]["efforts"]:
+        options["effort"] = "low"
+    return (provider if default is not None else None), (json.dumps(options) if options else None)
 
 
 def tidy_due(conn: sqlite3.Connection, now: datetime) -> tuple[list[dict[str, Any]], list[str]] | None:
@@ -354,26 +354,19 @@ def tidy_due(conn: sqlite3.Connection, now: datetime) -> tuple[list[dict[str, An
     return unsorted_items, without_logo
 
 
-def launch_once(conn: sqlite3.Connection, setup: Setup, exists: SessionExists, now: datetime) -> int | None:
-    """Queue a tidy request when one is due; returns the message to deliver."""
+def launch_once(conn: sqlite3.Connection, setup: Setup, now: datetime) -> int | None:
+    """Queue a tidy request on a fresh low-effort session when one is due; returns the message to deliver."""
     due = tidy_due(conn, now)
     if due is None:
         return None
     text = tidy_prompt(setup, *due)
-    session = _launch_session(conn, db.kv_get(conn, "projects_tidy"), exists)
+    provider, new_options = _tidy_options(conn, setup)
     created = f"{now:%Y-%m-%dT%H:%M:%SZ}"
     with db.transaction(conn):
-        if session is not None:
-            cursor = conn.execute(
-                "INSERT INTO messages (author, session_id, text, state, created_at, as_prompt)"
-                " VALUES ('cockpit', ?, ?, 'queued', ?, 0)",
-                (session, text, created),
-            )
-        else:
-            cursor = conn.execute(
-                "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at, as_prompt)"
-                " VALUES ('cockpit', ?, ?, ?, 'queued', ?, 0)",
-                (str(setup.checkouts), SESSION_NAME, text, created),
-            )
+        cursor = conn.execute(
+            "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at, as_prompt, provider, new_options)"
+            " VALUES ('cockpit', ?, ?, ?, 'queued', ?, 0, ?, ?)",
+            (str(setup.checkouts), SESSION_NAME, text, created, provider, new_options),
+        )
         db.kv_set(conn, "projects_tidy", {"message_id": cursor.lastrowid})
     return cursor.lastrowid

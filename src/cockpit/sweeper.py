@@ -88,6 +88,10 @@ SLOW_AFTER_MINUTES = 60
 SLOW_GAP_MINUTES = 30
 # and from this long, sweeps and checks stop until the user writes on Cockpit again or restarts them.
 PAUSE_AFTER_MINUTES = 120
+# Rotate the sweeper to a fresh session once its conversation grows past ROTATE_TOKENS (warm or cold), or past
+# COLD_ROTATE_TOKENS once its prompt cache has expired: resuming a bloated or cold sweeper pays a full cache rewrite.
+ROTATE_TOKENS = 150_000
+COLD_ROTATE_TOKENS = 50_000
 # While sweeps are paused Cockpit itself asks a stalled item's session to go on, again after this while it stalls again.
 STALL_WAKE_AGAIN = timedelta(hours=2)
 # Events that say nothing new about the board: delivery and the dismissal of a
@@ -151,6 +155,7 @@ STEP_WORDS = {
 }
 
 SessionExists = Callable[[str], bool]
+SessionCache = Callable[[str], dict[str, Any] | None]
 
 
 def _unchecked(conn: sqlite3.Connection, step_ids: list[int], since: str) -> list[int]:
@@ -321,11 +326,19 @@ def _session_provider(conn: sqlite3.Connection, session_id: str) -> str:
     return row[0] if row else "claude"
 
 
-def resumable(conn: sqlite3.Connection, exists: SessionExists, latest_model: Callable[[str], str | None]) -> SessionExists:
-    """`exists`, narrowed to a session on its provider's sweeper model (SPEC SWEEP-28 and its Codex exception).
-    Before its first reply, use the model recorded at launch.
+def resumable(
+    conn: sqlite3.Connection,
+    exists: SessionExists,
+    latest_model: Callable[[str], str | None],
+    cache: SessionCache | None = None,
+    now: datetime | None = None,
+) -> SessionExists:
+    """`exists`, narrowed to a session on its provider's sweeper model (SPEC SWEEP-28 and its Codex exception) that has
+    not grown past the rotation thresholds. Before its first reply, use the model recorded at launch.
     When a safety check flags a turn, Claude Code moves the session to a fallback model for the rest of its life, and
-    resuming it keeps it there; a launch then goes to a new session instead."""
+    resuming it keeps it there; a launch then goes to a new session instead. When `cache` reports that the session has
+    reached ROTATE_TOKENS (or COLD_ROTATE_TOKENS with an expired prompt cache), the next launch starts a fresh session
+    so the sweeper does not pay large cold cache rewrites or unbounded cached reads."""
 
     def usable(session_id: str) -> bool:
         if not exists(session_id):
@@ -340,11 +353,24 @@ def resumable(conn: sqlite3.Connection, exists: SessionExists, latest_model: Cal
             latest = (row[0] if row else None) or (started[0] if started else None)
         else:
             latest = latest_model(session_id) or store.started_models(conn).get(session_id)
-        if latest is None or latest == intended:
-            return True
-        log.error("sweeper session %s answered on %s instead of %s; the next launch starts a new session",
-                  session_id, latest, intended)
-        return False
+        if latest is not None and latest != intended:
+            log.error("sweeper session %s answered on %s instead of %s; the next launch starts a new session",
+                      session_id, latest, intended)
+            return False
+        if cache is not None:
+            held = cache(session_id)
+            if held is not None:
+                tokens = int(held.get("tokens") or 0)
+                warm_until = rank.parse_time(held.get("warm_until"))
+                moment = now or datetime.now(UTC)
+                cold = warm_until is not None and warm_until <= moment
+                if tokens >= ROTATE_TOKENS or (cold and tokens >= COLD_ROTATE_TOKENS):
+                    log.info(
+                        "rotating sweeper session %s (%d cached tokens, %s); the next launch starts a new session",
+                        session_id, tokens, "cold" if cold else "over limit",
+                    )
+                    return False
+        return True
 
     return usable
 
@@ -800,9 +826,28 @@ def pause_text(conn: sqlite3.Connection, steps: list[dict[str, Any]], away_since
     return "\n".join(lines + _step_lines(conn, steps))
 
 
-def pause_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
+def _sweeper_warm(conn: sqlite3.Connection, exists: SessionExists, cache: SessionCache, now: datetime) -> bool:
+    """Whether the current sweeper session is live and still holds a warm prompt cache."""
+    current = _live_sweeper(conn, exists, provider(conn, now))
+    if current is None:
+        return False
+    held = cache(current)
+    if held is None:
+        return False
+    warm_until = rank.parse_time(held.get("warm_until"))
+    return warm_until is not None and warm_until > now
+
+
+def pause_once(
+    conn: sqlite3.Connection,
+    cwd: Path,
+    exists: SessionExists,
+    cache: SessionCache | None = None,
+) -> int | None:
     """Stop sweeps once the user has been away PAUSE_AFTER_MINUTES, after one last check of the top of
-    The user's queue when it has steps; returns that check's message to deliver."""
+    the user's queue when it has steps and (when `cache` is given) the sweeper's prompt cache is still warm; returns
+    that check's message to deliver. Waking a cold or new sweeper right before pausing pays a full cache write that
+    expires unused while sweeps are stopped."""
     now = datetime.now(UTC)
     last = user_last_active(conn)
     if paused(conn) is not None or last is None or now - last < timedelta(minutes=PAUSE_AFTER_MINUTES):
@@ -811,12 +856,14 @@ def pause_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> in
         return None
     steps = store.queue_top(conn, now, CHECK_TOP)
     message_id = None
-    if steps:
+    if steps and (cache is None or _sweeper_warm(conn, exists, cache, now)):
         try:
             text = pause_text(conn, steps, last, now)
             message_id = launch(conn, "cockpit", text, cwd, exists, "check", [step["id"] for step in steps])["id"]
         except store.Conflict:
             return None  # a sweep or check started meanwhile
+    elif steps:
+        log.info("pausing sweeps without a pause check: sweeper prompt cache is already cold")
     stamp = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "away_since": last.strftime("%Y-%m-%dT%H:%M:%SZ")}
     with db.transaction(conn):
         # The user may have come back while the check above launched; their `resume` found nothing to resume.

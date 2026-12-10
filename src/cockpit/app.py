@@ -1965,16 +1965,18 @@ def create_app(
     def plain_page(name: str) -> HTMLResponse:
         return HTMLResponse(with_version((STATIC_DIR / name).read_text()), headers={"Cache-Control": "no-cache"})
 
-    # The helper pages also open in the layers over Cockpit's main page, so Cockpit's own pages may frame them. The pages
-    # that take part tags and the parts' own pages (under static/private/) name their files with the static tag.
+    # Every page names its files with the static tag: the service worker answers a /static/ name it has saved without
+    # asking, so a file named without the tag would stay at a browser's first saved copy through every deploy.
+    def tagged(text: str) -> str:
+        return STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', text)
+
+    # The helper pages also open in the layers over Cockpit's main page, so Cockpit's own pages may frame them.
     def framed_page(name: str) -> HTMLResponse:
         text = (STATIC_DIR / name).read_text()
         if name in PART_PAGES:
             tags = [part.page_tags[name] for part in built if name in part.page_tags]
             text = with_part_tags(text, tags)
-        if name in PART_PAGES or name.startswith("private/"):
-            text = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', text)
-        return HTMLResponse(with_version(text), headers={
+        return HTMLResponse(with_version(tagged(text)), headers={
             "Cache-Control": "no-cache", "Content-Security-Policy": FRAMED_BY_COCKPIT,
         })
 
@@ -2093,8 +2095,9 @@ def create_app(
     # The emergency session (SPEC SESSION-21): a page and three calls that use no database, so they keep working
     # while the rest of the page is broken.
     @app.get("/emergency")
-    def emergency_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "emergency.html", headers={"Cache-Control": "no-cache"})
+    def emergency_page() -> HTMLResponse:
+        page = tagged((STATIC_DIR / "emergency.html").read_text())
+        return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
     def emergency_unreachable(exc: Exception) -> Response:
         # The turn stays recorded, so the page can try again.
@@ -3828,7 +3831,8 @@ def create_app(
         sweeper.resume(conn, "pressed Update")
         # Whether the sweeper's session still exists on its model decides between resuming it and starting a new one.
         known = {session.session_id for session in session_cache.snapshot(wait=True).sessions}
-        exists = sweeper.resumable(conn, known.__contains__, spend_index.latest_model)
+        caches = {**codex_index.caches(), **spend_index.caches()}
+        exists = sweeper.resumable(conn, known.__contains__, spend_index.latest_model, caches.get)
         message = sweeper.update(conn, settings.sweep_cwd, exists, settings.sweep_prompt)
         background.add_task(deliverer.send, message["id"])
         return message
