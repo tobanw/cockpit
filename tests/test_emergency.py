@@ -529,7 +529,7 @@ def test_the_page_lists_each_account_and_whether_it_is_signed_in(
     assert view["session_id"] is None
     page = world.client.get("/emergency")
     assert page.status_code == 200
-    assert '<script src="/static/emergency.js"' in page.text and "app.js" not in page.text
+    assert '<script src="/static/emergency.js?v=' in page.text and "app.js" not in page.text
 
 
 def test_the_page_works_while_the_database_is_broken(world: World, fake_claude: Path) -> None:
