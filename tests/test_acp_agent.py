@@ -789,22 +789,91 @@ def test_a_shell_call_that_only_reads_runs_without_a_card(gemini: AcpAgent, tmp_
     assert (data, asked) == ({"session_id": sid, "tool": "execute"}, 0)
 
 
-def test_a_shell_call_that_only_reads_outside_the_sandbox_shows_its_card(gemini: AcpAgent, tmp_path: Path,
-                                                                          db_path: Path) -> None:
-    sid = start(gemini, tmp_path, "[[SAFE OUTSIDE]] look around", "default")
-    wait_until(lambda: gemini.requests())
-    [request] = gemini.requests()
-    params = request["params"]
-    assert safe_shell.safe(params["command"], params["cwd"], str(config.HOME))
-    assert (params["command"], params["outsideSandbox"]) == ("cockpit get | head -n 120", True)
-    gemini.answer(request["id"], {"decision": "decline"})
-    wait_until(lambda: idle(gemini, sid))
+@pytest.mark.parametrize("marker", ["[[SAFE OUTSIDE]]", "[[HEREDOC OUTSIDE]]"])
+def test_a_cockpit_call_outside_the_sandbox_runs_without_a_card(gemini: AcpAgent, tmp_path: Path, db_path: Path,
+                                                                marker: str) -> None:
+    sid = start(gemini, tmp_path, f"{marker} look around", "default")
+    wait_until(lambda: gemini.requests() or idle(gemini, sid))
+    assert gemini.requests() == []
+    assert gemini.lookup(sid).detail == "You picked yes."
     conn = db.connect(db_path)
     try:
         allowed = conn.execute("SELECT count(*) FROM events WHERE kind = 'gemini.auto_allowed'").fetchone()[0]
     finally:
         conn.close()
-    assert allowed == 0
+    assert allowed == 1
+
+
+def test_a_git_read_outside_the_sandbox_shows_its_card(gemini: AcpAgent, tmp_path: Path) -> None:
+    sid = start(gemini, tmp_path, "[[GIT OUTSIDE]] look around", "default")
+    wait_until(lambda: gemini.requests())
+    [request] = gemini.requests()
+    params = request["params"]
+    # Inside the sandbox the same call runs without a card.
+    assert safe_shell.safe(params["command"], params["cwd"], str(config.HOME))
+    assert (params["command"], params["outsideSandbox"]) == ("git status", True)
+    gemini.answer(request["id"], {"decision": "decline"})
+    wait_until(lambda: idle(gemini, sid))
+
+
+ITEM_PUT = "cockpit item put --as gemini <<'EOF'\n{\"key\": \"todo-1\", \"doing\": \"$HOME `id` > x; rm y\"}\nEOF"
+
+
+@pytest.mark.parametrize("outside", [False, True])
+@pytest.mark.parametrize("command", [
+    ITEM_PUT, ITEM_PUT + "\n", "cockpit step done 140 --as gemini && " + ITEM_PUT,
+    "cockpit send --item 9 --as todo-9 << 'END_OF_TEXT'\nThe deploy wrote .env\nEOF\nEND_OF_TEXT",
+    "cockpit send --item 9 --as todo-9 <<\"EOF\"\nDone.\nEOF",
+    "printf '{\"key\": \"todo-1\"}' | cockpit item put --as session-1", "/home/sam/.local/bin/cockpit item get 99",
+    f"{Path(sys.executable).parent}/cockpit item get 99", "cockpit get | head -n 120", "ls -la 2>&1 | tail -5",
+    "cat a.py", "cd /srv && ls", "find . -name '*.py'", "sed -n 1,20p a.py", "gh pr view 12 --json title",
+    "gh pr checks 12",
+    # A new line parts commands as `;` does, each Cockpit line with a heredoc of its own.
+    ITEM_PUT + "\ncockpit send --item 9 --as x <<'EOF'\nIt's done.\nEOF\n", "cockpit get\n\ncat a.py",
+    ITEM_PUT + "\ncockpit item get 99",
+])
+def test_cockpit_calls_and_plain_reads_are_safe_in_and_out_of_the_sandbox(command: str, outside: bool) -> None:
+    assert safe_shell.safe(command, "/home/sam/dev", "/home/sam", outside_sandbox=outside)
+
+
+@pytest.mark.parametrize("command", [
+    "git status", "git -C /srv/x log --oneline -5", "git diff", "git grep foo", "ls && git status",
+    "/usr/bin/git status",
+])
+def test_git_still_asks_outside_the_sandbox(command: str) -> None:
+    # Git runs programs a repository's config names, which the agent can write from inside the sandbox.
+    assert not safe_shell.safe(command, "/home/sam/dev", "/home/sam", outside_sandbox=True)
+
+
+@pytest.mark.parametrize("command", [
+    "cockpit deploy", "cockpit spec edit --old-file a --new-file b", "cockpit page add --file a.html", "cockpit",
+    "/home/sam/dev/cockpit item get 99", "/home/sam/.local/bin/cockpit deploy", "./cockpit get",
+    "printf -v PATH /srv/x && cockpit get", "A=1 cockpit get",
+    # A heredoc is plain text only when its delimiter is quoted, and only Cockpit's own commands take one.
+    "cockpit send --item 9 --as x <<EOF\n$(id)\nEOF", "cat <<'EOF'\nx\nEOF",
+    "gh api repos/x --input - <<'EOF'\n{}\nEOF", "cockpit deploy <<'EOF'\nx\nEOF",
+    "cockpit get && cat <<'EOF'\nx\nEOF", "cockpit send --as x <<-'EOF'\nx\nEOF",
+    "cockpit send --as x <<<'EOF'\nrm y\nEOF",
+    # Nothing may follow the line that ends it, and one must.
+    "cockpit send --as x <<'EOF'\nx\nEOF\nrm -rf y", "cockpit send --as x <<'EOF'\nx\nEOF\nrm y\nEOF",
+    "cockpit send --as x <<'EOF'\nx", "cockpit send --as x <<'EOF'", "cockpit send --as x <<'EOF'\nx\nEOF ",
+    # The redirect must be one bash reads as such: not quoted, escaped or in a comment.
+    "cockpit send --as x 'a <<'EOF'\nrm y\nEOF", "cockpit send --as x \\<<'EOF'\nrm y\nEOF",
+    "cockpit send --as x # <<'EOF'\nrm y\nEOF", "cockpit send --as x \"<<'EOF'\nrm y\nEOF",
+    "cockpit send --as x > out <<'EOF'\nx\nEOF", "cockpit send --as $USER <<'EOF'\nx\nEOF",
+    "cockpit send --as x <<'EOF'\r\nx\nEOF",
+    # Every line is checked, and each heredoc has to be Cockpit's. bash drops a NUL, which could hide the end line.
+    "cockpit send --as x <<'EOF'\nx\nEOF\ncat <<'EOF'\ny\nEOF", "cockpit send --as x <<'EOF'\nx\nEOF\ncat ~/.ssh/id",
+    "cockpit get &&\ncockpit get", "cockpit send --as x 'two\nlines'", "cockpit get \\\n--help",
+    "cockpit send --as x <<'EOF'\nE\0OF\nrm y\nEOF",
+    # zsh matches `**/` through every folder below, further than the check expands it.
+    "cat **/*", "head **/id*",
+    # These read the files a list names, which no check of the command's own words sees.
+    "sort --files0-from=list", "wc --files0=list", "du --files0-from list", "file -f list",
+    "file --files-from=list",
+])
+def test_other_calls_still_ask_outside_the_sandbox(command: str) -> None:
+    assert not safe_shell.safe(command, "/home/sam/dev", "/home/sam", outside_sandbox=True)
 
 
 @pytest.mark.parametrize("command", [

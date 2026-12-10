@@ -1143,8 +1143,8 @@ class AcpAgent:
                 command = json.dumps(call["rawInput"], ensure_ascii=False)
             paths = _paths(call, diffs)
             cwd = _cwd(call, row["cwd"])
-            if (_tool_name(call) == "execute" and "allow_once" in kinds and command and not _outside_sandbox(call)
-                    and safe_shell.safe(command, cwd, str(config.HOME))):
+            if (_tool_name(call) == "execute" and "allow_once" in kinds and command
+                    and safe_shell.safe(command, cwd, str(config.HOME), outside_sandbox=_outside_sandbox(call))):
                 self._auto_allow(connection, request_id, session_id, call, options)
                 return
             offered =[*(["accept"] if "allow_once" in kinds and (command or paths) else []),
@@ -1173,11 +1173,10 @@ class AcpAgent:
 
     def _auto_allow(self, connection: Connection, request_id: Any, session_id: Any, call: dict[str, Any],
                     options: list[dict[str, Any]]) -> None:
-        """Allow once, without a card, a shell call that only reads or only touches Cockpit (safe_shell.safe) and runs
-        inside Antigravity's sandbox, when it comes on one of the session's turns; cancelled otherwise, as a card would
-        be. A call outside the sandbox always shows its card, since a read such as `git status` can run programs a
-        repository's config names, which the agent can write from inside the sandbox. The event names the session and
-        the kind of call, never the command."""
+        """Allow once, without a card, a shell call that only reads or only touches Cockpit (safe_shell.safe), when it
+        comes on one of the session's turns; cancelled otherwise, as a card would be. Cockpit's own commands need the
+        network, so they come from outside Antigravity's sandbox; a git read from there shows its card. The event names
+        the session and the kind of call, never the command."""
         self._begin_late(connection, session_id)
         with self._lock:
             ours = (self._loaded.get(session_id) is connection and session_id in self._active

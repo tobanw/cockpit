@@ -1,13 +1,17 @@
 """Shell commands an ACP agent (Gemini, Grok) may run without asking the user (SPEC SESSION-30).
 
 A command qualifies when every part of it only reads or only touches Cockpit: Cockpit's own commands that Claude
-sessions run without asking (standing_rules.COCKPIT_COMMANDS), git and GitHub reads, and plain programs that print
-files or text. Parts may be chained with `;`, `&&`, `||` and `|`. Anything that could write a file, run another
-program, expand a variable or reach a credential asks as before: `$`, backticks, `<`, `>` other than to /dev/null
-or another output stream, `&`, a newline, a comment, brace expansion, an option that writes or runs (`sort -o`,
-`rg --pre`, `find -exec`, `git diff --output`, also abbreviated), and any word that names or resolves to a
-credential: a hidden folder or file at the top of the home folder (`~/.ssh`, `~/.gemini`, `~/.config`), /proc, a
-key or env file anywhere, or the home folder or one above it, whose recursive reads would reach those. A read that
+sessions run without asking (standing_rules.COCKPIT_COMMANDS), by name or by the installed command's full path, git
+and GitHub reads, and plain programs that print files or text. Outside the agent's sandbox git reads ask, since git
+runs programs a repository's config names, which the agent can write from inside the sandbox. Parts may be chained
+with `;`, `&&`, `||`, `|` and new lines, and the last on a line, when it is Cockpit's, may read a heredoc whose
+delimiter is quoted: bash passes those lines on as they are, so they hold anything. Anything that could write a file,
+run another program, expand a variable or reach a credential asks as before: `$`, backticks, `<`, `>` other than to
+/dev/null or another output stream, `&`, a comment, brace expansion, an option that writes or runs (`sort -o`,
+`rg --pre`, `find -exec`, `git diff --output`, also abbreviated) or reads the files a list names (`--files0-from`),
+and any word that names or resolves to a credential: a hidden folder or file at the top of the home folder (`~/.ssh`,
+`~/.gemini`, `~/.config`), /proc, a key or env file anywhere, or the home folder or one above it, whose recursive
+reads would reach those. A read that
 goes below a folder (`grep -r`, `diff -r`, `rg`, `git grep`) also asks when a file it would read holds a credential's
 name, or when it would read more files than are worth checking. rg and git list those files themselves (`rg --files`,
 `git ls-files`), since which files they read depends on ignore files, globs and options no copy keeps up with.
@@ -23,12 +27,16 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
 
 from cockpit.standing_rules import COCKPIT_COMMANDS
 
-# Characters a safe command never holds: expansions, a second line, a carriage return that hides text, and NUL.
-_REFUSED_CHARS = ("$", "`", "\n", "\r", "\0")
+# Characters a safe command line never holds: expansions, and a carriage return that hides text. A quoted heredoc's
+# lines are taken off first (_command_lines).
+_REFUSED_CHARS = ("$", "`", "\r")
+# A line ending in a heredoc whose delimiter is quoted.
+_HEREDOC = re.compile(r"(?P<head>.*?)<<[ \t]*(?P<quote>['\"])(?P<word>\w+)(?P=quote)[ \t]*")
 # Names of credential files and folders, wherever they sit, spelled in a word or in the path it resolves to.
 _SECRETS = (".ssh", ".env", ".netrc", ".aws", ".gnupg", ".config", ".docker", ".kube", ".local", ".gemini", ".codex",
             ".claude.json", ".credentials", "credentials", "auth.json", "oauth", "id_rsa", "id_ed25519", "id_ecdsa",
@@ -83,23 +91,27 @@ class _Word:
     tilde: bool  # starts with an unquoted `~`
 
 
-def safe(command: str, cwd: str, home: str) -> bool:
+def safe(command: str, cwd: str, home: str, outside_sandbox: bool = False) -> bool:
     """Whether `command`, run in `cwd` by a user whose home folder is `home`, only reads or only touches Cockpit, so
-    it may run without asking."""
-    if not command.strip() or any(char in command for char in _REFUSED_CHARS):
+    it may run without asking. `outside_sandbox` says the agent asks to run it outside its sandbox."""
+    # bash drops a NUL, which could hide the line that ends a heredoc.
+    lines = None if "\0" in command else _command_lines(command)
+    if not lines:
         return False
-    words = _split(command)
-    if words is None:
-        return False
-    words = _without_quiet_redirects(words)
-    if words is None:
-        return False
-    parts: list[list[_Word]] = [[]]
-    for word in words:
-        if word.operator:
-            parts.append([])
-        else:
-            parts[-1].append(word)
+    # The installed command's full path is the same command as its name. The agent's sandbox cannot write it.
+    installed = {os.path.join(home, ".local", "bin", "cockpit"), os.path.join(os.path.dirname(sys.executable), "cockpit")}
+    parts: list[list[_Word]] = []
+    for line, fed in lines:
+        line_parts = _parts(line)
+        if line_parts is None:
+            return False
+        for part in line_parts:
+            if part and _expanded(part[0], home) in installed:
+                part[0] = replace(part[0], text="cockpit", pattern="cockpit", glob=False, tilde=False)
+        # A heredoc feeds the last part of its line.
+        if fed and not (line_parts[-1] and line_parts[-1][0].text == "cockpit"):
+            return False
+        parts += line_parts
     # Every folder a part may run in: a `cd` adds its folder, and the ones before it stay, since it may fail. bash's
     # cd takes `..` off the path it is given before following links, so a folder is kept as written and as resolved.
     folders = {os.path.normpath(cwd), os.path.realpath(cwd)}
@@ -119,9 +131,48 @@ def safe(command: str, cwd: str, home: str) -> bool:
                 return False
         # uniq writes to its second file, which a glob may expand to.
         elif (not _safe_part(texts) or (texts[0] == "uniq" and any(word.glob for word in part))
-              or _reads_below(part, folders, home)):
+              or (texts[0] == "git" and outside_sandbox) or _reads_below(part, folders, home)):
             return False
     return True
+
+
+def _command_lines(command: str) -> list[tuple[str, bool]] | None:
+    """The command's lines, each with whether a heredoc feeds it, leaving out blank lines and the heredocs' own. Only
+    a quoted delimiter counts (`<<'EOF'`), at the end of a line; None when no line ends that heredoc. bash splits lines
+    at `\\n` alone, so this does too."""
+    rest = iter(command.split("\n"))
+    lines: list[tuple[str, bool]] = []
+    for line in rest:
+        heredoc = _HEREDOC.fullmatch(line)
+        if heredoc is None:
+            if line.strip():
+                lines.append((line, False))
+        # `any` takes the lines up to the one that ends the heredoc off `rest`.
+        elif any(each == heredoc["word"] for each in rest):
+            lines.append((heredoc["head"], True))
+        else:
+            return None
+    return lines
+
+
+def _parts(line: str) -> list[list[_Word]] | None:
+    """The words of each command on a line, split where `;`, `&&`, `||` and `|` join them; None for a line a safe
+    command never holds."""
+    if any(char in line for char in _REFUSED_CHARS):
+        return None
+    words = _split(line)
+    if words is None:
+        return None
+    words = _without_quiet_redirects(words)
+    if words is None:
+        return None
+    parts: list[list[_Word]] = [[]]
+    for word in words:
+        if word.operator:
+            parts.append([])
+        else:
+            parts[-1].append(word)
+    return parts
 
 
 def _reads_below(part: list[_Word], folders: set[str], home: str) -> bool:
@@ -429,6 +480,9 @@ def _clear(word: _Word, folder: str, home: str) -> bool:
     """Whether the word, and every path it may stand for from `folder`, stays clear of credentials."""
     if any(secret in word.text for secret in _SECRETS):
         return False
+    # zsh matches `**/` through every folder below, further than _matches expands it.
+    if word.glob and "**" in word.pattern:
+        return False
     matches = _matches(word, folder, home)
     # A match that starts with `-` would reach the program as an option no check has seen.
     if len(matches) > _GLOB_MAX or any(match.startswith("-") for match in matches):
@@ -480,6 +534,12 @@ def _safe_part(words: list[str]) -> bool:
         return _safe_git(args)
     if program == "gh":
         return tuple(args[:2]) in _GH_READS and not {"--web", "-w"} & set(args)
+    if program == "printf":
+        # -v sets a variable, such as PATH, for the parts after it.
+        return bool(args) and not args[0].startswith("-")
+    # wc, du and sort read the files a list names.
+    if any(_abbreviates(arg, ("files0-from",)) for arg in args):
+        return False
     if program in _READERS:
         # grep -R follows links out of the folder it reads.
         return not (program == "grep" and any(_short_has(arg, "R") or _abbreviates(arg, ("dereference-recursive",))
@@ -490,8 +550,9 @@ def _safe_part(words: list[str]) -> bool:
         return not any(re.search(r"\b(env|import|include)\b", arg.lower()) or _short_has(arg, "fL")
                        or _abbreviates(arg, ("from-file", "library-path")) for arg in args)
     if program == "file":
-        # -C writes a compiled magic file; -z and -Z run decompressors.
-        return not any(_short_has(arg, "CzZ") or _abbreviates(arg, ("compile", "uncompress", "uncompress-noreport"))
+        # -C writes a compiled magic file; -z and -Z run decompressors; -f reads the files a list names.
+        return not any(_short_has(arg, "CzZf")
+                       or _abbreviates(arg, ("compile", "uncompress", "uncompress-noreport", "files-from"))
                        for arg in args)
     if program == "rg":
         # --pre and --hostname-bin run another program, -z runs decompressors, -L follows links out of the folder.
