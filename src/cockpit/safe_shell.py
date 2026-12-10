@@ -1,13 +1,18 @@
 """Shell commands an ACP agent (Gemini, Grok) may run without asking the user (SPEC SESSION-30).
 
 A command qualifies when every part of it only reads or only touches Cockpit: Cockpit's own commands that Claude
-sessions run without asking (standing_rules.COCKPIT_COMMANDS), git and GitHub reads, and plain programs that print
-files or text. Parts may be chained with `;`, `&&`, `||` and `|`. Anything that could write a file, run another
-program, expand a variable or reach a credential asks as before: `$`, backticks, `<`, `>` other than to /dev/null
-or another output stream, `&`, a newline, a comment, brace expansion, an option that writes or runs (`sort -o`,
-`rg --pre`, `find -exec`, `git diff --output`, also abbreviated), and any word that names or resolves to a
-credential: a hidden folder or file at the top of the home folder (`~/.ssh`, `~/.gemini`, `~/.config`), /proc, a
-key or env file anywhere, or the home folder or one above it, whose recursive reads would reach those. A read that
+sessions run without asking (standing_rules.COCKPIT_COMMANDS), by name or by the installed command's full path, git
+and GitHub reads, and plain programs that print files or text. Outside the agent's sandbox git reads ask, since git
+runs programs a repository's config names, which the agent can write from inside the sandbox. Parts may be chained
+with `;`, `&&`, `||`, `|` and new lines. Cockpit, and `cat`, which passes input on, may read a heredoc whose
+delimiter is quoted (bash passes those lines on as they are, so they hold anything) or, with `<`, a file in the
+session's own scratch folder. Cockpit's `--help` may name any of its commands. Anything that could write a file, run
+another program, expand a variable or reach a credential asks as before: `$`, backticks, any other `<`, `>` other
+than to /dev/null or another output stream, `&`, a comment, brace expansion, an option that writes or runs (`sort -o`,
+`rg --pre`, `find -exec`, `git diff --output`, also abbreviated) or reads the files a list names (`--files0-from`),
+and any word that names or resolves to a credential: a hidden folder or file at the top of the home folder (`~/.ssh`,
+`~/.gemini`, `~/.config`), /proc, a key or env file anywhere, or the home folder or one above it, whose recursive
+reads would reach those. A read that
 goes below a folder (`grep -r`, `diff -r`, `rg`, `git grep`) also asks when a file it would read holds a credential's
 name, or when it would read more files than are worth checking. rg and git list those files themselves (`rg --files`,
 `git ls-files`), since which files they read depends on ignore files, globs and options no copy keeps up with.
@@ -23,12 +28,14 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
 
 from cockpit.standing_rules import COCKPIT_COMMANDS
 
-# Characters a safe command never holds: expansions, a second line, a carriage return that hides text, and NUL.
-_REFUSED_CHARS = ("$", "`", "\n", "\r", "\0")
+# Characters a safe command line never holds: expansions, and a carriage return that hides text. A quoted heredoc's
+# lines are taken off first (_parts).
+_REFUSED_CHARS = ("$", "`", "\r")
 # Names of credential files and folders, wherever they sit, spelled in a word or in the path it resolves to.
 _SECRETS = (".ssh", ".env", ".netrc", ".aws", ".gnupg", ".config", ".docker", ".kube", ".local", ".gemini", ".codex",
             ".claude.json", ".credentials", "credentials", "auth.json", "oauth", "id_rsa", "id_ed25519", "id_ecdsa",
@@ -81,29 +88,37 @@ class _Word:
     operator: bool  # an unquoted run of operator characters, such as `|` or `2>&1`'s `>&`
     glob: bool  # holds an unquoted `*`, `?` or `[`
     tilde: bool  # starts with an unquoted `~`
+    quoted: bool = False  # holds a quote or a backslash
 
 
-def safe(command: str, cwd: str, home: str) -> bool:
+@dataclass
+class _Part:
+    words: list[_Word]  # the program and its arguments
+    files: list[_Word]  # the files `<` reads
+    fed: bool = False  # a heredoc feeds it
+
+
+def safe(command: str, cwd: str, home: str, outside_sandbox: bool = False, scratch: str | None = None) -> bool:
     """Whether `command`, run in `cwd` by a user whose home folder is `home`, only reads or only touches Cockpit, so
-    it may run without asking."""
-    if not command.strip() or any(char in command for char in _REFUSED_CHARS):
+    it may run without asking. `outside_sandbox` says the agent asks to run it outside its sandbox. `scratch` is the
+    folder the agent's session keeps its own working files in, which `<` may read from."""
+    # bash drops a NUL, which could hide the line that ends a heredoc.
+    parts = None if "\0" in command else _parts(command)
+    if not parts:
         return False
-    words = _split(command)
-    if words is None:
-        return False
-    words = _without_quiet_redirects(words)
-    if words is None:
-        return False
-    parts: list[list[_Word]] = [[]]
-    for word in words:
-        if word.operator:
-            parts.append([])
-        else:
-            parts[-1].append(word)
+    # The installed command's full path is the same command as its name. The agent's sandbox cannot write it.
+    installed = {os.path.join(home, ".local", "bin", "cockpit"), os.path.join(os.path.dirname(sys.executable), "cockpit")}
+    for part in parts:
+        if part.words and _expanded(part.words[0], home) in installed:
+            part.words[0] = replace(part.words[0], text="cockpit", pattern="cockpit", glob=False, tilde=False)
+        # Only Cockpit takes input, and cat, which passes it on.
+        if (part.files or part.fed) and not (part.words and part.words[0].text in ("cockpit", "cat")
+                                             and all(_own_file(file, scratch, home) for file in part.files)):
+            return False
     # Every folder a part may run in: a `cd` adds its folder, and the ones before it stay, since it may fail. bash's
     # cd takes `..` off the path it is given before following links, so a folder is kept as written and as resolved.
     folders = {os.path.normpath(cwd), os.path.realpath(cwd)}
-    for part in parts:
+    for part in (each.words for each in parts):
         if not part or not all(_clear(word, folder, home) for word in part for folder in folders):
             return False
         if any(_reaches_secrets(os.path.realpath(folder), home) for folder in folders):
@@ -119,9 +134,61 @@ def safe(command: str, cwd: str, home: str) -> bool:
                 return False
         # uniq writes to its second file, which a glob may expand to.
         elif (not _safe_part(texts) or (texts[0] == "uniq" and any(word.glob for word in part))
-              or _reads_below(part, folders, home)):
+              or (texts[0] == "git" and outside_sandbox) or _reads_below(part, folders, home)):
             return False
     return True
+
+
+def _parts(command: str) -> list[_Part] | None:
+    """The commands in `command`, split at new lines and where `;`, `&&`, `||` and `|` join them, each with the input
+    it is given; the lines of heredocs are left out. Only a quoted delimiter counts (`<<'EOF'`), whose lines bash passes
+    on as they are. None for what a safe command never holds, and for a heredoc no line ends. bash splits lines at
+    `\\n` alone, so this does too."""
+    lines = iter(command.split("\n"))
+    parts: list[_Part] = []
+    for line in lines:
+        if not line.strip():
+            continue
+        if any(char in line for char in _REFUSED_CHARS):
+            return None
+        words = _split(line)
+        words = None if words is None else _without_quiet_redirects(words)
+        if words is None:
+            return None
+        parts.append(_Part([], []))
+        delimiters = []
+        rest = iter(words)
+        for word in rest:
+            if not word.operator:
+                parts[-1].words.append(word)
+            elif word.text in _JOINS:
+                parts.append(_Part([], []))
+            else:
+                source = next(rest, None)
+                if source is None or source.operator:
+                    return None
+                if word.text == "<":
+                    parts[-1].files.append(source)
+                elif source.quoted and re.fullmatch(r"\w+", source.text):
+                    parts[-1].fed = True
+                    delimiters.append(source.text)
+                else:
+                    return None
+        # The heredocs' lines follow in the order they open. `any` takes them off `lines`, up to the one ending each.
+        if not all(any(each == delimiter for each in lines) for delimiter in delimiters):
+            return None
+    return parts
+
+
+def _own_file(word: _Word, scratch: str | None, home: str) -> bool:
+    """Whether the word names a file inside the session's scratch folder, which the agent wrote itself: by its full
+    path, with no link on the way from `home`, and no second name elsewhere."""
+    path = _expanded(word, home)
+    if scratch is None or word.glob or not os.path.isabs(path):
+        return False
+    own = os.path.join(os.path.realpath(home), os.path.relpath(scratch, home))
+    resolved = os.path.realpath(path)
+    return resolved.startswith(own + os.sep) and os.path.isfile(resolved) and os.stat(resolved).st_nlink == 1
 
 
 def _reads_below(part: list[_Word], folders: set[str], home: str) -> bool:
@@ -338,7 +405,7 @@ def _split(command: str) -> list[_Word] | None:
     def finish() -> None:
         nonlocal text, pattern, started, glob_seen, brace, tilde, plain
         if started:
-            words.append(_Word(text, pattern, False, glob_seen, tilde))
+            words.append(_Word(text, pattern, False, glob_seen, tilde, not plain))
         text, pattern = "", ""
         started = glob_seen = brace = tilde = False
         plain = True
@@ -402,8 +469,8 @@ def _split(command: str) -> list[_Word] | None:
 
 
 def _without_quiet_redirects(words: list[_Word]) -> list[_Word] | None:
-    """The words without redirections that write no file (`2>&1`, `>&2`, `2>/dev/null`); None when any other
-    redirection or operator is left, such as `>`, `<`, `&`, `|&` or `(`."""
+    """The words without redirections that write no file (`2>&1`, `>&2`, `2>/dev/null`); None when any redirection
+    or operator but a join, `<` or `<<` is left, such as `>`, `<<<`, `&`, `|&` or `(`."""
     kept: list[_Word] = []
     index = 0
     while index < len(words):
@@ -414,7 +481,7 @@ def _without_quiet_redirects(words: list[_Word]) -> list[_Word] | None:
                 or (word.text in {">", "1>", "2>"} and following.text == "/dev/null")):
             index += 2
             continue
-        if word.operator and word.text not in _JOINS:
+        if word.operator and word.text not in _JOINS | {"<", "<<"}:
             return None
         kept.append(word)
         index += 1
@@ -428,6 +495,9 @@ def _expanded(word: _Word, home: str) -> str:
 def _clear(word: _Word, folder: str, home: str) -> bool:
     """Whether the word, and every path it may stand for from `folder`, stays clear of credentials."""
     if any(secret in word.text for secret in _SECRETS):
+        return False
+    # zsh matches `**/` through every folder below, further than _matches expands it.
+    if word.glob and "**" in word.pattern:
         return False
     matches = _matches(word, folder, home)
     # A match that starts with `-` would reach the program as an option no check has seen.
@@ -475,11 +545,18 @@ def _short_has(arg: str, letters: str) -> bool:
 def _safe_part(words: list[str]) -> bool:
     program, args = words[0], words[1:]
     if program == "cockpit":
-        return bool(args) and (args[0] in COCKPIT_COMMANDS or args[0] in {"--help", "-h"})
+        # A last --help only prints help, of any command, unless `--` makes it an argument.
+        return bool(args) and (args[0] in COCKPIT_COMMANDS or args[-1] in {"--help", "-h"} and "--" not in args)
     if program == "git":
         return _safe_git(args)
     if program == "gh":
         return tuple(args[:2]) in _GH_READS and not {"--web", "-w"} & set(args)
+    if program == "printf":
+        # -v sets a variable, such as PATH, for the parts after it.
+        return bool(args) and not args[0].startswith("-")
+    # wc, du and sort read the files a list names.
+    if any(_abbreviates(arg, ("files0-from",)) for arg in args):
+        return False
     if program in _READERS:
         # grep -R follows links out of the folder it reads.
         return not (program == "grep" and any(_short_has(arg, "R") or _abbreviates(arg, ("dereference-recursive",))
@@ -490,8 +567,9 @@ def _safe_part(words: list[str]) -> bool:
         return not any(re.search(r"\b(env|import|include)\b", arg.lower()) or _short_has(arg, "fL")
                        or _abbreviates(arg, ("from-file", "library-path")) for arg in args)
     if program == "file":
-        # -C writes a compiled magic file; -z and -Z run decompressors.
-        return not any(_short_has(arg, "CzZ") or _abbreviates(arg, ("compile", "uncompress", "uncompress-noreport"))
+        # -C writes a compiled magic file; -z and -Z run decompressors; -f reads the files a list names.
+        return not any(_short_has(arg, "CzZf")
+                       or _abbreviates(arg, ("compile", "uncompress", "uncompress-noreport", "files-from"))
                        for arg in args)
     if program == "rg":
         # --pre and --hostname-bin run another program, -z runs decompressors, -L follows links out of the folder.
