@@ -28,6 +28,30 @@ def test_calls_with_other_effects_or_implicit_targets_stay_manual(command):
     assert review.github_action(command) is None
 
 
+def test_api_assignment_and_review_include_the_whole_literal_payload():
+    patch = "gh api --method PATCH repos/org/repo/issues/3 --input - <<'EOF'\n"
+    body = '{"assignees": ["someone"]}'
+    assert review.github_action(patch + body + "\nEOF") == {
+        "repository": "org/repo", "kind": "issue or PR", "number": "3", "action": "replace assignees", "json_body": body,
+    }
+    post = "gh api --method POST repos/org/repo/pulls/3/reviews --input - <<'EOF'\n"
+    body = '{"event": "APPROVE", "body": "Looks good", "commit_id": "' + "a" * 40 + '"}'
+    assert review.github_action(post + body + "\nEOF\n") == {
+        "repository": "org/repo", "kind": "pr", "number": "3", "action": "review", "json_body": body,
+    }
+
+
+@pytest.mark.parametrize("command", [
+    "gh api --method PATCH repos/org/repo/issues/3 --input - <<EOF\n{\"assignees\": [\"$(whoami)\"]}\nEOF",
+    "gh api --method PATCH repos/org/repo/issues/3 --input - <<'EOF'\n{\"assignees\": []}\nEOF\nwhoami",
+    "gh api --method PATCH repos/org/repo/issues/3 --input - <<'EOF'\n{\"assignees\": [], \"state\": \"closed\"}\nEOF",
+    "gh api --method PATCH repos/org/repo/issues/3 --input - <<'EOF'\n{\"assignees\": [], \"assignees\": []}\nEOF",
+    "gh api --method POST repos/org/repo/pulls/3/reviews --input - <<'EOF'\n{\"event\": \"APPROVE\"}\nEOF",
+])
+def test_incomplete_or_more_general_api_calls_stay_manual(command):
+    assert review.github_action(command) is None
+
+
 @pytest.mark.parametrize(("first", "calls", "approved"), [
     (None, ["first", "second"], True),
     (False, ["first"], False),
@@ -46,5 +70,11 @@ def test_account_failure_tries_another_but_claudes_answer_is_final(monkeypatch, 
         return first if account.name == "first" else True
 
     monkeypatch.setattr(review, "_ask", ask)
-    assert review.approve(["Approve PR 3 in org/repo."], {"repository": "org/repo"}) is approved
+    proposal = {"repository": "org/repo", "number": "3"}
+    assert review.approve(["Approve https://github.com/org/repo/pull/3."], proposal) is approved
     assert called == calls
+
+
+def test_proposed_target_must_appear_in_user_request():
+    assert not review.approve(["Approve PR 13 in org/repo."], {"repository": "org/repo", "number": "3"})
+    assert not review.approve(["Approve PR 3 in other/org/repo."], {"repository": "org/repo", "number": "3"})

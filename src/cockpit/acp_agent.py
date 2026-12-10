@@ -1174,7 +1174,11 @@ class AcpAgent:
                 return
             offered =[*(["accept"] if "allow_once" in kinds and (command or paths) else []),
                        *(["decline"] if "reject_once" in kinds else []), "cancel"]
-            if self.provider == "gemini" and "accept" in offered and _tool_name(call) == "execute" and _nested(call):
+            # Agy sends the input flat or wrapped as JSON. Every control must be visible to the client in either form.
+            raw = call.get("rawInput")
+            if (self.provider == "gemini" and "accept" in offered and _tool_name(call) == "execute"
+                    and isinstance(raw, dict) and (shell_input := _nested(call))
+                    and (shell_input is raw or raw.keys() == {"command"})):
                 proposal = acp_review.github_action(command)
             pending = {
                 "id": key, "request_id": request_id, "method": PERMISSION_METHOD, "provider": self.provider,
