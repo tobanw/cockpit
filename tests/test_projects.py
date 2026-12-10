@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, config, db, delivery, projects, store, wakes
-from tests.conftest import ORIGIN, SESSION_B, World
+from cockpit import cli, config, db, delivery, model_defaults, projects, store, wakes
+from tests.conftest import ORIGIN, World
 from tests.test_cli import route_cli_to
 from tests.test_db import database_at
 
@@ -159,10 +159,10 @@ def test_a_logo_is_served_as_an_image_that_loads_nothing(world: World) -> None:
     assert {project["name"]: project["has_logo"] for project in state["projects"]} == {"app": True, "cockpit": False}
 
 
-def launch(world: World, now: datetime, exists=lambda session_id: False) -> dict | None:
+def launch(world: World, now: datetime) -> dict | None:
     conn = db.connect(world.db_path)
     try:
-        message_id = projects.launch_once(conn, config.setup(), exists, now)
+        message_id = projects.launch_once(conn, config.setup(), now)
         return store.get_message(conn, message_id) if message_id is not None else None
     finally:
         conn.close()
@@ -193,6 +193,7 @@ def test_the_tidy_session_is_asked_daily_and_sooner_while_work_waits(world: Worl
     first = launch(world, now)
     assert first is not None
     assert (first["author"], first["new_name"], first["session_id"]) == ("cockpit", "Cockpit projects", None)
+    assert first["new_options"] == {"effort": "low"}
     text = first["text"]
     # The new item is young: its own session sets its project first, so the tidy leaves it out.
     assert "These items have none:\n- none" in text
@@ -201,10 +202,12 @@ def test_the_tidy_session_is_asked_daily_and_sooner_while_work_waits(world: Worl
     assert launch(world, now) is None  # not yet delivered
 
     world.deliverer.send(first["id"])
-    assert launch(world, now + timedelta(minutes=59), lambda session_id: True) is None
-    # The logo still waits: an hour on, the session is asked again, and it is the same session.
-    again = launch(world, now + timedelta(minutes=61), lambda session_id: session_id == SESSION_B)
-    assert again is not None and (again["session_id"], again["new_cwd"]) == (SESSION_B, None)
+    assert launch(world, now + timedelta(minutes=59)) is None
+    # The logo still waits: an hour on, a fresh low-effort session is started rather than reusing an old cold session.
+    again = launch(world, now + timedelta(minutes=61))
+    assert again is not None and (again["session_id"], again["new_cwd"], again["new_options"]) == (
+        None, str(config.setup().checkouts), {"effort": "low"},
+    )
     sent(world, again["id"])
 
     # With nothing waiting, the next tidy is a day after the last.
@@ -215,8 +218,8 @@ def test_the_tidy_session_is_asked_daily_and_sooner_while_work_waits(world: Worl
     finally:
         conn.close()
     later = now + timedelta(minutes=61)
-    assert launch(world, later + timedelta(hours=2), lambda session_id: True) is None
-    daily = launch(world, later + timedelta(hours=24, minutes=1), lambda session_id: True)
+    assert launch(world, later + timedelta(hours=2)) is None
+    daily = launch(world, later + timedelta(hours=24, minutes=1))
     assert daily is not None and "These items have none:\n- none" in daily["text"]
     assert "without one (none)" in daily["text"]
     sent(world, daily["id"])
@@ -228,7 +231,7 @@ def test_the_tidy_session_is_asked_daily_and_sooner_while_work_waits(world: Worl
         conn.execute("UPDATE items SET project = '', stage = 'done', archived = 1 WHERE id = ?", (item["id"],))
     finally:
         conn.close()
-    soon = launch(world, later + timedelta(hours=25, minutes=2), lambda session_id: True)
+    soon = launch(world, later + timedelta(hours=25, minutes=2))
     assert soon is not None and f"- {item['id']}: Fix the thing" in soon["text"]
 
 
@@ -237,9 +240,23 @@ def test_a_tidy_request_that_failed_is_tried_again_after_an_hour(world: World) -
     first = launch(world, now)
     world.runner.returncode = 1
     world.deliverer.send(first["id"])
-    assert launch(world, now + timedelta(minutes=50), lambda session_id: True) is None
-    again = launch(world, now + timedelta(minutes=61), lambda session_id: True)
+    assert launch(world, now + timedelta(minutes=50)) is None
+    again = launch(world, now + timedelta(minutes=61))
     assert again is not None and again["new_name"] == "Cockpit projects"
+
+
+def test_tidy_uses_low_effort_or_omits_effort_for_effortless_task_default(world: World, monkeypatch) -> None:
+    now = datetime.now(UTC)
+    setup = config.setup()
+    monkeypatch.setattr(config, "setup", lambda: setup.__class__(**{**setup.__dict__, "providers": ("claude", "gemini")}))
+    conn = db.connect(world.db_path)
+    try:
+        model_defaults.put(conn, "task", "gemini", "gemini-4-neon", None)
+    finally:
+        conn.close()
+    queued = launch(world, now)
+    assert queued is not None
+    assert (queued["provider"], queued["new_options"]) == ("gemini", {"model": "gemini-4-neon"})
 
 
 def test_agent_words_reach_the_tidy_session_marked(world: World) -> None:

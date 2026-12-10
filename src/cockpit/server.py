@@ -215,12 +215,10 @@ def launch_digest_once(deliverer: delivery.Deliverer) -> None:
 
 
 def launch_projects_tidy_once(deliverer: delivery.Deliverer) -> None:
-    """Ask the projects session to tidy the projects when it is due (projects.py, SPEC SWEEP-23)."""
+    """Ask a fresh projects session to tidy the projects when it is due (projects.py, SPEC SWEEP-23)."""
     conn = db.connect(config.DB_PATH)
     try:
-        message_id = projects.launch_once(
-            conn, config.setup(), lambda session_id: deliverer.lookup(session_id) is not None, datetime.now(UTC)
-        )
+        message_id = projects.launch_once(conn, config.setup(), datetime.now(UTC))
     finally:
         conn.close()
     if message_id is not None:

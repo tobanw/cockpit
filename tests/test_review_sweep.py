@@ -494,3 +494,34 @@ def test_status_reasons_name_what_needs_a_person(world: World) -> None:
     assert review_sweep.route(pull() | {"headRefName": "hotfix/login"}, repo)[1] == "it is a hotfix."
     assert review_sweep._review_why({"route": "wait", "reason": "the PR is still a draft."}) == \
         "Draft ready, not yet reviewable: the PR is still a draft."
+
+
+def test_rereview_starts_fresh_session_when_configured_provider_changes(world: World, monkeypatch) -> None:
+    codex_setup = setup_for(world)
+    codex_setup = replace(
+        codex_setup, providers=("claude", "codex", "gemini"),
+        review_sweep=(replace(codex_setup.review_sweep[0], provider="codex", model="gpt-6.2-sol"),),
+    )
+    monkeypatch.setattr(config, "setup", lambda: codex_setup)
+    monkeypatch.setattr(review_sweep, "requested_numbers", lambda _repo: {42})
+    head_1 = pull(HEAD)
+    monkeypatch.setattr(review_sweep, "read_pull", lambda _repo, _number: head_1)
+    with db.connect(world.db_path) as conn:
+        [first] = review_sweep.check(conn, codex_setup, NOW)
+        conn.execute("UPDATE messages SET state = 'sent', session_id = ?, created_at = ? WHERE id = ?",
+                     (SESSION_A, NOW.isoformat(), first))
+        conn.execute("INSERT INTO codex_threads (session_id, name, cwd, state, updated_at) VALUES (?, 'Review', ?, 'done', ?)",
+                     (SESSION_A, str(world.checkout), NOW.isoformat()))
+        gemini_setup = replace(
+            codex_setup,
+            review_sweep=(replace(codex_setup.review_sweep[0], provider="gemini", model="gemini-4-neon"),),
+        )
+        monkeypatch.setattr(config, "setup", lambda: gemini_setup)
+        head_2 = pull("b" * 40)
+        monkeypatch.setattr(review_sweep, "read_pull", lambda _repo, _number: head_2)
+        [second] = review_sweep.check(conn, gemini_setup, NOW + timedelta(minutes=20), codex_reset=NOW + timedelta(days=5))
+        launched = store.get_message(conn, second)
+        assert launched["session_id"] is None
+        assert launched["provider"] == "gemini"
+        assert launched["new_options"]["model"] == "gemini-4-neon"
+        assert launched["new_options"]["effort"] is None

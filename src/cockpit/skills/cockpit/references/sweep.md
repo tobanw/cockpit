@@ -64,6 +64,7 @@ The sweeper follows the same closing rules as owners. Leave fire-and-forget comp
 Ask the owner to finish conflicts, CI fixes, answerable threads, drafts, descriptions, research and review preparation.
 Find its UUID in the item first, then available provider history, searching recent work before older archives.
 Start a session only when none exists, using `cockpit send --item ID --new-in /path/to/checkout --as sweep`.
+Do not pile new separate items onto an already-large (over 150,000 tokens) or multi-day session; start a fresh session in the project's checkout instead.
 Choose the checkout associated with the project. Combine several asks for one session in one message.
 Send at most one preparation request per session per six hours, using `last_agent_message_at` where available.
 Leave active work and a session the user used within 30 minutes to continue.
@@ -243,7 +244,7 @@ Try source URLs, short identifiers, titles and branches. Search recent history b
 For identical work, keep the existing tracker and send it the user's request. Update its summary.
 Merge the duplicate into it with `cockpit item merge`, as [Merging duplicates](merging.md) describes.
 Tell the duplicate's session where work moved. When the joined item holds a handed step, send any awaited answer to the session holding it. Otherwise, deliver the answer on the joined item.
-For related separate work, keep both items, link them both ways and reuse the session that knows the context.
+For related separate work, keep both items and link them both ways. Start a fresh session for the new item unless the existing session is small (under 150,000 tokens), active within the last day, and directly shares the same branch or change; piling separate items onto a long-lived session bloats its context and causes costly cold-cache wakeups.
 
 Update stage, waits, links and goal links from live state. Refresh links for changed or removed goals.
 Set priority from the user's instructions and source urgency while preserving fields listed in `kept`.
