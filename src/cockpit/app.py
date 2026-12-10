@@ -3826,7 +3826,8 @@ def create_app(
         sweeper.resume(conn, "pressed Update")
         # Whether the sweeper's session still exists on its model decides between resuming it and starting a new one.
         known = {session.session_id for session in session_cache.snapshot(wait=True).sessions}
-        exists = sweeper.resumable(conn, known.__contains__, spend_index.latest_model)
+        caches = {**codex_index.caches(), **spend_index.caches()}
+        exists = sweeper.resumable(conn, known.__contains__, spend_index.latest_model, caches.get)
         message = sweeper.update(conn, settings.sweep_cwd, exists, settings.sweep_prompt)
         background.add_task(deliverer.send, message["id"])
         return message
