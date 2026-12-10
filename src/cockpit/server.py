@@ -603,7 +603,7 @@ def check_reviews_forever(
 
 
 def check_wakes_forever(deliverer: delivery.Deliverer) -> None:
-    """Every wakes.CHECK_SECONDS, wake the items whose waits came: their time, or their check (SPEC STATE-8)."""
+    """Wake items whose time or check came, including new PR review activity (SPEC STATE-8 and STATE-9)."""
     while True:
         sent: list[int] = []
         try:
