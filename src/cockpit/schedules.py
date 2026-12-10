@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from cockpit import db, projects, store
+from cockpit import db, model_defaults, projects, store
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 
@@ -190,6 +190,7 @@ def remove(conn: sqlite3.Connection, name: str) -> None:
     with db.transaction(conn):
         if conn.execute("DELETE FROM schedules WHERE name = ?", (name,)).rowcount == 0:
             raise store.NotFound(f"no schedule {name}")
+        model_defaults.forget(conn, model_defaults.SCHEDULE + name)
 
 
 def _when_words(schedule: dict[str, Any]) -> str:
@@ -223,7 +224,7 @@ def start_run(conn: sqlite3.Connection, name: str, checkouts_dir: Path, now: dat
         message = store.create_message(
             conn, schedule["author"], text,
             {"item_id": item["id"], "new_cwd": schedule["cwd"],
-             "provider": schedule["provider"], "model": schedule["model"]},
+             **model_defaults.schedule_start(conn, name, schedule["provider"], schedule["model"])},
             checkouts_dir,
         )
         conn.execute(

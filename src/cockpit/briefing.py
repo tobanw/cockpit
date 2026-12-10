@@ -27,6 +27,7 @@ the digest's day and hour, or turns the digest off (`schedule`); the times above
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -34,7 +35,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from cockpit import db, error_stops, projects, render, store, sweeper
+from cockpit import db, error_stops, model_defaults, projects, render, store, sweeper
 from cockpit.config import Setup
 
 BRIEFING_HOUR = 7
@@ -247,11 +248,12 @@ def _queue(
     returns the message."""
     with db.transaction(conn):
         item = _day_item(conn, kind, day, f"A session is writing the {kind.words} for {{day}}")
+        provider, options = model_defaults.briefing_start(conn)
         cursor = conn.execute(
-            "INSERT INTO messages (author, item_id, new_cwd, new_name, text, state, created_at, as_prompt)"
-            " VALUES ('cockpit', ?, ?, ?, ?, 'queued', ?, 0)",
+            "INSERT INTO messages (author, item_id, new_cwd, new_name, text, state, created_at, as_prompt, provider,"
+            " new_options) VALUES ('cockpit', ?, ?, ?, ?, 'queued', ?, 0, ?, ?)",
             (item["id"], str(setup.checkouts), item["title"][: store.NEW_SESSION_NAME_CHARS], text,
-             f"{now:%Y-%m-%dT%H:%M:%SZ}"),
+             f"{now:%Y-%m-%dT%H:%M:%SZ}", provider, json.dumps(options) if options else None),
         )
         db.kv_set(
             conn, kind.launch_key, {"day": day, "since": since, "until": until, "message_id": cursor.lastrowid}
