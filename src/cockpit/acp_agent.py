@@ -1144,7 +1144,8 @@ class AcpAgent:
             paths = _paths(call, diffs)
             cwd = _cwd(call, row["cwd"])
             if (_tool_name(call) == "execute" and "allow_once" in kinds and command
-                    and safe_shell.safe(command, cwd, str(config.HOME), outside_sandbox=_outside_sandbox(call))):
+                    and safe_shell.safe(command, cwd, str(config.HOME), outside_sandbox=_outside_sandbox(call),
+                                        scratch=self._scratch(session_id))):
                 self._auto_allow(connection, request_id, session_id, call, options)
                 return
             offered =[*(["accept"] if "allow_once" in kinds and (command or paths) else []),
@@ -1170,6 +1171,12 @@ class AcpAgent:
             return
         self._record(f"{self.provider}.requested", self.provider, {
             "request": key, "session_id": session_id, "method": pending["method"], "tool": _tool_name(call)})
+
+    def _scratch(self, session_id: str) -> str | None:
+        """The folder an Antigravity session keeps its own working files in; None for another agent."""
+        if self.provider != "gemini":
+            return None
+        return str(config.HOME / ".gemini" / "antigravity-cli" / "brain" / session_id / "scratch")
 
     def _auto_allow(self, connection: Connection, request_id: Any, session_id: Any, call: dict[str, Any],
                     options: list[dict[str, Any]]) -> None:

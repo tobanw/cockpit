@@ -831,6 +831,13 @@ ITEM_PUT = "cockpit item put --as gemini <<'EOF'\n{\"key\": \"todo-1\", \"doing\
     # A new line parts commands as `;` does, each Cockpit line with a heredoc of its own.
     ITEM_PUT + "\ncockpit send --item 9 --as x <<'EOF'\nIt's done.\nEOF\n", "cockpit get\n\ncat a.py",
     ITEM_PUT + "\ncockpit item get 99",
+    # A heredoc anywhere on its line, also through cat.
+    "cat <<'EOF' | cockpit step put --as x\n{}\nEOF", "cat <<'EOF'\nx\nEOF",
+    "cockpit send --as x <<'EOF'\nx\nEOF\ncat <<'EOF'\ny\nEOF",
+    "cockpit step put --as x <<'EOF' && cockpit step return 1 --as x\n{}\nEOF",
+    "cockpit send --as x <<'A' <<'B'\nx\nA\ny\nB",
+    # Help is only help, also for a command that otherwise asks.
+    "cockpit page add --help", "cockpit spec edit --help && cockpit deploy -h",
 ])
 def test_cockpit_calls_and_plain_reads_are_safe_in_and_out_of_the_sandbox(command: str, outside: bool) -> None:
     assert safe_shell.safe(command, "/home/sam/dev", "/home/sam", outside_sandbox=outside)
@@ -850,9 +857,12 @@ def test_git_still_asks_outside_the_sandbox(command: str) -> None:
     "/home/sam/dev/cockpit item get 99", "/home/sam/.local/bin/cockpit deploy", "./cockpit get",
     "printf -v PATH /srv/x && cockpit get", "A=1 cockpit get",
     # A heredoc is plain text only when its delimiter is quoted, and only Cockpit's own commands take one.
-    "cockpit send --item 9 --as x <<EOF\n$(id)\nEOF", "cat <<'EOF'\nx\nEOF",
+    "cockpit send --item 9 --as x <<EOF\n$(id)\nEOF",
     "gh api repos/x --input - <<'EOF'\n{}\nEOF", "cockpit deploy <<'EOF'\nx\nEOF",
-    "cockpit get && cat <<'EOF'\nx\nEOF", "cockpit send --as x <<-'EOF'\nx\nEOF",
+    "cat <<'EOF' | sh\nrm y\nEOF", "cat <<'EOF' > y\nx\nEOF", "cockpit send --as x <<-'EOF'\nx\nEOF",
+    "cockpit send --as x <<'A' <<'B'\nx\nA\ny",
+    # --help prints and exits only where it is read as an option.
+    "cockpit deploy -- --help", "cockpit deploy --help x",
     "cockpit send --as x <<<'EOF'\nrm y\nEOF",
     # Nothing may follow the line that ends it, and one must.
     "cockpit send --as x <<'EOF'\nx\nEOF\nrm -rf y", "cockpit send --as x <<'EOF'\nx\nEOF\nrm y\nEOF",
@@ -863,7 +873,7 @@ def test_git_still_asks_outside_the_sandbox(command: str) -> None:
     "cockpit send --as x > out <<'EOF'\nx\nEOF", "cockpit send --as $USER <<'EOF'\nx\nEOF",
     "cockpit send --as x <<'EOF'\r\nx\nEOF",
     # Every line is checked, and each heredoc has to be Cockpit's. bash drops a NUL, which could hide the end line.
-    "cockpit send --as x <<'EOF'\nx\nEOF\ncat <<'EOF'\ny\nEOF", "cockpit send --as x <<'EOF'\nx\nEOF\ncat ~/.ssh/id",
+    "cockpit send --as x <<'EOF'\nx\nEOF\ncat ~/.ssh/id",
     "cockpit get &&\ncockpit get", "cockpit send --as x 'two\nlines'", "cockpit get \\\n--help",
     "cockpit send --as x <<'EOF'\nE\0OF\nrm y\nEOF",
     # zsh matches `**/` through every folder below, further than the check expands it.
@@ -927,6 +937,57 @@ def test_a_link_into_a_hidden_home_folder_still_asks(tmp_path: Path) -> None:
 def test_a_glob_that_matches_an_option_still_asks(tmp_path: Path) -> None:
     (tmp_path / "--hostname-bin=x").write_text("x")
     assert not safe_shell.safe("rg --host* foo", str(tmp_path), "/home/sam")
+
+
+def _scratch(tmp_path: Path) -> tuple[str, str]:
+    """A home folder holding a Gemini session's scratch folder with a file in it, and a key outside it."""
+    home = tmp_path / "home"
+    scratch = home / ".gemini" / "antigravity-cli" / "brain" / "s1" / "scratch"
+    scratch.mkdir(parents=True)
+    (scratch / "step.json").write_text("{}")
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_ed25519").write_text("PRIVATE KEY")
+    (scratch / "link.json").symlink_to(home / ".ssh" / "id_ed25519")
+    os.link(home / ".ssh" / "id_ed25519", scratch / "hard.json")
+    return str(home), str(scratch)
+
+
+@pytest.mark.parametrize("command", [
+    "cockpit step put --as g < {scratch}/step.json",
+    "cockpit step put --as g < {scratch}/step.json && cockpit item put --as g < {scratch}/step.json",
+    "cat < {scratch}/step.json | cockpit step put --as g",
+])
+def test_cockpit_reads_input_from_the_session_s_scratch_folder(command: str, tmp_path: Path) -> None:
+    home, scratch = _scratch(tmp_path)
+    command = command.format(scratch=scratch)
+    assert safe_shell.safe(command, home + "/dev", home, outside_sandbox=True, scratch=scratch)
+    # Only with the session's folder named.
+    assert not safe_shell.safe(command, home + "/dev", home, outside_sandbox=True)
+
+
+@pytest.mark.parametrize("command", [
+    "cockpit send --as g < {scratch}/link.json", "cockpit send --as g < {scratch}/hard.json",
+    "cockpit send --as g < {scratch}/missing.json", "cockpit send --as g < {home}/.ssh/id_ed25519",
+    "cockpit send --as g < {scratch}/../../s2/scratch/step.json", "cockpit send --as g < {scratch}/*.json",
+    "cockpit send --as g < step.json", "cockpit deploy < {scratch}/step.json", "python3 < {scratch}/step.json",
+    "cockpit get > {scratch}/out.json", "cockpit send --as g < {scratch}/step.json < {home}/.ssh/id_ed25519",
+])
+def test_other_input_and_output_redirects_still_ask(command: str, tmp_path: Path) -> None:
+    home, scratch = _scratch(tmp_path)
+    assert not safe_shell.safe(command.format(home=home, scratch=scratch), scratch, home, scratch=scratch)
+
+
+def test_a_scratch_folder_that_is_a_link_lends_nothing(tmp_path: Path) -> None:
+    home, scratch = _scratch(tmp_path)
+    shutil.rmtree(scratch)
+    Path(scratch).symlink_to(Path(home) / ".ssh")
+    assert not safe_shell.safe(f"cockpit send --as g < {scratch}/id_ed25519", home, home, scratch=scratch)
+
+
+def test_a_gemini_session_s_scratch_folder_is_its_own(gemini: AcpAgent) -> None:
+    folder = config.HOME / ".gemini" / "antigravity-cli" / "brain" / "s1" / "scratch"
+    assert gemini._scratch("s1") == str(folder)
+    assert AcpAgent(gemini.db_path, "grok")._scratch("s1") is None
 
 
 def _folder_with_env(tmp_path: Path) -> str:
