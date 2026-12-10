@@ -308,6 +308,10 @@ Every sweep repairs missing `until` values and supported checks on bot, person a
 Replace the whole wait list and tell its owner. Move stale release checks to the next relevant stage and include missing PRs.
 Suggested times: next working day for a person or the next stage, a few hours for a bot, release day for a release.
 Use a `reached` check on `staging` or `prod` with the change's PRs. Cockpit checks every ten minutes.
+Add `pr_activity` to bot and person waits for PR review, re-review or a reply. Check the named PR first.
+If it already moved, tell the owner what changed. If it is still waiting, use the baseline you checked through
+and the expected reviewer's GitHub login when known. Keep an existing valid baseline until the owner checks activity.
+See [Wake conditions](waits.md#wake-conditions).
 For deployed work without a step, wait or active session, ask its owner to check it and put the next move immediately.
 After the user tests a change, ensure follow-up and its next wait happened under the configured workflow.
 
