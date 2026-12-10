@@ -40,9 +40,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, patterns, safe_shell
+from cockpit import acp_review, config, db, patterns, safe_shell
 from cockpit.codex_agent import CONTROL_PLANE, CodexError
-from cockpit.sessions import SESSION_LOG_PARTS, SESSION_LOG_TEXT_MAX, Session, instruction
+from cockpit.sessions import SESSION_LOG_PARTS, SESSION_LOG_TEXT_MAX, Session, instruction, prefixed, prompt_contains
 
 log = logging.getLogger(__name__)
 
@@ -499,6 +499,9 @@ class AcpAgent:
         self._stopping: set[str] = set()
         self._pending: dict[str, dict[str, Any]] = {}
         self._pending_on: dict[str, Connection] = {}
+        self._review_instructions: dict[str, list[str]] = {}
+        # One review at a time. Excess requests show their normal cards immediately.
+        self._reviewing: str | None = None
         # Sessions whose turn Stop is cancelling: their permission requests are answered cancelled, never approved.
         self._cancelling: set[str] = set()
         # Sessions in a late turn (LATE_QUIET_SECONDS).
@@ -590,7 +593,7 @@ class AcpAgent:
         finally:
             conn.close()
         with self._lock:
-            pending = {each["params"]["threadId"] for each in self._pending.values()}
+            pending = {each["params"]["threadId"] for key, each in self._pending.items() if key != self._reviewing}
             listed = []
             for r in rows:
                 sid = r["session_id"]
@@ -786,6 +789,19 @@ class AcpAgent:
             self._loaded[session_id] = connection
         return connection
 
+    def _user_instructions(self, session_id: str, text: str) -> list[str]:
+        """Only authenticated user messages claimed for this prompt can authorize its calls."""
+        conn = self._db()
+        try:
+            rows = conn.execute(
+                "SELECT text FROM messages WHERE session_id = ? AND author = 'user' AND state = 'sending'"
+                " AND as_prompt = 1 AND dismissed_at IS NULL ORDER BY id", (session_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+        words = [row["text"] for row in rows if prompt_contains(text, prefixed("user", row["text"]))]
+        return words if sum(map(len, words)) <= acp_review.MAX_INPUT else []
+
     def send(self, session_id: str, text: str, restart: bool) -> None:
         row = self._row(session_id)
         if row is None:
@@ -794,11 +810,14 @@ class AcpAgent:
             self.interrupt(session_id)
         connection = self._ensure_loaded(session_id, row)
         at = _now()
+        words = self._user_instructions(session_id, text) if self.provider == "gemini" else []
         with self._lock:
             if session_id in self._active:
                 raise AcpError(f"{self.label} is still working; wait for the current turn or use Send now")
             self._active[session_id] = db.now_iso()
             self._reply[session_id], self._unsaid[session_id] = [], []
+            if words:
+                self._review_instructions[session_id] = words
         said = instruction(text, at, False)
         if said is not None:
             self._add_part(session_id, {**said, "kind": "instruction"})
@@ -811,6 +830,7 @@ class AcpAgent:
         except Exception as exc:
             with self._lock:
                 self._active.pop(session_id, None)
+                self._review_instructions.pop(session_id, None)
             self._save(session_id, state="failed", detail=str(exc))
             raise
 
@@ -855,6 +875,7 @@ class AcpAgent:
                 conn.close()
         with self._ended:
             self._active.pop(session_id, None)
+            self._review_instructions.pop(session_id, None)
             self._reply.pop(session_id, None)
             self._unsaid.pop(session_id, None)
             self._cancelling.discard(session_id)
@@ -982,7 +1003,7 @@ class AcpAgent:
 
     def requests(self) -> list[dict[str, Any]]:
         with self._lock:
-            return [dict(each) for each in self._pending.values()]
+            return [dict(each) for key, each in self._pending.items() if key != self._reviewing]
 
     def _record(self, kind: str, actor: str, data: dict[str, Any]) -> None:
         """An event in the audit log, which backups keep: names and ids only, never a call's input or output."""
@@ -993,7 +1014,7 @@ class AcpAgent:
         finally:
             conn.close()
 
-    def answer(self, key: str, result: dict[str, Any]) -> None:
+    def answer(self, key: str, result: dict[str, Any], *, reviewer: bool = False) -> None:
         """The user's answer to a permission request or to one of Antigravity's questions (_answer_question). For a
         permission request, accept picks the agent's allow-once option, decline its reject-once option, cancel neither. Only one-time options are ever picked: a request without the one asked
         for, or whose call the card could not show, is refused and stays open."""
@@ -1013,7 +1034,8 @@ class AcpAgent:
             pending = self._pending.get(key)
             if pending is None:
                 raise AcpError(f"this {self.label} request has already ended")
-            if pending["params"]["threadId"] in self._cancelling:
+            session_id = pending["params"]["threadId"]
+            if session_id in self._cancelling or (reviewer and session_id in self._stopping):
                 raise AcpError(f"this {self.label} turn is being stopped; its request is cancelled")
             if decision not in pending["params"]["availableDecisions"]:
                 raise AcpError(f"{self.label} cannot be answered {decision} here: it offers no one-time option for it,"
@@ -1031,8 +1053,8 @@ class AcpAgent:
             self._pending.pop(key)
             self._pending_on.pop(key).write({"id": pending["request_id"], "result": {"outcome": outcome}})
             self._answered(pending)
-        self._record(f"{self.provider}.answered", "user", {"request": key, "session_id": pending["params"]["threadId"],
-                                                           "decision": decision})
+        self._record(f"{self.provider}.answered", "claude" if reviewer else "user",
+                     {"request": key, "session_id": session_id, "decision": decision})
 
     def _answered(self, pending: dict[str, Any]) -> None:
         """A late turn's quiet starts again when the user answers, so the agent has its full quiet time to go on.
@@ -1102,6 +1124,7 @@ class AcpAgent:
             self._calls = {key: row for key, row in self._calls.items() if key[0] not in lost}
             for sid in ended:
                 self._active.pop(sid, None)
+                self._review_instructions.pop(sid, None)
                 self._reply.pop(sid, None)
                 self._unsaid.pop(sid, None)
                 self._cancelling.discard(sid)
@@ -1129,6 +1152,7 @@ class AcpAgent:
             return
         options = [each for each in params.get("options") or [] if isinstance(each, dict) and "optionId" in each]
         key = uuid.uuid4().hex
+        proposal = None
         call_id = str(call.get("toolCallId") or "")
         if self.provider == "gemini" and call_id.startswith(QUESTION_PREFIX):
             pending = self._question(key, request_id, session_id, row, call_id, call, options)
@@ -1150,6 +1174,8 @@ class AcpAgent:
                 return
             offered =[*(["accept"] if "allow_once" in kinds and (command or paths) else []),
                        *(["decline"] if "reject_once" in kinds else []), "cancel"]
+            if self.provider == "gemini" and "accept" in offered and _tool_name(call) == "execute" and _nested(call):
+                proposal = acp_review.github_action(command)
             pending = {
                 "id": key, "request_id": request_id, "method": PERMISSION_METHOD, "provider": self.provider,
                 "options": options,
@@ -1160,17 +1186,43 @@ class AcpAgent:
                            "outsideSandbox": _outside_sandbox(call)},
             }
         self._begin_late(connection, session_id)
+        review = None
         with self._lock:
             ours = (self._loaded.get(session_id) is connection and session_id in self._active
                     and session_id not in self._cancelling)
             if ours:
                 self._pending[key] = pending
                 self._pending_on[key] = connection
+                words = self._review_instructions.get(session_id)
+                if proposal and words and self._reviewing is None:
+                    self._reviewing = key
+                    review = threading.Thread(target=self._review, args=(key, words, proposal), daemon=True)
         if not ours:
             connection.write({"id": request_id, "result": {"outcome": {"outcome": "cancelled"}}})
             return
-        self._record(f"{self.provider}.requested", self.provider, {
-            "request": key, "session_id": session_id, "method": pending["method"], "tool": _tool_name(call)})
+        try:
+            self._record(f"{self.provider}.requested", self.provider, {
+                "request": key, "session_id": session_id, "method": pending["method"], "tool": _tool_name(call)})
+        finally:
+            if review is not None:
+                try:
+                    review.start()
+                except RuntimeError:
+                    with self._lock:
+                        self._reviewing = None
+                    log.warning("could not start Claude's Gemini permission review")
+
+    def _review(self, key: str, words: list[str], proposal: dict[str, str | list[str]]) -> None:
+        try:
+            if acp_review.approve(words, proposal):
+                self.answer(key, {"decision": "accept"}, reviewer=True)
+        except AcpError:
+            pass  # The turn ended or the user stopped it while Claude was looking.
+        except Exception as exc:  # noqa: BLE001 - keep the card and never log the review's private inputs.
+            log.warning("Claude's Gemini permission review failed (%s)", type(exc).__name__)
+        finally:
+            with self._lock:
+                self._reviewing = None
 
     def _scratch(self, session_id: str) -> str | None:
         """The folder an Antigravity session keeps its own working files in; None for another agent."""

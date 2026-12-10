@@ -65,6 +65,9 @@ ONCE = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
         {"optionId": "always", "name": "Always", "kind": "allow_always"},
         {"optionId": "no", "name": "Reject", "kind": "reject_once"}]
 CALLS = {
+    "[[GH REVIEW]]": ({"title": "Post review", "kind": "execute",
+                       "rawInput": {"CommandLine": "gh pr review 12 -R example/repo --approve",
+                                    "BypassSandbox": True}}, ONCE),
     "[[ASK]]": ({"title": "Run make test", "kind": "execute", "rawInput": {"command": "make test"}}, ONCE),
     "[[EDIT]]": ({"title": "Edit notes.txt", "kind": "edit", "locations": [{"path": "/work/notes.txt", "line": 1}],
                   "content": [{"type": "diff", "path": "/work/notes.txt", "oldText": "draft\n", "newText": "final\n"}]},

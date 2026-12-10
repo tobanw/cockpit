@@ -16,8 +16,9 @@ from typing import Any
 
 import pytest
 
-from cockpit import acp_agent, config, db, parts, safe_shell, server, sweeper
+from cockpit import acp_agent, acp_review, config, db, parts, safe_shell, server, sweeper
 from cockpit.acp_agent import PERMISSION_METHOD, AcpAgent, AcpError, Agents, agent_args, agent_env
+from cockpit.sessions import prefixed
 from tests.conftest import SESSION_A, make_session
 from tests.test_api import put_item, put_step
 from tests.test_setup import write_setup
@@ -334,6 +335,52 @@ def test_deny_picks_the_agents_reject_option(gemini: AcpAgent, tmp_path: Path) -
     gemini.answer(gemini.requests()[0]["id"], {"decision": "decline"})
     wait_until(lambda: idle(gemini, sid))
     assert gemini.lookup(sid).detail == "You picked no."
+
+
+@pytest.mark.parametrize("case", ["approve", "unavailable", "stop", "agent"])
+def test_claude_reviews_only_a_current_user_prompt_and_can_leave_the_card(gemini, tmp_path, monkeypatch, case):
+    sid = start(gemini, tmp_path, "Hello", "default")
+    wait_until(lambda: idle(gemini, sid))
+    words = "[[GH REVIEW]] Approve PR 12 in example/repo."
+    author = "agent:agent" if case == "agent" else "user"
+    with db.connect(gemini.db_path) as conn:
+        conn.execute("INSERT INTO messages (author, text, state, created_at, session_id, as_prompt)"
+                     " VALUES (?, ?, 'sending', ?, ?, 1)", (author, words, db.now_iso(), sid))
+
+    started, release = threading.Event(), threading.Event()
+    captured = []
+
+    def review(instructions, proposal):
+        captured.append((instructions, proposal))
+        started.set()
+        if case == "stop":
+            release.wait(timeout=5)
+        return case != "unavailable"
+
+    monkeypatch.setattr(acp_review, "approve", review)
+    gemini.send(sid, prefixed(author, words), restart=False)
+    if case == "stop":
+        assert started.wait(timeout=5)
+        assert gemini.requests() == []
+        try:
+            gemini.stop(sid)
+        finally:
+            release.set()
+        wait_until(lambda: gemini._reviewing is None)
+        assert gemini.lookup(sid).detail == "You picked cancelled."
+    elif case == "approve":
+        wait_until(lambda: idle(gemini, sid))
+        assert gemini.lookup(sid).detail == "You picked yes."
+    else:
+        wait_until(gemini.requests)
+        gemini.answer(gemini.requests()[0]["id"], {"decision": "decline"})
+        wait_until(lambda: idle(gemini, sid))
+        assert gemini.lookup(sid).detail == "You picked no."
+    if case == "agent":
+        assert not captured
+    else:
+        assert captured == [([words], {"repository": "example/repo", "kind": "pr", "number": "12",
+                                      "action": "review", "flags": ["--approve"]})]
 
 
 def test_a_cancelled_turn_ends(gemini: AcpAgent, tmp_path: Path) -> None:

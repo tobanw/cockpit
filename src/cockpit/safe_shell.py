@@ -392,6 +392,16 @@ def _git_grep_reaches_secrets(args: list[str], folders: set[str]) -> bool:
     return False
 
 
+def literal_argv(command: str) -> list[str]:
+    """One command whose arguments are visible without running the shell."""
+    if any(char in command for char in (*_REFUSED_CHARS, "\n", "\0")):
+        return []
+    words = _split(command)
+    if not words or any(word.operator or word.glob or word.tilde for word in words):
+        return []
+    return [word.text for word in words]
+
+
 def _split(command: str) -> list[_Word] | None:
     """The command's words as bash splits them; None for a quote left open, a comment, brace expansion, or a `~`
     naming another user's home."""
