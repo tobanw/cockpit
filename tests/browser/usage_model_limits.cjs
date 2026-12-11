@@ -1,7 +1,7 @@
 // A Claude account's weekly limit that counts one model's use alone, beside the week all models share (SPEC UI-12,
 // SESSION-10), on local accounts: the hover card names both weeks, "All models" and the model, each with its
-// own bar and lines, with the account's 5-hour limit after "All models"; an account without such a limit keeps its one
-// unnamed bar, with the 5 hours as a line beneath; the display's spoken words give both figures; and the Usage page has a
+// own bar and lines, with the account's 5-hour limit after "All models"; an account without such a limit has its week
+// and its 5 hours, each with a bar; the display's spoken words give both figures; and the Usage page has a
 // meter for the account's 5-hour limit and one for the model's limit after the account's own.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives a
@@ -91,13 +91,13 @@ async function main() {
       check(`${scheme}: an account with a model's limit names both weeks`, one && String(one.labels) === "All models,5h,Fable", JSON.stringify(one));
       // Each bar is as wide as the single bar of an account with one week, within a pixel of rounding.
       check(`${scheme}: each of its weeks has its own bar, filled to its share`,
-        one && other && String(one.bars) === "62%,20%,38%" && one.widths.every((width) => Math.abs(width - other.widths[0]) <= 1), JSON.stringify([one, other]));
+        one && other && String(one.bars) === "62%,20%,38%" && [...one.widths, ...other.widths].every((width) => Math.abs(width - other.widths[0]) <= 1), JSON.stringify([one, other]));
       check(`${scheme}: each of its weeks says its use and its reset`,
         one && /62% used[^]*Resets [^]*38% used[^]*Resets /.test(one.text), one && one.text);
       check(`${scheme}: its 5 hours say their use and reset between the week and the model's`,
         one && /62% used[^]*20% used[^]*Resets [^]*38% used/.test(one.text), one && one.text);
-      check(`${scheme}: an account without one keeps its single week, with its 5 hours beneath`,
-        other && String(other.labels) === "7d,5h" && other.bars.length === 1 && /20% used/.test(other.text), JSON.stringify(other));
+      check(`${scheme}: an account without one keeps its single week, with its 5 hours and their bar beneath`,
+        other && String(other.labels) === "7d,5h" && String(other.bars) === "62%,20%" && /20% used/.test(other.text), JSON.stringify(other));
     }
 
     // The Usage page: the model's meter follows its account's, named for the model.

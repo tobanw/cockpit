@@ -256,7 +256,7 @@ async function main() {
     const card = await page.locator(".tip.tip-card").innerText();
     check("usage card: the reported figure", /70% used/.test(card), card.slice(0, 400));
     check("usage card: the banked reset listed", /banked/i.test(card) && !/No banked usage-limit resets/.test(card), card.slice(0, 400));
-    const barUsed = await page.evaluate(() => getComputedStyle(document.querySelector(".tip.tip-card .uc-graphic > *")).getPropertyValue("--used").trim());
+    const barUsed = await page.evaluate(() => getComputedStyle(document.querySelector(".tip.tip-card .acct-bar")).getPropertyValue("--used").trim());
     check("usage card: the bar fills to the reported share", barUsed === "70%", barUsed);
     await page.unrouteAll({ behavior: "wait" });
     await context.close();
