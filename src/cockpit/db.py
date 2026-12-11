@@ -1851,6 +1851,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE schedules ADD COLUMN provider TEXT;
     ALTER TABLE schedules ADD COLUMN model TEXT;
     """,
+    # Structured BLUF briefing, nested details, session-hygiene suggestions, and live side-panel chat (SPEC NEXT-71..75).
+    """
+    ALTER TABLE steps ADD COLUMN brief TEXT;
+    ALTER TABLE steps ADD COLUMN suggested_title TEXT;
+    ALTER TABLE steps ADD COLUMN suggested_session TEXT;
+    ALTER TABLE steps ADD COLUMN dismissed_suggestions TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE step_versions ADD COLUMN brief TEXT;
+    ALTER TABLE side_chats ADD COLUMN mode TEXT NOT NULL DEFAULT 'ask';
+    ALTER TABLE side_chats ADD COLUMN forwarded_message_id INTEGER;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
@@ -1858,7 +1868,7 @@ JSON_COLUMNS = frozenset(
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
         "usage", "skills", "anchor", "new_options", "start_options", "closes", "chosen", "moved_steps", "core_links", "images",
-        "signin",
+        "signin", "brief", "suggested_title", "suggested_session", "dismissed_suggestions",
     }
 )
 
