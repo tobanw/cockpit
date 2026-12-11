@@ -3753,14 +3753,21 @@ body.offline-locked > :not(#offline-lock) { display: none !important; }
 /* The box holds at the screen's bottom, so a long brief scrolls inside it. */
 .suggest-session .fresh-context { max-height: 30vh; overflow-y: auto; }
 .pending-chats { margin: 8px 0 0; color: var(--text-2); font-size: var(--fs-meta); }
-/* Along the bottom of a card's reply box (app.js sessionMeter, SESSION-33): the context window's bar and share, what the
-   session has cost so far, and the least its next request costs. Quiet, as the bar is grey until the window nears full. */
+/* Along the bottom of a card's reply box (app.js sessionMeter, SESSION-33): the context window's dial, what the
+   session has cost so far, and the least its next request costs. The dial stays grey until the window nears full. */
 .session-meter { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-width: 0; margin-top: 6px; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-.meter-part { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: help; }
-.meter-bar { flex: none; width: 72px; }
+.meter-part { display: inline-flex; align-items: center; min-height: 24px; gap: 6px; white-space: nowrap; cursor: help; }
+.meter-context { min-width: 24px; justify-content: center; }
+.context-dial {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: conic-gradient(currentColor var(--used), var(--line-strong) 0);
+  mask-image: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+}
+.meter-context.near { color: var(--lamp-orange-fill); }
 .meter-context.over { color: var(--fail); }
 .meter-card .uc-notes { margin-top: 0; }
-.meter-card .meter-bar { width: 204px; margin: 4px 0; }
 .meter-next .meter-state { padding: 0 5px; border-radius: var(--radius-sm); background: var(--hover); font-size: 11px; line-height: 16px; }
 .meter-next.cold .meter-state { color: var(--text-2); }
 

@@ -5778,23 +5778,19 @@ function sessionMeter(step) {
     el.tipCard = () => h("div", { class: "usage-card meter-card" }, card());
     return el;
   };
-  const bar = (cls) => {
-    const el = h("span", { class: `acct-bar meter-bar ${cls}` }, share > 0 && h("span", { class: "acct-fill" }));
-    el.style.setProperty("--used", `${Math.min(100, share * 100)}%`);
-    return el;
-  };
   const parts = [];
   if (context) {
     const level = share >= 0.9 ? "over" : share >= 0.7 ? "near" : "";
     const percent = (share * 100).toFixed(share > 0 && share < 0.1 ? 1 : 0);
     const label = `Context window ${percent}% full: ${tokenWords(context.tokens)} of ${tokenWords(context.window)} tokens`;
+    const dial = h("span", { class: "context-dial", "aria-hidden": "true" });
+    dial.style.setProperty("--used", `${Math.min(100, share * 100)}%`);
     parts.push(part("context", `meter-context ${level}`, label, () => h("div", { class: "uc-notes" },
       h("span", { class: "uc-email", text: `Context window: ${percent}% full` }),
-      bar(level),
       note(`${context.tokens.toLocaleString("en-US")} of ${context.window.toLocaleString("en-US")} tokens`),
       note("Input tokens in the latest request."),
       note(`Uses the largest window for ${modelLabel(ui.state, context.model)}.`)),
-    bar(level), h("span", { class: "meter-words", text: `Context ${percent}% of ${tokenWords(context.window)}` })));
+    dial));
   }
   if (cost) {
     const tokens = cost.tokens;
@@ -5805,7 +5801,7 @@ function sessionMeter(step) {
       note(`API list prices for ${cost.calls} ${cost.calls === 1 ? "call" : "calls"}, including subagents.`),
       breakdown.map(([kind, label]) => note(`${label} · ${tokenWords(tokens[kind])} tokens · ${spendDollars(cost.usd_by_kind[kind])}`)),
       cost.subagent_usd > 0 && note(`${spendDollars(cost.subagent_usd)} of the total came from subagents.`)),
-    h("span", { class: "meter-words", text: `${total} est. spent` })));
+    total));
   }
   if (next && context) {
     const warm = warmNow();
