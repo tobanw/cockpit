@@ -42,7 +42,7 @@ from typing import Any
 
 from cockpit import acp_review, config, db, patterns, safe_shell
 from cockpit.codex_agent import CONTROL_PLANE, CodexError
-from cockpit.sessions import SESSION_LOG_PARTS, SESSION_LOG_TEXT_MAX, Session, instruction, prefixed, prompt_contains
+from cockpit.sessions import SESSION_LOG_PARTS, SESSION_LOG_TEXT_MAX, Session, instruction
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +64,8 @@ PERMISSION_METHOD = "session/request_permission"
 # page as QUESTION_METHOD, the method of a Codex question, so the card shows the question and its answers.
 QUESTION_PREFIX = "interaction_"
 QUESTION_METHOD = "item/tool/requestUserInput"
+# The most permission requests Claude checks at once (acp_review).
+MAX_REVIEWS = 4
 # What the user reads of the worker the agents run in (acp_worker.py).
 WORKER_LABEL = " and ".join(config.PROVIDER_NAMES[provider] for provider in config.ACP_PROVIDERS) + " worker"
 # The JSON-RPC error code ACP answers with when the agent is not signed in.
@@ -499,9 +501,9 @@ class AcpAgent:
         self._stopping: set[str] = set()
         self._pending: dict[str, dict[str, Any]] = {}
         self._pending_on: dict[str, Connection] = {}
-        self._review_instructions: dict[str, list[str]] = {}
-        # One review at a time. Excess requests show their normal cards immediately.
-        self._reviewing: str | None = None
+        # Requests Claude is checking: their cards stay off the page until it has answered. Past MAX_REVIEWS at once, a
+        # request shows its card right away.
+        self._reviewing: set[str] = set()
         # Sessions whose turn Stop is cancelling: their permission requests are answered cancelled, never approved.
         self._cancelling: set[str] = set()
         # Sessions in a late turn (LATE_QUIET_SECONDS).
@@ -593,7 +595,7 @@ class AcpAgent:
         finally:
             conn.close()
         with self._lock:
-            pending = {each["params"]["threadId"] for key, each in self._pending.items() if key != self._reviewing}
+            pending = {each["params"]["threadId"] for key, each in self._pending.items() if key not in self._reviewing}
             listed = []
             for r in rows:
                 sid = r["session_id"]
@@ -789,18 +791,18 @@ class AcpAgent:
             self._loaded[session_id] = connection
         return connection
 
-    def _user_instructions(self, session_id: str, text: str) -> list[str]:
-        """Only authenticated user messages claimed for this prompt can authorize its calls."""
+    def _user_words(self, session_id: str) -> list[str]:
+        """What the user has told the session, oldest first: only these can authorize a call Claude checks. Agents'
+        and Cockpit's own messages never do."""
         conn = self._db()
         try:
             rows = conn.execute(
-                "SELECT text FROM messages WHERE session_id = ? AND author = 'user' AND state = 'sending'"
+                "SELECT text FROM messages WHERE session_id = ? AND author = 'user' AND state IN ('sending', 'sent')"
                 " AND as_prompt = 1 AND dismissed_at IS NULL ORDER BY id", (session_id,),
             ).fetchall()
         finally:
             conn.close()
-        words = [row["text"] for row in rows if prompt_contains(text, prefixed("user", row["text"]))]
-        return words if sum(map(len, words)) <= acp_review.MAX_INPUT else []
+        return [row["text"] for row in rows]
 
     def send(self, session_id: str, text: str, restart: bool) -> None:
         row = self._row(session_id)
@@ -810,14 +812,11 @@ class AcpAgent:
             self.interrupt(session_id)
         connection = self._ensure_loaded(session_id, row)
         at = _now()
-        words = self._user_instructions(session_id, text) if self.provider == "gemini" else []
         with self._lock:
             if session_id in self._active:
                 raise AcpError(f"{self.label} is still working; wait for the current turn or use Send now")
             self._active[session_id] = db.now_iso()
             self._reply[session_id], self._unsaid[session_id] = [], []
-            if words:
-                self._review_instructions[session_id] = words
         said = instruction(text, at, False)
         if said is not None:
             self._add_part(session_id, {**said, "kind": "instruction"})
@@ -830,7 +829,6 @@ class AcpAgent:
         except Exception as exc:
             with self._lock:
                 self._active.pop(session_id, None)
-                self._review_instructions.pop(session_id, None)
             self._save(session_id, state="failed", detail=str(exc))
             raise
 
@@ -875,7 +873,6 @@ class AcpAgent:
                 conn.close()
         with self._ended:
             self._active.pop(session_id, None)
-            self._review_instructions.pop(session_id, None)
             self._reply.pop(session_id, None)
             self._unsaid.pop(session_id, None)
             self._cancelling.discard(session_id)
@@ -1003,7 +1000,7 @@ class AcpAgent:
 
     def requests(self) -> list[dict[str, Any]]:
         with self._lock:
-            return [dict(each) for key, each in self._pending.items() if key != self._reviewing]
+            return [dict(each) for key, each in self._pending.items() if key not in self._reviewing]
 
     def _record(self, kind: str, actor: str, data: dict[str, Any]) -> None:
         """An event in the audit log, which backups keep: names and ids only, never a call's input or output."""
@@ -1124,7 +1121,6 @@ class AcpAgent:
             self._calls = {key: row for key, row in self._calls.items() if key[0] not in lost}
             for sid in ended:
                 self._active.pop(sid, None)
-                self._review_instructions.pop(sid, None)
                 self._reply.pop(sid, None)
                 self._unsaid.pop(sid, None)
                 self._cancelling.discard(sid)
@@ -1179,7 +1175,8 @@ class AcpAgent:
             if (self.provider == "gemini" and "accept" in offered and _tool_name(call) == "execute"
                     and isinstance(raw, dict) and (shell_input := _nested(call))
                     and (shell_input is raw or raw.keys() == {"command"})):
-                proposal = acp_review.github_action(command)
+                proposal = {"command": command, "folder": cwd, "outside_sandbox": _outside_sandbox(call),
+                            "description": _reason(call, command)}
             pending = {
                 "id": key, "request_id": request_id, "method": PERMISSION_METHOD, "provider": self.provider,
                 "options": options,
@@ -1197,10 +1194,9 @@ class AcpAgent:
             if ours:
                 self._pending[key] = pending
                 self._pending_on[key] = connection
-                words = self._review_instructions.get(session_id)
-                if proposal and words and self._reviewing is None:
-                    self._reviewing = key
-                    review = threading.Thread(target=self._review, args=(key, words, proposal), daemon=True)
+                if proposal and len(self._reviewing) < MAX_REVIEWS:
+                    self._reviewing.add(key)
+                    review = threading.Thread(target=self._review, args=(key, session_id, proposal), daemon=True)
         if not ours:
             connection.write({"id": request_id, "result": {"outcome": {"outcome": "cancelled"}}})
             return
@@ -1213,20 +1209,24 @@ class AcpAgent:
                     review.start()
                 except RuntimeError:
                     with self._lock:
-                        self._reviewing = None
+                        self._reviewing.discard(key)
                     log.warning("could not start Claude's Gemini permission review")
 
-    def _review(self, key: str, words: list[str], proposal: dict[str, str | list[str]]) -> None:
+    def _review(self, key: str, session_id: str, call: dict[str, str | bool]) -> None:
         try:
-            if acp_review.approve(words, proposal):
+            allowed = acp_review.approve(self._user_words(session_id), call)
+            if allowed:
                 self.answer(key, {"decision": "accept"}, reviewer=True)
+            else:
+                self._record(f"{self.provider}.reviewed", "claude", {
+                    "request": key, "session_id": session_id, "outcome": "unavailable" if allowed is None else "refused"})
         except AcpError:
             pass  # The turn ended or the user stopped it while Claude was looking.
         except Exception as exc:  # noqa: BLE001 - keep the card and never log the review's private inputs.
             log.warning("Claude's Gemini permission review failed (%s)", type(exc).__name__)
         finally:
             with self._lock:
-                self._reviewing = None
+                self._reviewing.discard(key)
 
     def _scratch(self, session_id: str) -> str | None:
         """The folder an Antigravity session keeps its own working files in; None for another agent."""

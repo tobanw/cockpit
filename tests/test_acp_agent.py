@@ -53,6 +53,12 @@ def db_path(tmp_path: Path) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def _no_claude_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks a real Claude about a card: the check answers that it could not be asked."""
+    monkeypatch.setattr(acp_review, "approve", lambda *_: None)
+
+
 @pytest.fixture
 def gemini(db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("FAKE_ACP_ARGS", str(tmp_path / "args.jsonl"))
@@ -337,50 +343,57 @@ def test_deny_picks_the_agents_reject_option(gemini: AcpAgent, tmp_path: Path) -
     assert gemini.lookup(sid).detail == "You picked no."
 
 
-@pytest.mark.parametrize("case", ["approve", "unavailable", "stop", "agent"])
-def test_claude_reviews_only_a_current_user_prompt_and_can_leave_the_card(gemini, tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("case", ["approve", "refused", "unavailable", "stop", "agent"])
+def test_claude_checks_a_card_before_the_user_sees_it(gemini, tmp_path, monkeypatch, case):
     sid = start(gemini, tmp_path, "Hello", "default")
     wait_until(lambda: idle(gemini, sid))
     words = "[[GH REVIEW]] Approve PR 12 in example/repo."
     author = "agent:agent" if case == "agent" else "user"
     with db.connect(gemini.db_path) as conn:
-        conn.execute("INSERT INTO messages (author, text, state, created_at, session_id, as_prompt)"
-                     " VALUES (?, ?, 'sending', ?, ?, 1)", (author, words, db.now_iso(), sid))
+        for who, text, state in (("user", "Review the open PRs.", "sent"), ("user", "Not sent yet.", "queued"),
+                                 (author, words, "sending")):
+            conn.execute("INSERT INTO messages (author, text, state, created_at, session_id, as_prompt)"
+                         " VALUES (?, ?, ?, ?, ?, 1)", (who, text, state, db.now_iso(), sid))
 
     started, release = threading.Event(), threading.Event()
     captured = []
+    answer = {"refused": False, "unavailable": None}.get(case, True)
 
-    def review(instructions, proposal):
-        captured.append((instructions, proposal))
+    def review(instructions, call):
+        captured.append((instructions, call["command"]))
         started.set()
-        if case == "stop":
-            release.wait(timeout=5)
-        return case != "unavailable"
+        release.wait(timeout=5)
+        return answer
 
     monkeypatch.setattr(acp_review, "approve", review)
     gemini.send(sid, prefixed(author, words), restart=False)
+    assert started.wait(timeout=5)
+    assert gemini.requests() == []
+    assert not gemini.lookup(sid).needs
     if case == "stop":
-        assert started.wait(timeout=5)
-        assert gemini.requests() == []
         try:
             gemini.stop(sid)
         finally:
             release.set()
-        wait_until(lambda: gemini._reviewing is None)
+        wait_until(lambda: not gemini._reviewing)
         assert gemini.lookup(sid).detail == "You picked cancelled."
-    elif case == "approve":
+    elif case in ("approve", "agent"):
+        release.set()
         wait_until(lambda: idle(gemini, sid))
         assert gemini.lookup(sid).detail == "You picked yes."
     else:
+        release.set()
         wait_until(gemini.requests)
         gemini.answer(gemini.requests()[0]["id"], {"decision": "decline"})
         wait_until(lambda: idle(gemini, sid))
         assert gemini.lookup(sid).detail == "You picked no."
-    if case == "agent":
-        assert not captured
-    else:
-        assert captured == [([words], {"repository": "example/repo", "kind": "pr", "number": "12",
-                                      "action": "review", "flags": ["--approve"]})]
+        with db.connect(gemini.db_path) as conn:
+            [event] = conn.execute("SELECT data FROM events WHERE kind = 'gemini.reviewed'").fetchall()
+        assert json.loads(event["data"])["outcome"] == case
+    [(instructions, command)] = captured
+    assert command.startswith("gh ")
+    # An agent's message never authorizes anything.
+    assert instructions == ["Review the open PRs.", *([] if case == "agent" else [words])]
 
 
 def test_a_cancelled_turn_ends(gemini: AcpAgent, tmp_path: Path) -> None:
