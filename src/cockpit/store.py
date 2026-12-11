@@ -1230,12 +1230,7 @@ def model_label(conn: sqlite3.Connection, provider: str | None, model: str | Non
     """What the page calls the model a session with these picks runs on: the model's label, or the agent's name
     for an agent's own default model (an ACP agent's "default")."""
     runs, filled = model_defaults.task_start(conn, provider, {"model": model})
-    runs = runs or config.setup().default_provider
-    models = db.session_models(conn, runs)
-    chosen = filled["model"] or models[0][0]
-    if chosen == "default":
-        return config.PROVIDER_NAMES[runs]
-    return dict(models)[chosen]
+    return model_defaults.label(conn, runs, filled["model"])
 
 
 def add_on_models(

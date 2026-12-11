@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
-import subprocess
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from cockpit import config, db, github, store
+from cockpit.github import rest as _gh
 
 SCHEDULE_NAME = "weekly-review-feedback"
 PROPOSALS_NEED = "decide:review-feedback"
@@ -81,21 +80,6 @@ def cockpit_evidence(conn: sqlite3.Connection, repos: list[str], days: int, thro
         "repos": list(names.values()),
         "cockpit_messages": messages, "previous_proposals": previous,
     }
-
-
-def _gh(endpoint: str, *args: str, paginate: bool = False) -> Any:
-    command = [github.gh_command(), "api", "--hostname", "github.com", "--method", "GET", endpoint, *args]
-    if paginate:
-        command.extend(("--paginate", "--slurp"))
-    try:
-        result = subprocess.run(
-            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False,
-        )
-        if result.returncode != 0:
-            raise github.GitHubError(f"gh exited with status {result.returncode} reading {endpoint}")
-        return json.loads(result.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
-        raise github.GitHubError(f"Could not read {endpoint} with gh") from exc
 
 
 def _authored(entry: dict[str, Any], login: str) -> bool:

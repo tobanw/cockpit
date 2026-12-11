@@ -8088,6 +8088,8 @@ function ramped(node, t) {
 
 // A window's two lines beside its label: the shares, then when it resets.
 function usageWindowLine(limit, reported) {
+  // Antigravity switches a limit off, as Gemini's five hours while its week is used up (gemini_usage.py).
+  if (limit.disabled) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: "Disabled by Antigravity" })];
   if (limit.used === null) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: reported ? "No use since it reset" : "Not reported yet" })];
   const tone = limit.used >= 100 ? "full" : limit.pace;
   if (!limit.resets_at) {

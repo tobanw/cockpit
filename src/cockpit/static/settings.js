@@ -1,10 +1,11 @@
 "use strict";
 
-// The Settings page (SPEC CONTROL-35), in two parts. This browser's: the look, the key that sends a message and Vim
-// editing, kept in the browser (prefs.js), so they apply at once. Cockpit's: its time zone and, with the schedule
-// on in the setup, the hour the morning briefing comes and, with the weekly digest on, the digest's day and hour or
-// no digest (briefing.schedule). Each schedule change sends the whole schedule. One save is in flight at a time; a
-// change made meanwhile goes out once it returns, so the page ends on what Cockpit holds after the last save.
+// The Settings page (SPEC CONTROL-35). In view: this browser's look, send key and Vim editing, kept in the browser
+// (prefs.js), so they apply at once, then Cockpit's time zone and the way to its priorities. Collapsed until opened:
+// the model defaults, and the briefing's team and, with the schedule on in the setup, the hour the morning briefing
+// comes and, with the weekly digest on, the digest's day and hour or no digest (briefing.schedule). Each schedule
+// change sends the whole schedule. One save is in flight at a time; a change made meanwhile goes out once it returns,
+// so the page ends on what Cockpit holds after the last save.
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -50,6 +51,13 @@ function row(title, about, ...controls) {
   return h("div", { class: "settings-row" },
     h("div", { class: "settings-what" }, h("h3", { text: title }), h("p", { class: "note" }, about)),
     h("div", { class: "settings-controls" }, ...controls));
+}
+
+// A section that is collapsed until opened: its heading, with a line on what it holds.
+function fold(title, about, ...children) {
+  return h("details", { class: "more settings-fold" },
+    h("summary", {}, h("h2", { class: "settings-part", text: title }), h("span", { class: "note", text: about })),
+    ...children.filter(Boolean));
 }
 
 function pick(label, choices, value, onchange) {
@@ -201,18 +209,42 @@ function inboxRow() {
   return row("Priorities and inbox rules", "What matters most this week, and how the sweeper sorts what reaches your inbox.", open);
 }
 
-// What each kind of session starts on (model_defaults.py): Automatic, or a provider, model and effort. Each change
-// saves that kind at once; the page then shows what Cockpit holds.
+// What each kind of session starts on (model_defaults.py): Automatic, named with the model it starts now, or a
+// provider, model and effort. Each change saves that kind at once; the page then shows what Cockpit holds.
 const ROLES = [
   ["task", "New tasks", "A task you add, or one the sweeper starts, unless its own picks say otherwise."],
   ["sweeper", "Sweeper", "The session that sorts your inbox. It moves to the other of Claude and Codex while this one is out of quota."],
-  ["review", "Reviews", "Pull request reviews, unless a repository's review settings in setup.toml name their own model."],
+  ["review", "Reviews", "Pull request reviews. A pick here replaces the model setup.toml names for a repository."],
+  ["briefing", "Briefing and digest", "The morning briefing and the weekly digest, which read GitHub, Linear and Slack."],
 ];
 
 function modelRows(models) {
   let held = models;
   const said = h("p", { class: "note settings-said models-said", role: "status" });
-  const rows = ROLES.map(([role, title, about]) => {
+  // Saves go one at a time, in the order picked; the page redraws once the last one is back.
+  let queue = Promise.resolve();
+  let waiting = 0;
+  let failed = null;
+  const send = (body) => {
+    waiting += 1;
+    said.textContent = "Saving…";
+    said.classList.remove("fail");
+    queue = queue.then(async () => {
+      try {
+        held = await api("PUT", "/api/settings/models", body);
+      } catch (error) {
+        logError("saving a model default", error);
+        failed = error;
+      }
+      waiting -= 1;
+      if (waiting > 0) return;
+      said.textContent = failed ? `Not saved: ${failed.message}` : "Saved";
+      said.classList.toggle("fail", failed !== null);
+      failed = null;
+      for (const each of rows) each.show();
+    });
+  };
+  const kind = ([role, title, about]) => {
     const provider = h("select", { class: "field settings-pick", "aria-label": `${title} provider` });
     const model = h("select", { class: "field settings-pick", "aria-label": `${title} model` });
     const effort = h("select", { class: "field settings-pick", "aria-label": `${title} effort` });
@@ -222,7 +254,10 @@ function modelRows(models) {
     };
     const show = () => {
       const pick = held.picks[role];
-      fill(provider, [["", "Automatic"], ...held.providers[role].map((name) => [name, held.options[name].name])], pick ? pick.provider : "");
+      // A schedule removed since the page loaded has nothing left to offer.
+      const automatic = held.automatic[role] ? `Automatic · ${held.automatic[role]}` : "Automatic";
+      const offers = (held.providers[role] || []).map((name) => [name, held.options[name].name]);
+      fill(provider, [["", automatic], ...offers], pick ? pick.provider : "");
       const offered = pick && held.options[pick.provider];
       model.hidden = effort.hidden = !offered;
       if (!offered) return;
@@ -230,19 +265,7 @@ function modelRows(models) {
       effort.hidden = !offered.efforts.length;
       fill(effort, offered.efforts.map((name) => [name, name === offered.effort ? `${name} (default)` : name]), pick.effort || "");
     };
-    const save = async (body) => {
-      said.textContent = "Saving…";
-      said.classList.remove("fail");
-      try {
-        held = await api("PUT", "/api/settings/models", { role, ...body });
-        said.textContent = "Saved";
-      } catch (error) {
-        logError("saving a model default", error);
-        said.textContent = `Not saved: ${error.message}`;
-        said.classList.add("fail");
-      }
-      for (const each of rows) each.show();
-    };
+    const save = (body) => send({ role, ...body });
     // A new provider starts on its first model at its default effort.
     provider.addEventListener("change", () => {
       const offered = held.options[provider.value];
@@ -253,8 +276,14 @@ function modelRows(models) {
     effort.addEventListener("change", () => save(current()));
     show();
     return { show, el: row(title, about, provider, model, effort) };
-  });
-  return [h("h2", { class: "settings-part", text: "Models" }), ...rows.map((each) => each.el), said];
+  };
+  const kinds = ROLES.map(kind);
+  const scheduled = models.schedules.map((each) => kind([`schedule:${each.name}`, each.title,
+    `The scheduled prompt ${each.name}. Automatic is the model set on the schedule, else your New tasks pick.`]));
+  const rows = [...kinds, ...scheduled];
+  return fold("Model defaults", "What each kind of session starts on", ...kinds.map((each) => each.el),
+    scheduled.length > 0 && h("h2", { class: "settings-part", text: "Scheduled prompts" }),
+    ...scheduled.map((each) => each.el), said);
 }
 
 // The people the briefing follows, in the user's words (briefing.team). Saved with Save; empty means no briefing.
@@ -302,10 +331,8 @@ async function load() {
       h("h2", { class: "settings-part", text: "Cockpit" }),
       ...zoneRow(data, shown),
       inboxRow(),
-      ...modelRows(data.models),
-      h("h2", { class: "settings-part", text: "Briefing" }),
-      ...teamRow(data),
-      ...schedule,
+      modelRows(data.models),
+      fold("Briefing", data.schedule ? "Your team, and when the briefing comes" : "Your team", ...teamRow(data), ...schedule),
     ].filter(Boolean));
     document.getElementById("banner").replaceChildren();
   } catch (error) {

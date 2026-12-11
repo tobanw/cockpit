@@ -5,6 +5,8 @@
 // - Dark there turns the framed page and the main page around it dark at once, and System puts both back;
 // - the send key and Vim editing are kept in this browser, and Enter sends a reply only once the send key says so;
 // - the time zone shows Cockpit's zone;
+// - Model defaults and Briefing start collapsed and open on a click;
+// - a model pick is what Cockpit holds, and leaves the briefing's Automatic as it was;
 // - the page shows the briefing's hour and the digest's day and hour at their defaults;
 // - two changes made while the first save is slow end on the second: the page and Cockpit both hold it, and the page
 //   says Saved;
@@ -34,6 +36,8 @@ const SHOTS = process.env.SHOTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "co
 
 const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Opens a collapsed section of the page.
+const unfold = (scope, title) => scope.locator("details.settings-fold > summary", { hasText: title }).click();
 
 async function main() {
   const work = workFolder("cockpit-settings-");
@@ -77,7 +81,7 @@ async function main() {
     const frame = main.locator(".center-layer iframe");
     await frame.waitFor({ timeout: 10e3 });
     const framed = main.frameLocator(".center-layer iframe");
-    await framed.locator('select[aria-label="Morning briefing hour"]').waitFor({ timeout: 10e3 });
+    await framed.locator('select[aria-label="Theme"]').waitFor({ timeout: 10e3 });
     check("the entry opens the page in the layer over the main page", new URL(main.url()).pathname === "/"
       && /\/settings/.test(await frame.getAttribute("src")), main.url());
 
@@ -113,30 +117,49 @@ async function main() {
     const taskProvider = models.locator('select[aria-label="New tasks provider"]');
     const taskModel = models.locator('select[aria-label="New tasks model"]');
     const taskEffort = models.locator('select[aria-label="New tasks effort"]');
-    await taskProvider.waitFor();
+    await taskProvider.waitFor({ state: "attached" });
+    const folds = await models.locator("details.settings-fold").evaluateAll((all) => all.map((each) => [each.querySelector("summary h2").textContent, each.open]));
+    check("Model defaults and Briefing start collapsed",
+      JSON.stringify(folds) === JSON.stringify([["Model defaults", false], ["Briefing", false]]) && await taskProvider.isHidden(), JSON.stringify(folds));
+    await models.screenshot({ path: path.join(SHOTS, "settings-collapsed.png"), fullPage: true });
+    await unfold(models, "Model defaults");
+    const briefingAuto = models.locator('select[aria-label="Briefing and digest provider"] option').first();
+    const unpicked = await briefingAuto.textContent();
     check("each kind of session starts Automatic", await taskProvider.inputValue() === "" && await taskModel.isHidden(), await taskProvider.inputValue());
     await taskProvider.selectOption("claude");
     await models.waitForFunction(() => document.querySelector(".models-said")?.textContent === "Saved", null, { timeout: 10e3 });
     const firstModel = await taskModel.inputValue();
     const options = await taskModel.locator("option").evaluateAll((all) => all.map((each) => each.value));
+    // The model's save is held back, so the effort picked right after it has to wait its turn.
+    let modelSaves = 0;
+    await models.route("**/api/settings/models", async (route) => {
+      if (++modelSaves === 1) await sleep(1000);
+      await route.continue();
+    });
     await taskModel.selectOption(options[options.length - 1]);
     // "Saved" can still be the model's save: wait for the effort's own answer.
     await Promise.all([
       models.waitForResponse((response) => response.request().method() === "PUT" && response.request().postDataJSON()?.effort === "low"),
       taskEffort.selectOption("low"),
     ]);
+    // The held-back save has landed by now.
+    await sleep(1500);
     const picked = (await user("GET", "/api/settings")).models.picks.task;
     check("a picked provider, model and effort are what Cockpit holds", firstModel === options[0]
       && JSON.stringify(picked) === JSON.stringify({ provider: "claude", model: options[options.length - 1], effort: "low" }), JSON.stringify(picked));
     const state = await user("GET", "/api/state");
     check("new tasks' pickers start on the default", state.session_options.claude.models[0].name === options[options.length - 1]
       && state.session_options.claude.effort === "low", JSON.stringify(state.session_options.claude.models[0]));
+    const after = await briefingAuto.textContent();
+    check("a New tasks pick leaves the briefing's Automatic as it was", /^Automatic · \S/.test(unpicked) && after === unpicked,
+      `${unpicked} then ${after}`);
     await models.screenshot({ path: path.join(SHOTS, "settings-models.png"), fullPage: true });
     await taskProvider.selectOption("");
     await models.waitForFunction(() => document.querySelector(".models-said")?.textContent === "Saved", null, { timeout: 10e3 });
     check("Automatic clears the pick", (await user("GET", "/api/settings")).models.picks.task === null && await taskModel.isHidden(), "");
 
     // The briefing team: Save keeps the words.
+    await unfold(models, "Briefing");
     const team = models.locator('textarea[aria-label="Briefing team"]');
     await team.fill("Alex: lists and sharing\nAna: reminders");
     await models.locator(".settings-wide button", { hasText: "Save" }).click();
@@ -173,6 +196,7 @@ async function main() {
       await route.continue();
     });
     await page.goto(`${info.origin}/settings`);
+    await unfold(page, "Briefing");
     const briefing = page.locator('select[aria-label="Morning briefing hour"]');
     const day = page.locator('select[aria-label="Weekly digest day"]');
     const hour = page.locator('select[aria-label="Weekly digest hour"]');
@@ -206,12 +230,15 @@ async function main() {
       && /refused for the check/.test(await said.textContent()), `${await briefing.inputValue()} ${await said.textContent()}`);
     await page.unroute("**/api/settings");
     await page.reload();
+    await unfold(page, "Briefing");
     await briefing.waitFor();
     await page.screenshot({ path: path.join(SHOTS, "settings-desktop-light.png") });
     await page.close();
 
     const phone = await open(390, 844);
     await phone.goto(`${info.origin}/settings`);
+    await unfold(phone, "Model defaults");
+    await unfold(phone, "Briefing");
     await phone.locator('select[aria-label="Morning briefing hour"]').waitFor();
     const wide = await phone.evaluate(() => document.documentElement.scrollWidth);
     check("the page fits a phone's width", wide <= 390, `${wide}px`);

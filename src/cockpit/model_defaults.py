@@ -1,8 +1,8 @@
-"""The model each kind of session starts on when nothing else picks one (SPEC CONTROL-35): new tasks, the sweeper
-and reviews. Each is the user's pick of provider, model and effort on the Settings page, or Automatic: no pick,
-so the session starts as it did before the setting, on the setup's default provider (the sweeper on Claude, with
-its Codex fallback) and that provider's first model and default effort. A pick names what is offered now; one
-the setup no longer offers counts as Automatic, so a setup change never leaves a session unable to start."""
+"""The model each kind of session starts on (SPEC CONTROL-35): new tasks, the sweeper, reviews, the briefing and
+digest, and each scheduled prompt. Each is the user's pick of provider, model and effort on the Settings page, or
+Automatic: no pick, so the session starts on what would run without the page. A pick wins over a model named
+elsewhere (a repository's review settings in the setup, a schedule's own). A pick names what is offered now; one the
+setup no longer offers counts as Automatic, so a setup change never leaves a session unable to start."""
 
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ from typing import Any
 from cockpit import config, db
 
 KEY = "model_defaults"
-ROLES = ("task", "sweeper", "review")
+ROLES = ("task", "sweeper", "review", "briefing")
+# Each scheduled prompt has a pick of its own, kept under this and its name.
+SCHEDULE = "schedule:"
 # The sweeper runs on Claude or Codex only (sweeper.py).
 SWEEPER_PROVIDERS = ("claude", "codex")
 
@@ -27,10 +29,19 @@ def providers(role: str) -> list[str]:
     return [each for each in enabled if each in SWEEPER_PROVIDERS] if role == "sweeper" else enabled
 
 
+def _schedules(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT name, title, provider, model FROM schedules ORDER BY name").fetchall()
+
+
+def _known(conn: sqlite3.Connection, role: str) -> None:
+    if role in ROLES or role in [SCHEDULE + row["name"] for row in _schedules(conn)]:
+        return
+    raise Invalid(f"no model default for {role!r}; pick one of {', '.join(ROLES)}, or a scheduled prompt")
+
+
 def check(conn: sqlite3.Connection, role: str, provider: str, model: str, effort: str | None) -> None:
     """Refuse a pick the setup does not offer `role`."""
-    if role not in ROLES:
-        raise Invalid(f"no model default for {role!r}; pick one of {', '.join(ROLES)}")
+    _known(conn, role)
     if provider not in providers(role):
         raise Invalid(f"{provider} is not a provider {role} sessions can run on here")
     if model not in [name for name, _ in db.session_models(conn, provider)]:
@@ -58,8 +69,7 @@ def get(conn: sqlite3.Connection, role: str) -> dict[str, Any] | None:
 def put(conn: sqlite3.Connection, role: str, provider: str | None, model: str | None,
         effort: str | None) -> dict[str, Any] | None:
     """Set the pick for `role`; no provider sets Automatic. Returns what `get` then answers."""
-    if role not in ROLES:
-        raise Invalid(f"no model default for {role!r}; pick one of {', '.join(ROLES)}")
+    _known(conn, role)
     if provider is not None:
         if model is None:
             raise Invalid("a model default names its model")
@@ -74,12 +84,50 @@ def put(conn: sqlite3.Connection, role: str, provider: str | None, model: str | 
     return get(conn, role)
 
 
+def forget(conn: sqlite3.Connection, role: str) -> None:
+    """Drop `role`'s pick, inside the caller's transaction."""
+    kept = dict(db.kv_get(conn, KEY) or {})
+    if kept.pop(role, None) is not None:
+        db.kv_set(conn, KEY, kept)
+
+
+def label(conn: sqlite3.Connection, provider: str | None, model: str | None) -> str:
+    """What the page calls a session on `provider` and `model`, each left open meaning the setup's default provider
+    and that provider's first model; an agent's own default model goes by the agent's name."""
+    runs = provider or config.setup().default_provider
+    models = db.session_models(conn, runs)
+    chosen = model or models[0][0]
+    return config.PROVIDER_NAMES[runs] if chosen == "default" else dict(models).get(chosen, chosen)
+
+
+def automatic(conn: sqlite3.Connection) -> dict[str, str]:
+    """For each role, the model Automatic starts now, as the page names it."""
+    setup = config.setup()
+    sweeper = "claude" if "claude" in setup.providers else setup.default_provider
+    reviews = [label(conn, repo.provider, repo.model) for repo in setup.review_sweep] or [label(conn, None, None)]
+    shown = {
+        "task": label(conn, None, None),
+        "sweeper": label(conn, sweeper, None),
+        "review": ", ".join(dict.fromkeys(reviews)),
+        "briefing": label(conn, None, None),
+    }
+    for row in _schedules(conn):
+        # A run names the schedule's own provider and model, and the task default fills what they leave open.
+        provider, filled = task_start(conn, row["provider"], {"model": row["model"]})
+        shown[SCHEDULE + row["name"]] = label(conn, provider, filled["model"])
+    return shown
+
+
 def view(conn: sqlite3.Connection) -> dict[str, Any]:
-    """What the Settings page shows: each role's pick (None for Automatic), the providers it may pick, and each
-    enabled provider's models and efforts with its default effort."""
+    """What the Settings page shows: each role's pick (None for Automatic), what Automatic starts, the providers it
+    may pick, the scheduled prompts, and each enabled provider's models and efforts with its default effort."""
+    scheduled = _schedules(conn)
+    roles = [*ROLES, *(SCHEDULE + row["name"] for row in scheduled)]
     return {
-        "picks": {role: get(conn, role) for role in ROLES},
-        "providers": {role: providers(role) for role in ROLES},
+        "picks": {role: get(conn, role) for role in roles},
+        "automatic": automatic(conn),
+        "providers": {role: providers(role) for role in roles},
+        "schedules": [{"name": row["name"], "title": row["title"]} for row in scheduled],
         "options": {
             provider: {
                 "name": config.PROVIDER_NAMES[provider],
@@ -123,13 +171,27 @@ def sweeper_pick(conn: sqlite3.Connection, provider: str) -> tuple[str, str | No
     return offered["models"][0][0], offered["effort"]
 
 
+def briefing_start(conn: sqlite3.Connection) -> tuple[str | None, dict[str, str | None] | None]:
+    """The provider, and the model and effort, the briefing and digest start on: their own default, else both left
+    to the setup. The task default does not reach them: they read Linear and Slack, which its agent may not."""
+    default = get(conn, "briefing")
+    if default is None:
+        return None, None
+    return default["provider"], {"model": default["model"], "effort": default["effort"]}
+
+
+def schedule_start(conn: sqlite3.Connection, name: str, provider: str | None, model: str | None) -> dict[str, Any]:
+    """The picks a scheduled prompt's run names: the user's for this schedule, else the schedule's own."""
+    return get(conn, SCHEDULE + name) or {"provider": provider, "model": model}
+
+
 def review_pick(conn: sqlite3.Connection, provider: str | None, model: str | None) -> tuple[str, str, str | None]:
-    """The provider, model and effort a new review session starts on: the repository's own provider and model from
-    the setup first, then the review default, then the setup's default provider and its first model."""
+    """The provider, model and effort a new review session starts on: the review default first, then the
+    repository's own provider and model from the setup, then the setup's default provider and its first model."""
     default = get(conn, "review")
-    runs = provider or (default["provider"] if default else config.setup().default_provider)
-    if default is not None and default["provider"] == runs and model in (None, default["model"]):
-        return runs, default["model"], default["effort"]
+    if default is not None:
+        return default["provider"], default["model"], default["effort"]
+    runs = provider or config.setup().default_provider
     # Named in full, so the task default (task_start) leaves a review alone.
     return runs, model or db.session_models(conn, runs)[0][0], config.SESSION_OPTIONS[runs]["effort"]
 

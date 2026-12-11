@@ -24,13 +24,13 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from time import monotonic, time
 from typing import Any
 
-from cockpit import db
+from cockpit import db, rank
 
 log = logging.getLogger(__name__)
 
@@ -144,6 +144,175 @@ def gh_command() -> str:
     if sys.platform == "darwin" and shutil.which("gh") is None:
         return shutil.which("gh", path="/opt/homebrew/bin:/usr/local/bin") or "gh"
     return "gh"
+
+
+def rest(endpoint: str, *args: str, paginate: bool = False) -> Any:
+    """Read a GitHub REST endpoint; pagination returns a list of pages."""
+    command = [gh_command(), "api", "--hostname", "github.com", "--method", "GET", endpoint, *args]
+    if paginate:
+        command.extend(("--paginate", "--slurp"))
+    try:
+        result = subprocess.run(
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False,
+        )
+        if result.returncode != 0:
+            raise GitHubError(f"gh exited with status {result.returncode} reading {endpoint}")
+        return json.loads(result.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        raise GitHubError(f"Could not read {endpoint} with gh") from exc
+
+
+@dataclass(frozen=True)
+class PullActivity:
+    """A submitted review, new comment, or PR-wide transition, without GitHub's free-form text."""
+
+    at: datetime
+    kind: str
+    # None means the event is PR-wide. An empty login means its author is unavailable.
+    login: str | None = None
+
+
+PULL_TRANSITIONS = {
+    "review_dismissed": "review dismissed",
+    "merged": "PR merged",
+    "closed": "PR closed",
+    "reopened": "PR reopened",
+}
+
+
+def _activity_entry(
+    entry: dict[str, Any], stamp: Any, kind: str, cutoff: datetime, *, authored: bool = False
+) -> PullActivity | None:
+    if not isinstance(stamp, str):
+        return None
+    try:
+        at = rank.parse_time(stamp)
+    except ValueError:
+        return None
+    if at is None or at <= cutoff:
+        return None
+    if not authored:
+        return PullActivity(at, kind, None)
+    user = entry.get("user")
+    raw_login = user.get("login") if isinstance(user, dict) else None
+    login = raw_login.casefold() if isinstance(raw_login, str) else ""
+    return PullActivity(at, kind, login)
+
+
+def _paginated_dicts(pages: Any, name: str) -> Iterator[dict[str, Any]]:
+    if not isinstance(pages, list):
+        raise TypeError(f"{name} is not a list")
+    for page in pages:
+        if not isinstance(page, list):
+            raise TypeError(f"{name} page is not a list")
+        for entry in page:
+            if isinstance(entry, dict):
+                yield entry
+
+
+def _timeline_activity(timeline: Any, cutoff: datetime, out: list[PullActivity]) -> None:
+    for entry in _paginated_dicts(timeline, "timeline"):
+        event = entry.get("event")
+        state = entry.get("state")
+        if event == "reviewed" and (not isinstance(state, str) or state.lower() != "pending"):
+            item = _activity_entry(entry, entry.get("submitted_at"), "review submitted", cutoff, authored=True)
+        elif event == "commented":
+            item = _activity_entry(entry, entry.get("created_at"), "PR comment added", cutoff, authored=True)
+        elif isinstance(event, str) and event in PULL_TRANSITIONS:
+            item = _activity_entry(entry, entry.get("created_at"), PULL_TRANSITIONS[event], cutoff)
+        else:
+            continue
+        if item is not None:
+            out.append(item)
+
+
+def _inline_activity(comments: Any, cutoff: datetime, out: list[PullActivity]) -> None:
+    for entry in _paginated_dicts(comments, "comments"):
+        # The API's since filter includes edits. A wake requires a new comment.
+        item = _activity_entry(
+            entry, entry.get("created_at"), "inline review comment added", cutoff, authored=True
+        )
+        if item is not None:
+            out.append(item)
+
+
+def _reviews_activity(reviews: Any, cutoff: datetime, out: list[PullActivity]) -> None:
+    for entry in _paginated_dicts(reviews, "reviews"):
+        state = entry.get("state")
+        if not isinstance(state, str) or state.lower() != "pending":
+            item = _activity_entry(entry, entry.get("submitted_at"), "review submitted", cutoff, authored=True)
+            if item is not None:
+                out.append(item)
+
+
+def _issue_comments_activity(comments: Any, cutoff: datetime, out: list[PullActivity]) -> None:
+    for entry in _paginated_dicts(comments, "issue comments"):
+        item = _activity_entry(entry, entry.get("created_at"), "PR comment added", cutoff, authored=True)
+        if item is not None:
+            out.append(item)
+
+
+def _pull_state_activity(pull: Any, cutoff: datetime, out: list[PullActivity]) -> None:
+    if not isinstance(pull, dict):
+        raise TypeError("pull is not a dict")
+    if pull.get("merged_at"):
+        item = _activity_entry(pull, pull.get("merged_at"), "PR merged", cutoff)
+    else:
+        item = _activity_entry(pull, pull.get("closed_at"), "PR closed", cutoff)
+    if item is not None:
+        out.append(item)
+
+
+def pull_activity(ref: str, since: str) -> list[PullActivity]:
+    """Read review activity strictly after `since`. Read inline replies even on older reviews."""
+    repo, number = ref.split("#")
+    cutoff = rank.parse_time(since)
+    assert cutoff is not None
+    since_utc = f"{cutoff:%Y-%m-%dT%H:%M:%SZ}"
+    activity: list[PullActivity] = []
+    errors: list[str] = []
+
+    def read(
+        name: str,
+        endpoint: str,
+        args: tuple[str, ...],
+        parser: Callable[[Any, datetime, list[PullActivity]], None],
+        *,
+        paginate: bool = True,
+    ) -> bool:
+        try:
+            data = rest(endpoint, *args, paginate=paginate)
+            parser(data, cutoff, activity)
+        except GitHubError as exc:
+            errors.append(str(exc))
+            return False
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            errors.append(f"GitHub returned unexpected {name} for {ref}: {exc}")
+            return False
+        return True
+
+    timeline_ok = read("timeline", f"repos/{repo}/issues/{number}/timeline", ("-F", "per_page=100"), _timeline_activity)
+    read(
+        "inline comments",
+        f"repos/{repo}/pulls/{number}/comments",
+        ("-F", "per_page=100", "-f", f"since={since_utc}"),
+        _inline_activity,
+    )
+    if not timeline_ok:
+        read("reviews", f"repos/{repo}/pulls/{number}/reviews", ("-F", "per_page=100"), _reviews_activity)
+        read(
+            "issue comments",
+            f"repos/{repo}/issues/{number}/comments",
+            ("-F", "per_page=100", "-f", f"since={since_utc}"),
+            _issue_comments_activity,
+        )
+        read("pull state", f"repos/{repo}/pulls/{number}", (), _pull_state_activity, paginate=False)
+
+    if errors and not activity:
+        raise GitHubError("; ".join(errors))
+    if errors:
+        log.warning("partial GitHub activity error for %s: %s", ref, "; ".join(errors))
+    return activity
 
 
 def _number(query: str, ref: str) -> dict[str, Any]:

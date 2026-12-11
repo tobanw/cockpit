@@ -73,6 +73,7 @@ from cockpit import (
     flashes,
     gateway_store,
     gemini_usage,
+    github,
     handovers,
     history,
     inbox_settings,
@@ -426,13 +427,33 @@ def _past_time(value: str | None) -> str | None:
     return value
 
 
-class WaitCheck(Body):
+class ReachedCheck(Body):
     """A check Cockpit runs every wakes.CHECK_SECONDS on a wait; the item's session wakes once it holds (SPEC STATE-8).
     `reached`: every pull request in `pulls` reached `stage` (stages.reached), cherry-picks included."""
 
     kind: Literal["reached"]
     stage: Literal["dev", "staging", "prod"]
     pulls: Annotated[list[Annotated[str, StringConstraints(pattern=stages.PULL_URL.pattern)]], Field(min_length=1, max_length=20)]
+
+
+class ReviewActivityCheck(Body):
+    """New review activity on a GitHub pull request (SPEC STATE-9)."""
+
+    kind: Literal["pr_activity"]
+    pull: str
+    since: str
+    reviewer: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*(\[bot\])?$", max_length=100)] | None = None
+
+    _since = field_validator("since")(_past_time)
+
+    @field_validator("pull")
+    @classmethod
+    def _canonical_pull(cls, value: str) -> str:
+        ref = github.url_ref(value)
+        if ref is None:
+            raise ValueError("pr_activity needs a GitHub pull request URL")
+        repo, number = ref.split("#")
+        return f"https://github.com/{repo}/pull/{number}"
 
 
 class Waiting(Body):
@@ -443,7 +464,7 @@ class Waiting(Body):
     # Cockpit wakes the item's session to look again, whatever `check` says (SPEC STATE-8).
     until: str | None = None
     # On a bot, person or release: what Cockpit checks for the item's session in the meantime (SPEC STATE-8).
-    check: WaitCheck | None = None
+    check: Annotated[ReachedCheck | ReviewActivityCheck, Field(discriminator="kind")] | None = None
     # What the work waits for them to do, in a word or two ("review", "answer"); the row's hover line says it
     # before the name (SPEC VIEW-27).
     what: Annotated[str, StringConstraints(max_length=20)] | None = None
@@ -461,6 +482,11 @@ class Waiting(Body):
         agent = self.kind == "agent"
         if self.check is not None and agent:
             raise ValueError("check goes on a bot, person or release; an agent's own session picks its work up again")
+        if isinstance(self.check, ReviewActivityCheck):
+            if self.kind not in ("bot", "person"):
+                raise ValueError("pr_activity goes on a bot or person wait")
+            if self.until is None or self.until <= self.check.since:
+                raise ValueError("pr_activity needs an until time after since")
         if (self.why is not None or self.by_user is not None) and not (agent and self.until is not None):
             raise ValueError("why and by_user go with until, on an agent whose work rests until then")
         if agent and self.until is not None and self.why is None:

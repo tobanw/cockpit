@@ -15,6 +15,10 @@ The user supplies judgment. Finish the mechanics within their authorization:
 - Start and message sessions. Perform merges and shared actions when already authorized.
 - When another person has the next move, keep ownership and assignment current under repository policy.
   Tell the user who holds it, in the step or summary. Respect existing requests and working hours.
+- When a person or bot owes a PR review, re-review or reply, set a timed wait with a `pr_activity` check.
+  Use the PR URL, the baseline you checked through and the reviewer's GitHub login when known.
+  After activity wakes you, read the PR and advance the baseline if review is still pending.
+  See [Wake conditions](waits.md#wake-conditions).
 - Follow an authorized change through its actual deployment stages. Check it and update the stage at each stop.
   Keep a handed merge step while promised follow-up remains. Set a release wait with the appropriate `reached` check, as [Wake conditions](waits.md#wake-conditions) describes.
   Keep all change and release PR links. On waking, rewrite that handed merge step as the next trial and return it, or put the finish step as under [Handed a step](handoffs.md#handed-a-step). A new step on the item is refused while the merge step stays handed.
