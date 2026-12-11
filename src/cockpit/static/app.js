@@ -1378,8 +1378,7 @@ function backKey(step, takenMark) {
 function tookBack(step, answer, following, takenMark) {
   if (!answer) return;
   const key = backKey(step, takenMark);
-  const unsent = takenMark && takenMark.added ? (answer.unsent || "").replace(takenMark.added, "").trim() : answer.unsent;
-  const words = [unsent, following].filter(Boolean).join("\n\n");
+  const words = [answer.unsent, following].filter(Boolean).join("\n\n");
   // The message was not sent, so the box writes where it was going, also when only page comments went with it;
   // a box the user set to another To while Take back was on its way keeps it, and the words stay in the notice.
   const elsewhere = Boolean(answer.unsent_to) && !restoreTarget(key, unsentTarget(answer.unsent_to));
@@ -3177,8 +3176,10 @@ function handOffStep(step, text, where, images, label, fromRect, words, undo) {
   followQueue(step);
   // Before the redraw takes Next up's card away: a copy of it leaves for Busy while the next step shows under it.
   const away = sendAway(step, "busy");
+  // The message as the server stores it, a fresh session's brief after the words (`startFresh`).
+  const stored = [text, where.brief].filter(Boolean).join("\n\n");
   const handoff = {
-    session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "user",
+    session_id: where.session_id || null, new_cwd: where.new_cwd || null, text: stored, author: "user",
     state: "queued", detail: "", created_at: new Date().toISOString(),
   };
   takenByUser(step.id);
@@ -3186,7 +3187,7 @@ function handOffStep(step, text, where, images, label, fromRect, words, undo) {
   const earlier = ui.sent.get(step.id);
   // `key`: the box the words were written in, where Take back puts them (the step's reply box, or a session's
   // conversation box, sidebar.js's drawSessionComposer).
-  const mark = { itemId: step.item_id, text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}`, key: words ? words.key : `msg:step:${step.id}`, earlier };
+  const mark = { itemId: step.item_id, text: stored, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}`, key: words ? words.key : `msg:step:${step.id}`, earlier };
   ui.sent.set(step.id, mark);
   saveSent();
   // Settles with whether Cockpit took the hand-off, before the redraw that follows it: Take back waits for this.
@@ -5754,7 +5755,8 @@ function dismissSuggestion(step, kind) {
 
 // Hands the step to a new session that starts from a short brief instead of the long conversation (NEXT-74).
 // `context`: the agent's own brief, or null for the one Cockpit writes from the card. What the card's reply box
-// holds goes too, ahead of the brief, so the new session and "You asked" lead with the user's words.
+// holds goes too, ahead of the brief, so the new session and "You asked" lead with the user's words. The server
+// joins the two, so Take back returns the words alone.
 function startFresh(step, context, pressed) {
   const item = ui.state.items.find((each) => each.id === step.item_id);
   const key = `msg:step:${step.id}`;
@@ -5764,24 +5766,20 @@ function startFresh(step, context, pressed) {
   const picks = ui.starts.get(key) || null;
   // A model or effort picked beside Send for the next turn goes to the new session too.
   const { session_id: pickedFor, ...picked } = picks || {};
-  const own = step.target && pickedFor === step.target.session_id
+  // Picks with no session are a new session's, as Take back restores them.
+  const own = !pickedFor || pickedFor === step.target?.session_id
     ? Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== null)) : {};
   const provider = own.provider || (step.target && step.target.provider) || ui.state.default_provider || "claude";
-  const where = { new_cwd: defaultCheckout(item ? item.project : null, ui.state) || null, ...own, provider };
   const brief = context ? `${step.fresh_context}\n\nFrom the earlier session:\n${context}` : step.fresh_context;
-  const added = typed ? `\n\n---\n\n${brief}` : brief;
+  const where = { new_cwd: defaultCheckout(item ? item.project : null, ui.state) || null, ...own, provider, brief };
   const fromRect = flightStart(step, pressed);
   takeDraft(key);
   const images = takeStaged(key);
-  const handing = handOffStep(step, typed ? `${typed}${added}` : added, where, images, "a new session", fromRect,
+  return handOffStep(step, typed, where, images, "a new session", fromRect,
     typed ? { key, text: sent, choice, picks } : null, () => {
       restoreStaged(key, images);
       return !typed || putBack(key, sent, choice, picks);
     });
-  // Take back returns the user's words to the reply box without the brief Cockpit added (`tookBack`).
-  ui.sent.get(step.id).added = added;
-  saveSent();
-  return handing;
 }
 
 // The user's own new title for the task, from the card's menu (NEXT-74).

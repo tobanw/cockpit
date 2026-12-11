@@ -255,3 +255,20 @@ def test_a_brief_renders_as_a_body_does_and_a_fresh_context_has_a_limit(world: W
     assert "<strong>bold</strong>" in html and 'href="https://example.com"' in html
     step = put(world, item, ask="Include done tasks?", suggested_session={"reason": "Long.", "context": "g" * 7999})["step"]
     assert step["suggested_session"]["session_id"] == SESSION_A
+
+
+@pytest.mark.parametrize("words", ["Start with the repeating ones.", ""])
+def test_a_fresh_sessions_brief_follows_the_words_and_take_back_leaves_it_out(world: World, words: str) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    step = put(world, item, ask="Include them?", brief=BRIEF)["step"]
+    # The brief has a limit of its own, so words near theirs still go, and its edges are trimmed.
+    long = words + "x" * 19_000 if words else ""
+    sent = world.client.post(
+        f"/api/steps/{step['id']}/hand-off",
+        json={"text": long, "brief": "Take over this task.\n", "new_cwd": str(world.checkout)}, headers=world.user(),
+    )
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["text"] == "\n\n".join(part for part in (long, "Take over this task.") if part)
+    back = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
+    assert back.status_code == 200, back.text
+    assert back.json()["unsent"] == long

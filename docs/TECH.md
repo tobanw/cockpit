@@ -291,7 +291,8 @@ open step in the state, so nothing about a returned card is stored twice:
 
 `cockpit get` leaves all three out. A fresh session is an ordinary hand-off with
 `new_cwd`. Its button sits on the step's reply box, beside Live chat. The words in
-that box go ahead of the brief, and Take back returns those words without it.
+that box go ahead of the brief: the hand-off takes the two apart (`text`, `brief`) and
+stores the brief with the page answers, so Take back returns the words without it.
 
 ### Messages, permissions, sessions
 

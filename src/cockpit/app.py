@@ -726,9 +726,11 @@ class StepAllow(StepPermission, NewSessionStart):
 
 
 class HandOff(Body):
-    nullable = frozenset({"session_id", "new_cwd", "provider", "model", "effort", "account", "speed"})
+    nullable = frozenset({"session_id", "new_cwd", "provider", "model", "effort", "account", "speed", "brief"})
 
     text: Text
+    # What a fresh session starts from (SPEC NEXT-74): it follows the words, and Take back leaves it out.
+    brief: Text | None = None
     # Images on the step's item that go with the words (SPEC MSG-18).
     images: MessageImages = []
     # Both left out: the step's own session.
@@ -2937,7 +2939,7 @@ def create_app(
         sweeper.resume(conn, "handed off a step")
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
                   "model": body.model, "effort": body.effort, "account": body.account, "speed": body.speed}
-        return store.hand_off_step(conn, step_id, body.text, target, body.images, settings.checkouts_dir)
+        return store.hand_off_step(conn, step_id, body.text, target, body.images, settings.checkouts_dir, body.brief)
 
     # A secret for the step's session (SPEC MSG-15): its value goes to a file of its own, and the step goes to the
     # session with a message that says only where the file is. It goes at once: Take back could not unwrite the file.
