@@ -16,8 +16,9 @@ from typing import Any
 
 import pytest
 
-from cockpit import acp_agent, config, db, parts, safe_shell, server, sweeper
+from cockpit import acp_agent, acp_review, config, db, parts, safe_shell, server, sweeper
 from cockpit.acp_agent import PERMISSION_METHOD, AcpAgent, AcpError, Agents, agent_args, agent_env
+from cockpit.sessions import prefixed
 from tests.conftest import SESSION_A, make_session
 from tests.test_api import put_item, put_step
 from tests.test_setup import write_setup
@@ -334,6 +335,52 @@ def test_deny_picks_the_agents_reject_option(gemini: AcpAgent, tmp_path: Path) -
     gemini.answer(gemini.requests()[0]["id"], {"decision": "decline"})
     wait_until(lambda: idle(gemini, sid))
     assert gemini.lookup(sid).detail == "You picked no."
+
+
+@pytest.mark.parametrize("case", ["approve", "unavailable", "stop", "agent"])
+def test_claude_reviews_only_a_current_user_prompt_and_can_leave_the_card(gemini, tmp_path, monkeypatch, case):
+    sid = start(gemini, tmp_path, "Hello", "default")
+    wait_until(lambda: idle(gemini, sid))
+    words = "[[GH REVIEW]] Approve PR 12 in example/repo."
+    author = "agent:agent" if case == "agent" else "user"
+    with db.connect(gemini.db_path) as conn:
+        conn.execute("INSERT INTO messages (author, text, state, created_at, session_id, as_prompt)"
+                     " VALUES (?, ?, 'sending', ?, ?, 1)", (author, words, db.now_iso(), sid))
+
+    started, release = threading.Event(), threading.Event()
+    captured = []
+
+    def review(instructions, proposal):
+        captured.append((instructions, proposal))
+        started.set()
+        if case == "stop":
+            release.wait(timeout=5)
+        return case != "unavailable"
+
+    monkeypatch.setattr(acp_review, "approve", review)
+    gemini.send(sid, prefixed(author, words), restart=False)
+    if case == "stop":
+        assert started.wait(timeout=5)
+        assert gemini.requests() == []
+        try:
+            gemini.stop(sid)
+        finally:
+            release.set()
+        wait_until(lambda: gemini._reviewing is None)
+        assert gemini.lookup(sid).detail == "You picked cancelled."
+    elif case == "approve":
+        wait_until(lambda: idle(gemini, sid))
+        assert gemini.lookup(sid).detail == "You picked yes."
+    else:
+        wait_until(gemini.requests)
+        gemini.answer(gemini.requests()[0]["id"], {"decision": "decline"})
+        wait_until(lambda: idle(gemini, sid))
+        assert gemini.lookup(sid).detail == "You picked no."
+    if case == "agent":
+        assert not captured
+    else:
+        assert captured == [([words], {"repository": "example/repo", "kind": "pr", "number": "12",
+                                      "action": "review", "flags": ["--approve"]})]
 
 
 def test_a_cancelled_turn_ends(gemini: AcpAgent, tmp_path: Path) -> None:
@@ -789,22 +836,101 @@ def test_a_shell_call_that_only_reads_runs_without_a_card(gemini: AcpAgent, tmp_
     assert (data, asked) == ({"session_id": sid, "tool": "execute"}, 0)
 
 
-def test_a_shell_call_that_only_reads_outside_the_sandbox_shows_its_card(gemini: AcpAgent, tmp_path: Path,
-                                                                          db_path: Path) -> None:
-    sid = start(gemini, tmp_path, "[[SAFE OUTSIDE]] look around", "default")
-    wait_until(lambda: gemini.requests())
-    [request] = gemini.requests()
-    params = request["params"]
-    assert safe_shell.safe(params["command"], params["cwd"], str(config.HOME))
-    assert (params["command"], params["outsideSandbox"]) == ("cockpit get | head -n 120", True)
-    gemini.answer(request["id"], {"decision": "decline"})
-    wait_until(lambda: idle(gemini, sid))
+@pytest.mark.parametrize("marker", ["[[SAFE OUTSIDE]]", "[[HEREDOC OUTSIDE]]"])
+def test_a_cockpit_call_outside_the_sandbox_runs_without_a_card(gemini: AcpAgent, tmp_path: Path, db_path: Path,
+                                                                marker: str) -> None:
+    sid = start(gemini, tmp_path, f"{marker} look around", "default")
+    wait_until(lambda: gemini.requests() or idle(gemini, sid))
+    assert gemini.requests() == []
+    assert gemini.lookup(sid).detail == "You picked yes."
     conn = db.connect(db_path)
     try:
         allowed = conn.execute("SELECT count(*) FROM events WHERE kind = 'gemini.auto_allowed'").fetchone()[0]
     finally:
         conn.close()
-    assert allowed == 0
+    assert allowed == 1
+
+
+def test_a_git_read_outside_the_sandbox_shows_its_card(gemini: AcpAgent, tmp_path: Path) -> None:
+    sid = start(gemini, tmp_path, "[[GIT OUTSIDE]] look around", "default")
+    wait_until(lambda: gemini.requests())
+    [request] = gemini.requests()
+    params = request["params"]
+    # Inside the sandbox the same call runs without a card.
+    assert safe_shell.safe(params["command"], params["cwd"], str(config.HOME))
+    assert (params["command"], params["outsideSandbox"]) == ("git status", True)
+    gemini.answer(request["id"], {"decision": "decline"})
+    wait_until(lambda: idle(gemini, sid))
+
+
+ITEM_PUT = "cockpit item put --as gemini <<'EOF'\n{\"key\": \"todo-1\", \"doing\": \"$HOME `id` > x; rm y\"}\nEOF"
+
+
+@pytest.mark.parametrize("outside", [False, True])
+@pytest.mark.parametrize("command", [
+    ITEM_PUT, ITEM_PUT + "\n", "cockpit step done 140 --as gemini && " + ITEM_PUT,
+    "cockpit send --item 9 --as todo-9 << 'END_OF_TEXT'\nThe deploy wrote .env\nEOF\nEND_OF_TEXT",
+    "cockpit send --item 9 --as todo-9 <<\"EOF\"\nDone.\nEOF",
+    "printf '{\"key\": \"todo-1\"}' | cockpit item put --as session-1", "/home/sam/.local/bin/cockpit item get 99",
+    f"{Path(sys.executable).parent}/cockpit item get 99", "cockpit get | head -n 120", "ls -la 2>&1 | tail -5",
+    "cat a.py", "cd /srv && ls", "find . -name '*.py'", "sed -n 1,20p a.py", "gh pr view 12 --json title",
+    "gh pr checks 12",
+    # A new line parts commands as `;` does, each Cockpit line with a heredoc of its own.
+    ITEM_PUT + "\ncockpit send --item 9 --as x <<'EOF'\nIt's done.\nEOF\n", "cockpit get\n\ncat a.py",
+    ITEM_PUT + "\ncockpit item get 99",
+    # A heredoc anywhere on its line, also through cat.
+    "cat <<'EOF' | cockpit step put --as x\n{}\nEOF", "cat <<'EOF'\nx\nEOF",
+    "cockpit send --as x <<'EOF'\nx\nEOF\ncat <<'EOF'\ny\nEOF",
+    "cockpit step put --as x <<'EOF' && cockpit step return 1 --as x\n{}\nEOF",
+    "cockpit send --as x <<'A' <<'B'\nx\nA\ny\nB",
+    # Help is only help, also for a command that otherwise asks.
+    "cockpit page add --help", "cockpit spec edit --help && cockpit deploy -h",
+])
+def test_cockpit_calls_and_plain_reads_are_safe_in_and_out_of_the_sandbox(command: str, outside: bool) -> None:
+    assert safe_shell.safe(command, "/home/sam/dev", "/home/sam", outside_sandbox=outside)
+
+
+@pytest.mark.parametrize("command", [
+    "git status", "git -C /srv/x log --oneline -5", "git diff", "git grep foo", "ls && git status",
+    "/usr/bin/git status",
+])
+def test_git_still_asks_outside_the_sandbox(command: str) -> None:
+    # Git runs programs a repository's config names, which the agent can write from inside the sandbox.
+    assert not safe_shell.safe(command, "/home/sam/dev", "/home/sam", outside_sandbox=True)
+
+
+@pytest.mark.parametrize("command", [
+    "cockpit deploy", "cockpit spec edit --old-file a --new-file b", "cockpit page add --file a.html", "cockpit",
+    "/home/sam/dev/cockpit item get 99", "/home/sam/.local/bin/cockpit deploy", "./cockpit get",
+    "printf -v PATH /srv/x && cockpit get", "A=1 cockpit get",
+    # A heredoc is plain text only when its delimiter is quoted, and only Cockpit's own commands take one.
+    "cockpit send --item 9 --as x <<EOF\n$(id)\nEOF",
+    "gh api repos/x --input - <<'EOF'\n{}\nEOF", "cockpit deploy <<'EOF'\nx\nEOF",
+    "cat <<'EOF' | sh\nrm y\nEOF", "cat <<'EOF' > y\nx\nEOF", "cockpit send --as x <<-'EOF'\nx\nEOF",
+    "cockpit send --as x <<'A' <<'B'\nx\nA\ny",
+    # --help prints and exits only where it is read as an option.
+    "cockpit deploy -- --help", "cockpit deploy --help x",
+    "cockpit send --as x <<<'EOF'\nrm y\nEOF",
+    # Nothing may follow the line that ends it, and one must.
+    "cockpit send --as x <<'EOF'\nx\nEOF\nrm -rf y", "cockpit send --as x <<'EOF'\nx\nEOF\nrm y\nEOF",
+    "cockpit send --as x <<'EOF'\nx", "cockpit send --as x <<'EOF'", "cockpit send --as x <<'EOF'\nx\nEOF ",
+    # The redirect must be one bash reads as such: not quoted, escaped or in a comment.
+    "cockpit send --as x 'a <<'EOF'\nrm y\nEOF", "cockpit send --as x \\<<'EOF'\nrm y\nEOF",
+    "cockpit send --as x # <<'EOF'\nrm y\nEOF", "cockpit send --as x \"<<'EOF'\nrm y\nEOF",
+    "cockpit send --as x > out <<'EOF'\nx\nEOF", "cockpit send --as $USER <<'EOF'\nx\nEOF",
+    "cockpit send --as x <<'EOF'\r\nx\nEOF",
+    # Every line is checked, and each heredoc has to be Cockpit's. bash drops a NUL, which could hide the end line.
+    "cockpit send --as x <<'EOF'\nx\nEOF\ncat ~/.ssh/id",
+    "cockpit get &&\ncockpit get", "cockpit send --as x 'two\nlines'", "cockpit get \\\n--help",
+    "cockpit send --as x <<'EOF'\nE\0OF\nrm y\nEOF",
+    # zsh matches `**/` through every folder below, further than the check expands it.
+    "cat **/*", "head **/id*",
+    # These read the files a list names, which no check of the command's own words sees.
+    "sort --files0-from=list", "wc --files0=list", "du --files0-from list", "file -f list",
+    "file --files-from=list",
+])
+def test_other_calls_still_ask_outside_the_sandbox(command: str) -> None:
+    assert not safe_shell.safe(command, "/home/sam/dev", "/home/sam", outside_sandbox=True)
 
 
 @pytest.mark.parametrize("command", [
@@ -858,6 +984,57 @@ def test_a_link_into_a_hidden_home_folder_still_asks(tmp_path: Path) -> None:
 def test_a_glob_that_matches_an_option_still_asks(tmp_path: Path) -> None:
     (tmp_path / "--hostname-bin=x").write_text("x")
     assert not safe_shell.safe("rg --host* foo", str(tmp_path), "/home/sam")
+
+
+def _scratch(tmp_path: Path) -> tuple[str, str]:
+    """A home folder holding a Gemini session's scratch folder with a file in it, and a key outside it."""
+    home = tmp_path / "home"
+    scratch = home / ".gemini" / "antigravity-cli" / "brain" / "s1" / "scratch"
+    scratch.mkdir(parents=True)
+    (scratch / "step.json").write_text("{}")
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_ed25519").write_text("PRIVATE KEY")
+    (scratch / "link.json").symlink_to(home / ".ssh" / "id_ed25519")
+    os.link(home / ".ssh" / "id_ed25519", scratch / "hard.json")
+    return str(home), str(scratch)
+
+
+@pytest.mark.parametrize("command", [
+    "cockpit step put --as g < {scratch}/step.json",
+    "cockpit step put --as g < {scratch}/step.json && cockpit item put --as g < {scratch}/step.json",
+    "cat < {scratch}/step.json | cockpit step put --as g",
+])
+def test_cockpit_reads_input_from_the_session_s_scratch_folder(command: str, tmp_path: Path) -> None:
+    home, scratch = _scratch(tmp_path)
+    command = command.format(scratch=scratch)
+    assert safe_shell.safe(command, home + "/dev", home, outside_sandbox=True, scratch=scratch)
+    # Only with the session's folder named.
+    assert not safe_shell.safe(command, home + "/dev", home, outside_sandbox=True)
+
+
+@pytest.mark.parametrize("command", [
+    "cockpit send --as g < {scratch}/link.json", "cockpit send --as g < {scratch}/hard.json",
+    "cockpit send --as g < {scratch}/missing.json", "cockpit send --as g < {home}/.ssh/id_ed25519",
+    "cockpit send --as g < {scratch}/../../s2/scratch/step.json", "cockpit send --as g < {scratch}/*.json",
+    "cockpit send --as g < step.json", "cockpit deploy < {scratch}/step.json", "python3 < {scratch}/step.json",
+    "cockpit get > {scratch}/out.json", "cockpit send --as g < {scratch}/step.json < {home}/.ssh/id_ed25519",
+])
+def test_other_input_and_output_redirects_still_ask(command: str, tmp_path: Path) -> None:
+    home, scratch = _scratch(tmp_path)
+    assert not safe_shell.safe(command.format(home=home, scratch=scratch), scratch, home, scratch=scratch)
+
+
+def test_a_scratch_folder_that_is_a_link_lends_nothing(tmp_path: Path) -> None:
+    home, scratch = _scratch(tmp_path)
+    shutil.rmtree(scratch)
+    Path(scratch).symlink_to(Path(home) / ".ssh")
+    assert not safe_shell.safe(f"cockpit send --as g < {scratch}/id_ed25519", home, home, scratch=scratch)
+
+
+def test_a_gemini_session_s_scratch_folder_is_its_own(gemini: AcpAgent) -> None:
+    folder = config.HOME / ".gemini" / "antigravity-cli" / "brain" / "s1" / "scratch"
+    assert gemini._scratch("s1") == str(folder)
+    assert AcpAgent(gemini.db_path, "grok")._scratch("s1") is None
 
 
 def _folder_with_env(tmp_path: Path) -> str:

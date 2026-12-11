@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import db, stages, store, wakes
+from cockpit import db, github, stages, store, wakes
 from tests.conftest import ORIGIN, World
 
 NOW = datetime(2026, 2, 3, 4, 0, tzinfo=UTC)
@@ -14,6 +14,7 @@ LATER = "2026-02-04T04:00:00Z"
 SESSION = "11111111-2222-3333-4444-555555555555"
 PULL = "https://github.com/example-org/app/pull/10"
 OTHER = "https://github.com/example-org/app/pull/20"
+BASELINE = "2026-02-03T03:00:00Z"
 
 
 def agent(world: World) -> TestClient:
@@ -30,6 +31,13 @@ def release(until: str = LATER, *pulls: str, stage: str = "prod") -> dict:
     if pulls:
         wait["check"] = {"kind": "reached", "stage": stage, "pulls": list(pulls)}
     return wait
+
+
+def review(*, kind="person", until=LATER, **check) -> dict:
+    return {
+        "kind": kind, "who": "Alex", "what": "re-review", "until": until,
+        "check": {"kind": "pr_activity", "pull": PULL, "since": BASELINE} | check,
+    }
 
 
 def item(world: World, key: str) -> dict:
@@ -75,6 +83,267 @@ def test_a_check_goes_on_a_release_person_or_bot_and_names_pull_requests(world: 
     assert "check goes on a bot, person or release" in refused.text
     not_a_pull = release(LATER, "https://linear.app/exampleorg/issue/ENG-123")
     assert put(world, "note:checked", stage="staging", waiting_on=[not_a_pull]).status_code == 400
+
+
+@pytest.mark.parametrize(("kind", "reviewer"), [("person", "Alex"), ("bot", "review-bot[bot]")])
+def test_review_wait_stores_baseline_and_reviewer(world: World, kind, reviewer) -> None:
+    wait = review(kind=kind, pull=PULL + "#pullrequestreview-123", since="2026-02-02T22:00:00-05:00", reviewer=reviewer)
+    result = put(world, "note:review", stage="review", waiting_on=[wait])
+    assert result.status_code == 200
+    assert result.json()["waiting_on"] == [review(kind=kind, reviewer=reviewer)]
+
+
+@pytest.mark.parametrize("wait", [
+    review(kind="release"),
+    review(kind="agent"),
+    review(pull="https://github.com/example-org/app/issues/10"),
+    review(since="2026-02-03T03:00:00"),
+    review(since="9999-01-01T00:00:00Z"),
+    review(since=BASELINE, until=BASELINE),
+    {key: value for key, value in review().items() if key != "until"},
+    review(reviewer="@Alex"),
+])
+def test_invalid_review_checks_are_rejected(world: World, wait) -> None:
+    assert put(world, "note:review", stage="review", waiting_on=[wait]).status_code == 400
+
+
+def test_new_review_activity_wakes_owner_once_then_the_timer_wakes_it(world: World, monkeypatch) -> None:
+    timeline = [
+        {"event": "reviewed", "submitted_at": BASELINE, "state": "changes_requested", "user": {"login": "alex"}},
+        {"event": "reviewed", "submitted_at": None, "state": "pending", "user": {"login": "alex"}},
+        {"event": "commented", "created_at": "2026-02-03T03:30:00Z", "user": {"login": "someone-else"}},
+        {"event": "committed", "created_at": "2026-02-03T03:45:00Z", "user": {"login": "alex"}},
+    ]
+    inline = [
+        {"created_at": "2026-02-03T02:00:00Z", "updated_at": "2026-02-03T03:55:00Z", "user": {"login": "alex"}},
+    ]
+    calls = []
+
+    def rest(endpoint, *args, paginate):
+        calls.append(endpoint)
+        assert paginate
+        if endpoint.endswith("/timeline"):
+            return [timeline, []]
+        assert f"since={BASELINE}" in args
+        return [inline]
+
+    monkeypatch.setattr(github, "rest", rest)
+    assert put(world, "note:review", stage="review", sessions=[SESSION],
+               waiting_on=[review(reviewer="Alex", until="2026-02-03T08:00:00Z")]).status_code == 200
+    conn = db.connect(world.db_path)
+    assert wakes.check_once(conn, on({}), world.checkout.parent, NOW) == []
+    assert calls == ["repos/example-org/app/issues/10/timeline", "repos/example-org/app/pulls/10/comments"]
+    inline.append({"created_at": "2026-02-03T04:10:00Z", "in_reply_to_id": 17,
+                   "user": {"login": "alex"}, "body": "GitHub text should never appear in the wake."})
+    assert len(wakes.check_once(conn, on({}), world.checkout.parent, NOW + timedelta(hours=1))) == 1
+    message = messages(world)[-1]
+    assert message["session_id"] == SESSION
+    assert f"GitHub activity on [app#10]({PULL}): inline review comment added" in message["text"]
+    assert "GitHub text" not in message["text"]
+    calls.clear()
+    assert wakes.check_once(conn, on({}), world.checkout.parent, NOW + timedelta(hours=3, minutes=30)) == []
+    assert len(wakes.check_once(conn, on({}), world.checkout.parent, NOW + timedelta(hours=4))) == 1
+    assert "Its time to look again" in messages(world)[-1]["text"]
+    assert calls == []
+
+
+@pytest.mark.parametrize(("entry", "reason"), [
+    ({"event": "reviewed", "submitted_at": "2026-02-03T03:30:00Z", "state": "approved",
+      "user": {"login": "alex"}}, "review submitted"),
+    ({"event": "commented", "created_at": "2026-02-03T03:30:00Z", "user": {"login": "alex"}}, "PR comment added"),
+    ({"event": "review_dismissed", "created_at": "2026-02-03T03:30:00Z"}, "review dismissed"),
+    ({"event": "merged", "created_at": "2026-02-03T03:30:00Z"}, "PR merged"),
+    ({"event": "closed", "created_at": "2026-02-03T03:30:00Z"}, "PR closed"),
+    ({"event": "reopened", "created_at": "2026-02-03T03:30:00Z"}, "PR reopened"),
+])
+def test_review_activity_on_a_later_timeline_page_wakes_the_wait(world: World, monkeypatch, entry, reason) -> None:
+    def rest(endpoint, *args, paginate):
+        assert paginate
+        return [[], [entry]] if endpoint.endswith("/timeline") else [[]]
+
+    monkeypatch.setattr(github, "rest", rest)
+    put(world, "note:review", stage="review", sessions=[SESSION], waiting_on=[review(reviewer="alex")])
+    conn = db.connect(world.db_path)
+    assert len(wakes.check_once(conn, on({}), world.checkout.parent, NOW)) == 1
+    assert reason in messages(world)[-1]["text"]
+
+
+def test_same_pr_baseline_is_checked_once_per_pass_and_each_wait_filters_its_reviewer(world: World) -> None:
+    put(world, "note:alex", stage="review", sessions=[SESSION], waiting_on=[review(reviewer="Alex")])
+    put(world, "note:bot", stage="review", sessions=[SESSION], waiting_on=[review(kind="bot", reviewer="bot[bot]")])
+    put(world, "note:any", stage="review", sessions=[SESSION], waiting_on=[review()])
+    calls = []
+
+    def activity(ref, since):
+        calls.append((ref, since))
+        return [github.PullActivity(NOW - timedelta(minutes=5), "PR comment added", "bot[bot]")]
+
+    conn = db.connect(world.db_path)
+    found = wakes.due(conn, on({}), NOW, ask_activity=activity)
+    assert [wake.item["key"] for wake in found] == ["note:bot", "note:any"]
+    assert calls == [("example-org/app#10", BASELINE)]
+    # Polls that overlap cannot both queue an activity wake for the same wait.
+    earlier, _ = found
+    assert wakes.announce(conn, earlier, world.checkout.parent, NOW) is not None
+    assert wakes.announce(conn, earlier, world.checkout.parent, NOW) is None
+    put(world, "note:bot", waiting_on=[review(kind="bot", reviewer="bot[bot]", since="2026-02-03T03:30:00Z")])
+    assert "note:bot" in [wake.item["key"] for wake in wakes.due(conn, on({}), NOW, ask_activity=activity)]
+
+
+def test_github_errors_leave_the_review_timer_in_place_and_do_not_block_other_waits(world: World, caplog) -> None:
+    put(world, "note:review", stage="review", sessions=[SESSION], waiting_on=[review()])
+    put(world, "note:release", stage="staging", sessions=[SESSION], waiting_on=[release(LATER, OTHER)])
+    conn = db.connect(world.db_path)
+    calls = []
+
+    def broken(ref, since):
+        calls.append(ref)
+        raise github.GitHubError("API unavailable")
+
+    for _ in range(wakes.FAILURES_TO_WAKE + 1):
+        assert wakes.check_once(conn, on({"example-org/app#20": "staging"}), world.checkout.parent, NOW,
+                                ask_activity=broken) == []
+    assert "checking PR review activity" in caplog.text
+    assert len(wakes.check_once(conn, on({"example-org/app#20": "prod"}), world.checkout.parent, NOW,
+                                ask_activity=broken)) == 1
+    calls.clear()
+    assert len(wakes.check_once(conn, on({}), world.checkout.parent, datetime.fromisoformat(LATER),
+                                ask_activity=broken)) == 2
+    assert calls == []
+
+
+def test_activity_wake_shortly_before_until_waits_for_wake_again_before_deadline_wake(world: World) -> None:
+    until = "2026-02-03T08:00:00Z"
+    put(world, "note:review", stage="review", sessions=[SESSION], waiting_on=[review(until=until)])
+    conn = db.connect(world.db_path)
+    activity_time = datetime(2026, 2, 3, 7, 50, tzinfo=UTC)
+
+    def activity(ref, since):
+        return [github.PullActivity(activity_time - timedelta(minutes=2), "PR comment added", "alex")]
+
+    assert len(wakes.check_once(conn, on({}), world.checkout.parent, activity_time, ask_activity=activity)) == 1
+    assert wakes.check_once(conn, on({}), world.checkout.parent, datetime.fromisoformat(until),
+                            ask_activity=activity) == []
+    assert len(wakes.check_once(conn, on({}), world.checkout.parent, activity_time + wakes.WAKE_AGAIN,
+                                ask_activity=activity)) == 1
+    assert "Its time to look again" in messages(world)[-1]["text"]
+
+
+def test_pending_review_state_is_ignored_regardless_of_case_and_since_is_normalized(
+    world: World, monkeypatch
+) -> None:
+    calls = []
+
+    def rest(endpoint, *args, paginate):
+        calls.append((endpoint, args))
+        if endpoint.endswith("/timeline"):
+            return [[{"event": "reviewed", "submitted_at": "2026-02-03T03:30:00Z", "state": "PENDING",
+                      "user": {"login": "alex"}}]]
+        return [[]]
+
+    monkeypatch.setattr(github, "rest", rest)
+    assert github.pull_activity("example-org/app#10", "2026-02-02T22:00:00-05:00") == []
+    assert calls == [
+        ("repos/example-org/app/issues/10/timeline", ("-F", "per_page=100")),
+        ("repos/example-org/app/pulls/10/comments", ("-F", "per_page=100", "-f", f"since={BASELINE}")),
+    ]
+
+
+def test_review_wake_without_session_starts_new_session_in_pull_checkout(world: World) -> None:
+    put(world, "note:alone", stage="review", waiting_on=[review()])
+    conn = db.connect(world.db_path)
+
+    def activity(ref, since):
+        return [github.PullActivity(NOW - timedelta(minutes=5), "review submitted", "alex")]
+
+    assert len(wakes.check_once(conn, on({}), world.checkout.parent, NOW, ask_activity=activity)) == 1
+    message = messages(world)[-1]
+    assert message["session_id"] is None
+    assert message["new_cwd"] == str(world.checkout)
+
+
+def test_partial_github_failure_or_unusual_timeline_entries_still_deliver_collected_activity(
+    world: World, monkeypatch, caplog
+) -> None:
+    # Case 1: Timeline page 1 has a review and unusual entries, page 2 is bad, and inline comments fail -> page 1 kept.
+    timeline_pages = [
+        [
+            "unexpected-non-dict",
+            {"created_at": "2026-02-03T03:10:00Z"},
+            {"event": "merged"},
+            {"event": "reviewed", "submitted_at": "2026-02-03T03:30:00Z", "state": "approved", "user": {"login": "alex"}},
+        ],
+        "bad-page",
+    ]
+
+    def timeline_only(endpoint, *args, paginate):
+        if endpoint.endswith("/timeline"):
+            return timeline_pages
+        raise github.GitHubError("timeout reading comments")
+
+    monkeypatch.setattr(github, "rest", timeline_only)
+    found = github.pull_activity("example-org/app#10", BASELINE)
+    assert [(item.kind, item.login) for item in found] == [("review submitted", "alex")]
+    assert "partial GitHub activity error" in caplog.text
+
+    # Case 2: Timeline fails, inline comments has an entry, and scoped fallbacks fail -> inline comment still returned.
+    def comments_only(endpoint, *args, paginate):
+        if endpoint.endswith("/pulls/10/comments"):
+            return [[{"created_at": "2026-02-03T03:40:00Z", "user": {"login": "alex"}}]]
+        raise github.GitHubError("timeout")
+
+    monkeypatch.setattr(github, "rest", comments_only)
+    found = github.pull_activity("example-org/app#10", BASELINE)
+    assert [(item.kind, item.login) for item in found] == [("inline review comment added", "alex")]
+
+    # Case 3: Timeline fails and inline comments are empty -> scoped fallback endpoints detect reviews, comments, and merge.
+    def fallback_on_timeline_failure(endpoint, *args, paginate):
+        if endpoint.endswith("/timeline"):
+            raise github.GitHubError("timeout reading timeline")
+        if endpoint.endswith("/pulls/10/comments"):
+            return [[]]
+        if endpoint.endswith("/pulls/10/reviews"):
+            return [[
+                {"submitted_at": "2026-02-03T03:15:00Z", "state": "PENDING", "user": {"login": "alex"}},
+                {"submitted_at": "2026-02-03T03:35:00Z", "state": "CHANGES_REQUESTED", "user": {"login": "alex"}},
+            ]]
+        if endpoint.endswith("/issues/10/comments"):
+            return [[{"created_at": "2026-02-03T03:45:00Z", "user": {"login": "reviewer-2"}}]]
+        if endpoint == "repos/example-org/app/pulls/10":
+            assert not paginate
+            return {"merged_at": "2026-02-03T03:50:00Z", "closed_at": "2026-02-03T03:50:00Z"}
+        raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+    monkeypatch.setattr(github, "rest", fallback_on_timeline_failure)
+    found = github.pull_activity("example-org/app#10", BASELINE)
+    assert [(item.kind, item.login) for item in found] == [
+        ("review submitted", "alex"),
+        ("PR comment added", "reviewer-2"),
+        ("PR merged", None),
+    ]
+
+    # Case 4: Timeline fails, inline comments are empty, and fallbacks fail or return empty -> raises GitHubError.
+    def empty_or_failed_fallback(endpoint, *args, paginate):
+        if endpoint.endswith("/timeline"):
+            raise github.GitHubError("timeout reading timeline")
+        if endpoint.endswith("/pulls/10/comments"):
+            return [[]]
+        raise github.GitHubError("fallback failed")
+
+    monkeypatch.setattr(github, "rest", empty_or_failed_fallback)
+    with pytest.raises(github.GitHubError):
+        github.pull_activity("example-org/app#10", BASELINE)
+
+    def empty_fallback(endpoint, *args, paginate):
+        if endpoint.endswith("/timeline"):
+            raise github.GitHubError("timeout reading timeline")
+        if endpoint == "repos/example-org/app/pulls/10":
+            return {"merged_at": None, "closed_at": None}
+        return [[]]
+
+    monkeypatch.setattr(github, "rest", empty_fallback)
+    with pytest.raises(github.GitHubError):
+        github.pull_activity("example-org/app#10", BASELINE)
 
 
 def test_a_check_that_holds_wakes_the_items_session_and_asks_again_only_after_a_while(world: World) -> None:

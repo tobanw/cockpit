@@ -120,10 +120,15 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               30 minutes after it the work counts as stalled, and the sweeper wakes its session unless the
               item is low priority.
               A bot, person or release entry needs "until": "<ISO time>", when Cockpit wakes the item's
-              session to look again; an agent's put adding one without it is refused. Where Cockpit can check
-              the wait itself, add "check": {"kind": "reached", "stage": "staging" | "prod",
-              "pulls": ["<PR url>", ...]}: it holds once every PR listed reached that stage, and Cockpit
-              checks it every 10 minutes and wakes the session as soon as it holds.
+              session to look again. Add a live check where supported. Cockpit polls every 10 minutes.
+              Release: "check": {"kind": "reached", "stage": "staging" | "prod", "pulls": ["<PR url>", ...]}.
+              It wakes the session once all listed PRs reach that stage.
+              Bot or person reviewing a PR: "check": {"kind": "pr_activity", "pull": "<GitHub PR url>",
+              "since": "<ISO time>"} with the baseline you checked up to, earlier than `until`.
+              Add "reviewer": "<GitHub login>" to watch one person or bot (include [bot] if in its login).
+              New submitted reviews, PR comments, or inline comments after since match. Review dismissals
+              and PR merges, closures or reopens match regardless of reviewer. Each check wakes once
+              before the deadline. If still waiting after a wake, set a fresh baseline and deadline.
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words

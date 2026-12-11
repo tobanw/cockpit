@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from cockpit import config, db, model_defaults, parts, store, sweeper
+from cockpit import briefing, config, db, model_defaults, parts, schedules, store, sweeper
 from tests.conftest import World
+from tests.test_schedules import MONDAY_RUN, check, weekly
+from tests.test_schedules import put as schedule_put
 
 
 @pytest.fixture
@@ -33,7 +35,7 @@ def start(world: World, conn, **target) -> dict:
 @pytest.mark.usefixtures("both")
 def test_automatic_until_picked_and_the_page_gets_what_it_offers(world: World) -> None:
     shown = world.client.get("/api/settings", headers=world.user()).json()["models"]
-    assert shown["picks"] == {"task": None, "sweeper": None, "review": None}
+    assert shown["picks"] == {"task": None, "sweeper": None, "review": None, "briefing": None}
     assert shown["providers"]["sweeper"] == ["claude", "codex"]
     assert shown["options"]["codex"]["efforts"] == config.SESSION_OPTIONS["codex"]["efforts"]
     status, shown = put(world, role="task", provider="codex", model="gpt-6.1-terra", effort="medium")
@@ -109,18 +111,82 @@ def test_the_sweeper_prefers_its_default_and_falls_back_to_the_other(world: Worl
 
 
 @pytest.mark.usefixtures("both")
-def test_a_review_takes_the_repository_s_model_then_the_review_default(world: World) -> None:
+def test_a_review_takes_the_review_default_then_the_repository_s_model(world: World) -> None:
     conn = db.connect(world.db_path)
     try:
         assert model_defaults.review_pick(conn, None, None) == ("claude", config.MAIN_MODEL, "high")
-        put(world, role="review", provider="codex", model="gpt-6.2-sol", effort="xhigh")
-        put(world, role="task", provider="claude", model="claude-sonnet-5-5", effort="low")
-        assert model_defaults.review_pick(conn, None, None) == ("codex", "gpt-6.2-sol", "xhigh")
         assert model_defaults.review_pick(conn, "codex", "gpt-6-luna") == ("codex", "gpt-6-luna", "high")
+        put(world, role="task", provider="claude", model="claude-sonnet-5-5", effort="low")
         assert model_defaults.review_pick(conn, "claude", None) == ("claude", config.MAIN_MODEL, "high")
+        # The user's pick on the Settings page beats what the setup names for a repository.
+        put(world, role="review", provider="codex", model="gpt-6.2-sol", effort="xhigh")
+        assert model_defaults.review_pick(conn, None, None) == ("codex", "gpt-6.2-sol", "xhigh")
+        assert model_defaults.review_pick(conn, "claude", "claude-sonnet-5-5") == ("codex", "gpt-6.2-sol", "xhigh")
+        put(world, role="review", provider=None, model=None, effort=None)
         # A review names all three, so the task default leaves it alone.
         runs, model, effort = model_defaults.review_pick(conn, "claude", None)
         review = start(world, conn, provider=runs, model=model, effort=effort)
         assert review["new_options"] == {"model": config.MAIN_MODEL, "effort": "high", "account": None}
     finally:
         conn.close()
+
+
+SEVEN = datetime(2026, 1, 8, 0, 5, tzinfo=UTC)
+
+
+def briefing_message(world: World, now: datetime) -> dict:
+    conn = db.connect(world.db_path)
+    try:
+        return store.get_message(conn, briefing.launch_once(conn, config.setup(), now))
+    finally:
+        conn.close()
+
+
+@pytest.mark.usefixtures("both")
+def test_the_briefing_takes_its_own_default_and_not_the_task_default(world: World) -> None:
+    assert world.client.put("/api/team", json={"team": "Ana: exports"}, headers=world.user()).status_code == 200
+    plain = briefing_message(world, SEVEN)
+    assert (plain["provider"], plain["new_options"]) == (None, None)
+    put(world, role="task", provider="codex", model="gpt-6.1-terra", effort="medium")
+    # It reads Linear and Slack, which the agent picked for new tasks may not reach.
+    unmoved = briefing_message(world, SEVEN.replace(day=9))
+    assert (unmoved["provider"], unmoved["new_options"]) == (None, None)
+    put(world, role="briefing", provider="claude", model="claude-sonnet-5-5", effort="low")
+    own = briefing_message(world, SEVEN.replace(day=10))
+    assert own["provider"] == "claude"
+    assert own["new_options"] == {"model": "claude-sonnet-5-5", "effort": "low"}
+
+
+@pytest.mark.usefixtures("both")
+def test_a_scheduled_prompt_takes_the_page_s_pick_then_its_own(world: World) -> None:
+    schedule_put(world, weekly(world, provider="codex", model="gpt-6.2-sol"))
+    shown = world.client.get("/api/settings", headers=world.user()).json()["models"]
+    assert shown["schedules"] == [{"name": "app-review", "title": "App review"}]
+    assert shown["picks"]["schedule:app-review"] is None
+    assert shown["automatic"]["schedule:app-review"] == "GPT-6.2 Sol"
+    status, _ = put(world, role="schedule:app-review", provider="claude", model="claude-sonnet-5-5", effort="low")
+    assert status == 200
+    [message_id] = check(world, MONDAY_RUN)
+    conn = db.connect(world.db_path)
+    try:
+        run = store.get_message(conn, message_id)
+        assert run["provider"] == "claude"
+        assert run["new_options"] == {"model": "claude-sonnet-5-5", "effort": "low", "account": None}
+        # A removed schedule leaves no pick behind for a later one of the same name.
+        schedules.remove(conn, "app-review")
+        assert "schedule:app-review" not in (db.kv_get(conn, model_defaults.KEY) or {})
+    finally:
+        conn.close()
+    status, answer = put(world, role="schedule:app-review", provider="claude", model=config.MAIN_MODEL, effort="high")
+    assert status == 400 and "no model default" in answer["detail"]
+
+
+@pytest.mark.usefixtures("both")
+def test_the_page_says_what_automatic_starts(world: World) -> None:
+    def automatic() -> dict:
+        return world.client.get("/api/settings", headers=world.user()).json()["models"]["automatic"]
+
+    assert automatic() == {role: "Opus 5.5" for role in ("task", "sweeper", "review", "briefing")}
+    put(world, role="task", provider="codex", model="gpt-6.1-terra", effort="medium")
+    shown = automatic()
+    assert (shown["task"], shown["briefing"], shown["review"]) == ("Opus 5.5", "Opus 5.5", "Opus 5.5")

@@ -7,7 +7,8 @@ one tab-separated line per limit, such as
     Gemini Models	Five Hour Limit Remaining	64%	2026-11-26T11:50:00Z
     Claude and GPT models	Weekly Limit Remaining	97%	2026-12-03T05:15:00Z
 
-Each group of models has a weekly and a five-hour limit. A Gemini session can run on either group's models
+Each group of models has a weekly and a five-hour limit. While a group's week is used up, Antigravity reports its five
+hours as `disabled` instead of a share, with a blank reset time. A Gemini session can run on either group's models
 (db.session_models), so the lane draws the week of each group with use, the first group's while none has any, and the
 hover card lists every group. The command takes several seconds and leaves a log file
 in Antigravity's folder, so Quota runs it on a thread of its own, at most every REFRESH_SECONDS and only while the
@@ -33,6 +34,8 @@ REFRESH_SECONDS = 10 * 60
 TIMEOUT_SECONDS = 60
 # The limit names Antigravity prints, as usage.WINDOWS keys.
 LIMITS = {"Weekly Limit Remaining": "seven_day", "Five Hour Limit Remaining": "five_hour"}
+# What Antigravity prints for the share of a limit it has switched off.
+DISABLED = "disabled"
 
 
 def _stamp(moment: datetime) -> str:
@@ -41,16 +44,20 @@ def _stamp(moment: datetime) -> str:
 
 def parse(text: str) -> list[dict[str, Any]]:
     """The groups in `agy -p /quota`'s output, in its order: {name, limits: {window key: {used_percentage,
-    resets_at}}}, `resets_at` in seconds or None when the window has not started yet. Raises ValueError on a line it
-    cannot read, or on none."""
+    resets_at}}}, `resets_at` in seconds or None when the window has not started yet; a limit Antigravity reports as
+    disabled is DISABLED instead. Raises ValueError on a line it cannot read, or on none."""
     groups: dict[str, dict[str, Any]] = {}
     for line in text.splitlines():
         if not line.strip():
             continue
         fields = line.split("\t")
-        if len(fields) != 4 or fields[1] not in LIMITS or not fields[2].endswith("%"):
+        if len(fields) != 4 or fields[1] not in LIMITS or not (fields[2] == DISABLED or fields[2].endswith("%")):
             raise ValueError(f"unexpected line {line.strip()[:120]!r}")
         name, limit, remaining, resets = fields
+        group = groups.setdefault(name, {"name": name, "limits": {}})
+        if remaining == DISABLED:
+            group["limits"][LIMITS[limit]] = DISABLED
+            continue
         left = float(remaining[:-1])
         # float() also reads "nan" and "inf", which no share can be.
         if not 0 <= left <= 100:
@@ -58,11 +65,18 @@ def parse(text: str) -> list[dict[str, Any]]:
         resets = resets.strip()
         # Antigravity leaves the reset time blank for an unused window whose clock has not started yet.
         resets_at = datetime.fromisoformat(resets).timestamp() if resets else None
-        group = groups.setdefault(name, {"name": name, "limits": {}})
         group["limits"][LIMITS[limit]] = {"used_percentage": 100 - left, "resets_at": resets_at}
     if not groups:
         raise ValueError("it printed no limits")
     return list(groups.values())
+
+
+def _window(key: str, reported: dict[str, Any] | str | None, now: float) -> dict[str, Any]:
+    """usage.window of a parsed limit; a disabled one has no figures and says so with `disabled`."""
+    # Antigravity's account has no last_use (config.Setup), so its weeks count to their resets.
+    if reported == DISABLED:
+        return usage.window(key, None, now, "") | {"disabled": True}
+    return usage.window(key, reported, now, "")
 
 
 class QuotaUnavailable(RuntimeError):
@@ -120,7 +134,7 @@ class Quota:
 
     def read(self, now: datetime) -> dict[str, Any]:
         """{groups, captured_at, error} at `now`: each group {name, week, five_hour}, each window in usage.window's
-        shape; `captured_at` is when the groups were read (None before the first reading) and `error` why the latest
+        shape, with `disabled` on one Antigravity switched off; `captured_at` is when the groups were read (None before the first reading) and `error` why the latest
         reading failed ("" when it worked). Starts a reading when the latest is REFRESH_SECONDS old."""
         moment = now.timestamp()
         with self._lock:
@@ -131,11 +145,10 @@ class Quota:
                 self._thread = threading.Thread(target=self._refresh, name="gemini-quota", daemon=True)
                 self._thread.start()
             groups, captured_at, error = self._groups, self._captured_at, self._error
-        # Antigravity's account has no last_use (config.Setup), so its weeks count to their resets.
         return {
             "groups": [{"name": group["name"],
-                        "week": usage.window("seven_day", group["limits"].get("seven_day"), moment, ""),
-                        "five_hour": usage.window("five_hour", group["limits"].get("five_hour"), moment, "")}
+                        "week": _window("seven_day", group["limits"].get("seven_day"), moment),
+                        "five_hour": _window("five_hour", group["limits"].get("five_hour"), moment)}
                        for group in groups],
             "captured_at": captured_at,
             "error": error,

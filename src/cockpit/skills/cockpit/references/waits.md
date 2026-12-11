@@ -37,11 +37,30 @@ Where supported, add a `check` that wakes it sooner:
 A `reached` check holds when all listed PRs reach the stage, including through a promotion or linked cherry-pick.
 It works only in repositories with branches named exactly `dev`, `staging` and `prod`. Elsewhere it never holds, so rely on `until` alone.
 Use `staging` or `prod` for these release checks. Cockpit checks every ten minutes.
-It wakes the session when time comes, the condition holds, or the check fails three consecutive times.
+A release wait wakes the session when time comes, the condition holds, or the check fails three consecutive times.
+
+For a PR review, re-review or comment you are waiting on from a bot or a person, use:
+
+```json
+{"kind":"person","who":"Alex","what":"re-review","until":"2026-01-16T15:00:00Z",
+ "check":{"kind":"pr_activity","pull":"https://github.com/example-org/app/pull/10",
+          "since":"2026-01-15T18:30:00Z","reviewer":"alex-reviewer"}}
+```
+
+Set `since` to the time through which you already checked GitHub. Use the start time of your live check when unsure,
+so activity that arrives during the check can still wake the wait. Set `until` to a later time.
+New submitted reviews, PR comments, and inline comments or replies from that GitHub login wake the session.
+Use the bot's exact GitHub login, including `[bot]` where present. Leave out `reviewer` to watch activity from anyone.
+Review dismissals and PR merges, closures and reopens wake the session regardless of reviewer.
+Draft reviews, edits to existing comments and CI updates do not wake it. A bot that only edits old comments needs the timed fallback.
+Cockpit checks every ten minutes. A review wait can wake once on activity before `until`. If GitHub is unavailable,
+the timed wake still applies.
+
 An item without a session gets a new one in its project's checkout.
 On waking, check live state and give the item its next move in that turn.
 Put the user's step or a new wait with a new `until` and appropriate check.
-Cockpit asks again every two hours while the wait remains unchanged. The sweeper repairs missing or stale conditions.
+If still waiting for review, advance `since` to the baseline you just checked. Cockpit reminds the session every
+two hours after a timed wake while the wait remains unchanged. The sweeper repairs missing or stale conditions.
 
 ## Work that repeats
 

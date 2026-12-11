@@ -19,6 +19,7 @@ A prompt is answered by its words:
 - "[[SAFE]]": the same in that shape for a command that only reads, `cockpit get | head -n 120`.
 - "[[BYPASS]]": the same in that shape for a command auto mode asks to run outside Antigravity's sandbox.
 - "[[SAFE OUTSIDE]]": the same for the command of "[[SAFE]]", asked to run outside the sandbox.
+- "[[HEREDOC OUTSIDE]]": the same for a `cockpit send` fed by a quoted heredoc; "[[GIT OUTSIDE]]": for `git status`.
 - "[[QUESTION]]": one of Antigravity's questions, a permission request whose call id starts `interaction_`; the turn
   reports the option picked. "[[TWINS]]" asks one whose two options share an id, "[[CROSSED]]" one whose option
   label is another option's id, "[[NAMESAKES]]" one whose two options share a label, and "[[LOOKALIKES]]" one
@@ -64,6 +65,9 @@ ONCE = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
         {"optionId": "always", "name": "Always", "kind": "allow_always"},
         {"optionId": "no", "name": "Reject", "kind": "reject_once"}]
 CALLS = {
+    "[[GH REVIEW]]": ({"title": "Post review", "kind": "execute",
+                       "rawInput": {"CommandLine": "gh pr review 12 -R example/repo --approve",
+                                    "BypassSandbox": True}}, ONCE),
     "[[ASK]]": ({"title": "Run make test", "kind": "execute", "rawInput": {"command": "make test"}}, ONCE),
     "[[EDIT]]": ({"title": "Edit notes.txt", "kind": "edit", "locations": [{"path": "/work/notes.txt", "line": 1}],
                   "content": [{"type": "diff", "path": "/work/notes.txt", "oldText": "draft\n", "newText": "final\n"}]},
@@ -86,6 +90,12 @@ CALLS = {
     "[[SAFE OUTSIDE]]": ({"title": "cockpit get | head -n 120", "kind": "execute", "rawInput": {
         "BypassSandbox": True, "CommandLine": "cockpit get | head -n 120", "WaitMsBeforeAsync": 5000,
         "toolSummary": "Check current cockpit items for context"}}, ONCE),
+    "[[HEREDOC OUTSIDE]]": ({"title": "cockpit send", "kind": "execute", "rawInput": {
+        "BypassSandbox": True, "CommandLine": "cockpit send --item 9 --as todo-9 <<'EOF'\nIt's `done`.\nEOF",
+        "WaitMsBeforeAsync": 5000, "toolSummary": "Report the result"}}, ONCE),
+    "[[GIT OUTSIDE]]": ({"title": "git status", "kind": "execute", "rawInput": {
+        "BypassSandbox": True, "CommandLine": "git status", "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Check the working tree"}}, ONCE),
     "[[BYPASS]]": ({"title": "rm -rf /srv/old", "kind": "execute", "rawInput": {
         "BypassSandbox": True, "CommandLine": "rm -rf /srv/old", "WaitMsBeforeAsync": 5000,
         "toolSummary": "Delete the old folder"}}, ONCE),

@@ -429,7 +429,7 @@ def prefixed(author: str, text: str) -> str:
     return f"Message from agent {author.removeprefix('agent:')} via Cockpit (another agent, not {user_name()}):\n\n{text}"
 
 
-def _delivered(text: str, sent: str) -> bool:
+def prompt_contains(text: str, sent: str) -> bool:
     """Whether a prompt holds `sent` as one whole message: at the prompt's start or after the previous message of
     a batch (delivery.compose_batch), and followed by nothing, by the next message, or by what delivery adds after
     the words (compose's context, reply and images lines, a stop's notice). A longer message that begins with the
@@ -448,7 +448,7 @@ def _delivered(text: str, sent: str) -> bool:
 
 
 def received(session_id: str, sent: str, since: str) -> str | None:
-    """When the session got a prompt holding the message `sent` (as `prefixed` writes it, `_delivered`) at or after
+    """When the session got a prompt holding the message `sent` (as `prefixed` writes it) at or after
     `since`, an ISO UTC time to the second, by its transcript; None when its last INSTRUCTION_SEARCH_BYTES show
     none. A delivery Cockpit could not confirm (SPEC MSG-5) is settled by this. The search widens like
     `last_instruction`'s and ends at the first prompt older than `since`."""
@@ -461,7 +461,7 @@ def received(session_id: str, sent: str, since: str) -> str | None:
             text, at, _peer = prompt
             if at < since:
                 return None
-            if _delivered(text, sent):
+            if prompt_contains(text, sent):
                 return at
         if size >= INSTRUCTION_SEARCH_BYTES:
             return None

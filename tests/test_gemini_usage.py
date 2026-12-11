@@ -73,6 +73,23 @@ def test_blank_reset_times_parse_as_unstarted_windows() -> None:
     }
 
 
+def test_a_limit_antigravity_disables_does_not_fail_the_reading() -> None:
+    # What `agy -p /quota` 1.5.28 prints once a group's week is used up.
+    raw = (
+        "Gemini Models\tWeekly Limit Remaining\t0%\t2026-12-02T19:40:00Z\n"
+        "Gemini Models\tFive Hour Limit Remaining\tdisabled\t\n"
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t\n"
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n"
+    )
+    reading = settled(gemini_usage.Quota(lambda: raw), NOW)
+    assert reading["error"] == ""
+    gemini, other = reading["groups"]
+    assert gemini["week"]["used"] == 100
+    assert gemini["five_hour"]["disabled"] is True and gemini["five_hour"]["used"] is None
+    assert "disabled" not in gemini["week"]
+    assert other["five_hour"]["used"] == 0 and "disabled" not in other["five_hour"]
+
+
 def test_a_reading_gives_each_groups_week_and_five_hours() -> None:
     reading = settled(gemini_usage.Quota(lambda: QUOTA), NOW)
     gemini, other = reading["groups"]
