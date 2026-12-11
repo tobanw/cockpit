@@ -3734,7 +3734,6 @@ body.offline-locked > :not(#offline-lock) { display: none !important; }
 .suggestion { margin: 0 0 14px; padding: 8px 14px 10px; max-width: var(--measure); border-left: 3px solid var(--working-bg); }
 .suggestion-words { margin: 0 0 8px; overflow-wrap: anywhere; }
 .suggestion-keys { display: flex; flex-wrap: wrap; gap: 8px; }
-.suggestion > .detail { margin-top: 6px; }
 .fresh-context { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); font-size: var(--fs-meta); }
 .detail .detail { margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--line); }
 .details > .field-line { margin: 10px 0 2px; }
@@ -3744,7 +3743,15 @@ body.offline-locked > :not(#offline-lock) { display: none !important; }
 .draft-field { margin-top: 16px; }
 .draft-field > .draft { margin-top: 4px; }
 .core-links > .field-label, .links > .field-label { margin-right: 2px; }
-.next-card .live-chat-key, .live-chat-key { display: flex; width: fit-content; margin: 0 0 4px -6px; }
+.reply-tools { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; min-width: 0; }
+.reply-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reply-keys > .button { gap: 6px; }
+:root .reply-keys > .button.accent { font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.suggest-session { min-width: 0; font-size: var(--fs-meta); }
+.suggest-session .suggestion-words { margin: 0; }
+.reply-tools .suggest-session > .detail { margin: 0; border: 0; }
+/* The box holds at the screen's bottom, so a long brief scrolls inside it. */
+.suggest-session .fresh-context { max-height: 30vh; overflow-y: auto; }
 .pending-chats { margin: 8px 0 0; color: var(--text-2); font-size: var(--fs-meta); }
 
 /* Live chat (NEXT-75): a panel at the right, beside the card; the page gives it the room, a phone gives it the screen. */

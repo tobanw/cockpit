@@ -177,5 +177,5 @@ def fresh_context(step: dict[str, Any], message: dict[str, Any] | None) -> str:
         words = message["text"]
         if len(words) > BRIEF_QUOTE_CHARS:
             words = words[:BRIEF_QUOTE_CHARS - 1] + "…"
-        lines += ["", f"{user_name()} last wrote:", store.defused(words)]
+        lines += ["", f"{user_name()} wrote earlier:", store.defused(words)]
     return "\n".join(lines)

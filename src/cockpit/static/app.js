@@ -1378,7 +1378,8 @@ function backKey(step, takenMark) {
 function tookBack(step, answer, following, takenMark) {
   if (!answer) return;
   const key = backKey(step, takenMark);
-  const words = [answer.unsent, following].filter(Boolean).join("\n\n");
+  const unsent = takenMark && takenMark.added ? (answer.unsent || "").replace(takenMark.added, "").trim() : answer.unsent;
+  const words = [unsent, following].filter(Boolean).join("\n\n");
   // The message was not sent, so the box writes where it was going, also when only page comments went with it;
   // a box the user set to another To while Take back was on its way keeps it, and the words stay in the notice.
   const elsewhere = Boolean(answer.unsent_to) && !restoreTarget(key, unsentTarget(answer.unsent_to));
@@ -5446,6 +5447,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     turnHint,
     capacityHint,
     h("div", { class: "composer-foot" }, turning, h("div", { class: "send-split" }, sendButton, ways)),
+    ...(handOff && step ? [replyTools(step)].filter(Boolean) : []),
     picker);
   box.refreshTurn = explain;
   // Nothing shows under the box about a message sent from it: Messages and the handed row say how it is doing, and the
@@ -5710,25 +5712,36 @@ function readFolds(key, step, body) {
   return h("div", { class: "details read-folds" }, folds);
 }
 
-// A rename or a fresh session the card suggests, each one press (NEXT-74).
-function suggestionBands(step, item) {
-  const suggest = step.suggest || {};
-  const band = (kind, label, words, keys, more) => h("section", { class: `suggestion suggest-${kind}`, "aria-label": label },
-    h("p", { class: "suggestion-words" }, fieldLabel(label), " ", words),
-    h("div", { class: "suggestion-keys" }, keys),
-    more);
+// A rename the card suggests, one press (NEXT-74).
+function renameBand(step, item) {
+  const title = (step.suggest || {}).title;
+  if (!title || !item || title === item.title) return null;
   const key = (words, cls, onclick) => h("button", { class: `button small ${cls}`, type: "button", onclick }, words);
-  return [
-    suggest.title && item && suggest.title !== item.title && band("title", "Rename task:", `“${suggest.title}”`, [
-      key("Rename", "", () => patchItem(item, { title: suggest.title }, null)),
-      key("Keep the name", "ghost", () => dismissSuggestion(step, "title")),
-    ]),
-    suggest.session && band("session", "Fresh session:", suggest.session.reason, [
-      key("Start fresh session", "", (event) => startFresh(step, suggest.session.context, event.currentTarget)),
-      key("Not now", "ghost", () => dismissSuggestion(step, "session")),
-    ], disclosure(`step:${step.id}:fresh-context`, "detail", "What the new session starts with",
-      h("p", { class: "fresh-context", text: suggest.session.context || step.fresh_context }), false)),
-  ].filter(Boolean);
+  return h("section", { class: "suggestion suggest-title", "aria-label": "Rename task:" },
+    h("p", { class: "suggestion-words" }, fieldLabel("Rename task:"), " ", `“${title}”`),
+    h("div", { class: "suggestion-keys" },
+      key("Rename", "", () => patchItem(item, { title }, null)),
+      key("Keep the name", "ghost", () => dismissSuggestion(step, "title"))));
+}
+
+// On a card's reply box, which holds at the screen's bottom: Live chat (NEXT-75), and Fresh session with its reason
+// when the card suggests one (NEXT-74).
+function replyTools(step) {
+  const fresh = (step.suggest || {}).session;
+  const chat = chattable(step);
+  if (!chat && !fresh) return null;
+  const key = (iconName, words, cls, title, onclick) => h("button", { class: `button small accent ${cls}`, type: "button", title, onclick },
+    icon(iconName), h("span", { class: "label", text: words }));
+  return h("div", { class: "reply-tools" },
+    fresh && h("div", { class: "suggest-session" },
+      h("p", { class: "suggestion-words" }, fieldLabel("Fresh session:"), " ", fresh.reason),
+      disclosure(`step:${step.id}:fresh-context`, "detail", "What it starts with",
+        h("p", { class: "fresh-context", text: fresh.context || step.fresh_context }), false)),
+    h("div", { class: "reply-keys" },
+      chat && key("chat", "Live chat", "live-chat-key", "Quick questions in a side panel; the card stays with you", () => openLiveChat(step)),
+      fresh && key("fork", "Fresh session", "fresh-session-key", "A new session takes the card, with what you typed",
+        (event) => startFresh(step, fresh.context, event.currentTarget)),
+      fresh && h("button", { class: "button small ghost", type: "button", onclick: () => dismissSuggestion(step, "session") }, "Not now")));
 }
 
 function dismissSuggestion(step, kind) {
@@ -5740,13 +5753,35 @@ function dismissSuggestion(step, kind) {
 }
 
 // Hands the step to a new session that starts from a short brief instead of the long conversation (NEXT-74).
-// `context`: the agent's own brief, or null for the one Cockpit writes from the card.
+// `context`: the agent's own brief, or null for the one Cockpit writes from the card. What the card's reply box
+// holds goes too, ahead of the brief, so the new session and "You asked" lead with the user's words.
 function startFresh(step, context, pressed) {
   const item = ui.state.items.find((each) => each.id === step.item_id);
-  const provider = (step.target && step.target.provider) || ui.state.default_provider || "claude";
-  const where = { new_cwd: defaultCheckout(item ? item.project : null, ui.state) || null, provider };
-  const words = context ? `${step.fresh_context}\n\nFrom the earlier session:\n${context}` : step.fresh_context;
-  return handOffStep(step, words, where, [], "a new session", flightStart(step, pressed), null, null);
+  const key = `msg:step:${step.id}`;
+  const sent = ui.drafts.get(key) || "";
+  const typed = sent.trim();
+  const choice = ui.choices.get(key) || null;
+  const picks = ui.starts.get(key) || null;
+  // A model or effort picked beside Send for the next turn goes to the new session too.
+  const { session_id: pickedFor, ...picked } = picks || {};
+  const own = step.target && pickedFor === step.target.session_id
+    ? Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== null)) : {};
+  const provider = own.provider || (step.target && step.target.provider) || ui.state.default_provider || "claude";
+  const where = { new_cwd: defaultCheckout(item ? item.project : null, ui.state) || null, ...own, provider };
+  const brief = context ? `${step.fresh_context}\n\nFrom the earlier session:\n${context}` : step.fresh_context;
+  const added = typed ? `\n\n---\n\n${brief}` : brief;
+  const fromRect = flightStart(step, pressed);
+  takeDraft(key);
+  const images = takeStaged(key);
+  const handing = handOffStep(step, typed ? `${typed}${added}` : added, where, images, "a new session", fromRect,
+    typed ? { key, text: sent, choice, picks } : null, () => {
+      restoreStaged(key, images);
+      return !typed || putBack(key, sent, choice, picks);
+    });
+  // Take back returns the user's words to the reply box without the brief Cockpit added (`tookBack`).
+  ui.sent.get(step.id).added = added;
+  saveSent();
+  return handing;
 }
 
 // The user's own new title for the task, from the card's menu (NEXT-74).
@@ -6059,10 +6094,8 @@ function stepBody(step, state, group) {
     snoozeUnreadNote(step, state),
     brief,
     unread("body") && shownBody,
-    // A suggested rename or fresh session (NEXT-74) follows the briefing, so the bottom line stays first.
-    live && suggestionBands(step, full),
-    live && chattable(step) && h("button", { class: "button small ghost live-chat-key", type: "button", onclick: () => openLiveChat(step) },
-      icon("chat"), h("span", { class: "label", text: "Live chat" })),
+    // A suggested rename (NEXT-74) follows the briefing, so the bottom line stays first.
+    live && renameBand(step, full),
     strip,
     detailList(key, step.details, step, otherImages, returned && returned.details),
     draft && h("div", { class: "draft-field" }, h("p", { class: "field-line" }, fieldLabel("Draft:")), draft),
