@@ -3712,3 +3712,63 @@ details.menu[open] > .start-button > .icon-chevron { transform: rotate(180deg); 
 @media (max-width: 640px) { .offline-note summary, .offline-refusal .button { min-height: 44px; } }
 body.offline-locked > :not(#offline-lock) { display: none !important; }
 #offline-lock { max-width: var(--measure); margin: 20vh auto; padding: 24px; }
+
+/* The briefing card (SPEC NEXT-71 to NEXT-75): every field names its purpose in bold, the bottom line leads, and what
+   the user already read folds away. */
+.field-label { color: var(--text); font-weight: 700; }
+.field-line { margin: 0 0 4px; }
+.ask .field-label { margin-right: 2px; }
+.brief { margin: 0 0 16px; max-width: var(--measure); }
+.next-card .brief .prose, .brief .prose { font-size: var(--fs-read); line-height: 24px; }
+.next-card .brief .prose p, .brief .prose p, .brief .prose ul, .brief .prose ol { margin: 0 0 4px; }
+.brief-field + .brief-field { margin-top: 10px; }
+.brief-recommendation { margin-left: -12px; padding: 6px 0 6px 9px; border-left: 3px solid var(--accent); }
+.new-tag { display: inline-block; padding: 0 6px; border-radius: var(--radius-sm); background: var(--working-bg); color: var(--working); font-size: var(--fs-meta); font-weight: 600; line-height: 18px; vertical-align: 1px; }
+.where-left { margin: 0 0 16px; padding: 12px 14px; max-width: var(--measure); border-radius: var(--radius); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.where-title { margin: 0 0 8px; font-size: var(--fs-meta); font-weight: 700; color: var(--text-3); letter-spacing: .04em; text-transform: uppercase; }
+.where-row { margin: 0; line-height: 22px; overflow-wrap: anywhere; }
+.where-row + .where-row { margin-top: 8px; }
+.where-row > .fold-said { margin: 2px 0 0; }
+.where-row .prose > :last-child, .where-none { margin: 0; }
+.where-none { color: var(--text-3); }
+.suggestion { margin: 0 0 14px; padding: 8px 14px 10px; max-width: var(--measure); border-left: 3px solid var(--working-bg); }
+.suggestion-words { margin: 0 0 8px; overflow-wrap: anywhere; }
+.suggestion-keys { display: flex; flex-wrap: wrap; gap: 8px; }
+.suggestion > .detail { margin-top: 6px; }
+.fresh-context { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); font-size: var(--fs-meta); }
+.detail .detail { margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--line); }
+.details > .field-line { margin: 10px 0 2px; }
+.read-folds { color: var(--text-2); }
+.read-folds .field-label { color: var(--text-2); }
+.previous-ask { margin: 0 0 8px; }
+.draft-field { margin-top: 16px; }
+.draft-field > .draft { margin-top: 4px; }
+.core-links > .field-label, .links > .field-label { margin-right: 2px; }
+.next-card .live-chat-key, .live-chat-key { display: flex; width: fit-content; margin: 0 0 4px -6px; }
+.pending-chats { margin: 8px 0 0; color: var(--text-2); font-size: var(--fs-meta); }
+
+/* Live chat (NEXT-75): a panel at the right, beside the card; the page gives it the room, a phone gives it the screen. */
+:root { --chat-width: clamp(320px, var(--chat-set, 400px), max(320px, 60vw)); }
+.live-chat { position: fixed; inset: 0 0 0 auto; z-index: 60; display: flex; flex-direction: column; width: var(--chat-width); padding: 14px 16px; background: var(--surface); box-shadow: -1px 0 0 0 var(--line), -12px 0 32px -16px rgb(0 0 0 / .3); }
+html.chat-open body { padding-right: var(--chat-width); }
+.chat-grip { position: absolute; inset: 0 auto 0 -4px; width: 8px; cursor: col-resize; touch-action: none; }
+.chat-grip:hover, .chat-grip:focus-visible { background: var(--line); }
+.chat-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.chat-head h2 { margin: 0; font-size: var(--fs-read); }
+.chat-about { margin: 2px 0 0; color: var(--text-3); font-size: var(--fs-meta); }
+.chat-thread { flex: 1; min-height: 0; margin: 12px 0; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.chat-turn + .chat-turn { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.chat-question { margin: 0 0 6px; white-space: pre-line; }
+.chat-answer .prose { margin-top: 2px; }
+.chat-waiting { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--working); }
+.chat-sent, .chat-empty, .chat-note { color: var(--text-3); font-size: var(--fs-meta); }
+.chat-sent { margin: 4px 0 0; }
+.chat-note { margin: 0 0 6px; }
+.chat-form { display: flex; align-items: flex-end; gap: 8px; }
+.chat-form textarea { flex: 1; min-width: 0; resize: vertical; }
+@media (max-width: 820px) {
+  .live-chat { width: 100%; box-shadow: none; }
+  html.chat-open body { padding-right: 0; }
+  html.chat-open { overflow: hidden; }
+  .chat-grip { display: none; }
+}
