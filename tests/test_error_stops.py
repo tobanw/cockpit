@@ -236,7 +236,7 @@ def test_resends_that_fail_go_on_one_high_priority_item_until_the_user_closes_it
     assert (item["title"], item["priority"]) == (error_stops.ITEM_TITLE, "high")
     [step] = query(world, f"SELECT * FROM steps s WHERE s.item_id = ? AND {store.OPEN}", item_id)
     assert (step["need"], step["ask"]) == ("look", "1 session still stopped on API errors; look?")
-    assert step["details"][0] == {"title": "The errors", "body": f'- "{OLD_CLIENT}"'}
+    assert step["details"][0] == {"title": "The errors", "body": f'- "{OLD_CLIENT}"', "children": []}
     sessions_detail = step["details"][1]["body"]
     assert sessions_detail == (
         f"- session 1111 ({SESSION_A}), on no task: stopped at {stopped:%H:%M} UTC; Cockpit resent its last message;"

@@ -275,6 +275,23 @@ active work, drafts and timers affect whether a step may move. Item fields set b
 the user survive agent upserts, and closed work requires an explicit user action
 to reopen it.
 
+### The briefing card (`cards.py`, SPEC NEXT-71 to NEXT-75)
+
+A step may hold a `brief` (`what`, `recommendation`, `why`, `since_last`), and its
+`details` nest up to three deep. `cards.enrich` adds three derived fields to each
+open step in the state, so nothing about a returned card is stored twice:
+
+- `returned`, when an agent's version of the step is newer than the one the user's
+  last message was written on (`messages.step_version`). It names the unchanged
+  fields and sections, which the page folds, and holds the previous card.
+- `suggest`, a new task title or a fresh session. The agent proposes either; Cockpit
+  also proposes a fresh session for a long conversation. Dismissals are kept per
+  title and per session in `steps.dismissed_suggestions`.
+- `fresh_context`, the opening words a new session gets from the card.
+
+`cockpit get` leaves all three out. A fresh session is an ordinary hand-off with
+`new_cwd`.
+
 ### Messages, permissions, sessions
 
 Messages record sender, target, provider, delivery state and outcome.
@@ -431,6 +448,12 @@ sign-in and an available provider.
 A side question can use a copy of the session's context while the original work
 continues. Its answer returns to the same item. A fork creates a separate item for
 work that should have its own conversation.
+
+Live chat (`mode: "live"` on the same route and table) shows beside the card and
+sends nothing by itself: its exchanges reach the session with the user's next
+message on the card. A Claude session is asked through its copy. Another provider
+cannot be copied, so a fresh read-only Claude reads the card, the item, the user's
+last messages and the earlier exchanges (`sidechat.reader_prompt`).
 
 ### Failures
 

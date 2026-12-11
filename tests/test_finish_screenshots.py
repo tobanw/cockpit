@@ -52,7 +52,8 @@ def test_a_placed_screenshot_or_a_linked_page_needs_no_hint(world: World) -> Non
 
 def test_other_steps_get_no_hint(world: World) -> None:
     _item(world)
-    assert _put(world, need="decide:invites", ask="invites work; allow guests too?", body="Guests are off today.")["hint"] is None
+    assert _put(world, need="decide:invites", ask="invites work; allow guests too?", body="Guests are off today.",
+                brief={"what": "Guests are off."})["hint"] is None
 
 
 def test_the_cli_prints_the_hint_beside_the_put_result(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

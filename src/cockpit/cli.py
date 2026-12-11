@@ -162,8 +162,20 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   body        Markdown, at most 80 words and 900 characters, aim for 40 to 60 words: what the user needs to act. Link URLs do not count, but the source
               with them stays under 20,000 characters.
               Commit hashes and session ids go in details, not in ask, why or body.
-  details     [{"title": "...", "body": "<Markdown>"}], shown collapsed. At most 3, each body at most
-              2,500 characters, counted like the body.
+  brief       {"what": "<the problem>", "recommendation": "<your pick, and what the user decides>",
+              "why": "<why that over the alternatives>", "since_last": "<what changed since their last
+              message>"}: the card's bottom line, each field shown under its own bold label. Markdown, at most
+              200 words in all; what and recommendation at most 500 characters, why 600, since_last 500. Give
+              what, recommendation and why on every card; give since_last each time you hand a card back. A put
+              replaces the whole brief. null clears it.
+  details     [{"title": "...", "body": "<Markdown>", "children": [...]}], shown collapsed, a section opening
+              onto deeper ones. At most 8 at the top, 24 in all and 3 levels deep, each body at most 8,000
+              characters, counted like the body. A section needs a body or children.
+  suggested_title    {"title": "..."}: a better name for the task, when its subject moved. The card offers
+              Rename. At most 5 words or 40 characters. null clears it.
+  suggested_session  {"reason": "<one line>", "context": "<what a new session needs to know>"}: when your
+              session is long or has wandered. The card offers a fresh session that starts from your context,
+              so make it self-contained. null clears it.
   draft       Markdown text $user posts under their own name. Only the draft opens with the agent
               attribution line; Cockpit refuses card text that opens with it.
   core_links  [{"label": "app#10", "url": "https://..."}, ...]: up to 3 links the step is about, such as the
@@ -295,9 +307,18 @@ def _ago(iso: str | None, now: datetime) -> str:
 def lean(state: dict[str, Any]) -> dict[str, Any]:
     """The state without what only the page needs: rendered HTML, each step's copy of its item, session prompts."""
 
+    def details(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {"title": detail["title"], "body": detail.get("body", "")}
+            | ({"children": details(detail["children"])} if detail.get("children") else {})
+            for detail in entries
+        ]
+
     def step(entry: dict[str, Any]) -> dict[str, Any]:
-        kept = {key: value for key, value in entry.items() if key != "item" and not key.endswith("_html")}
-        kept["details"] = [{"title": detail["title"], "body": detail["body"]} for detail in entry["details"]]
+        # What the page works out for its own cards (cards.py) stays with the page.
+        page_only = {"item", "returned", "suggest", "fresh_context"}
+        kept = {key: value for key, value in entry.items() if key not in page_only and not key.endswith("_html")}
+        kept["details"] = details(entry["details"])
         # The command as put, so an agent can send it back unchanged (its explanation's HTML is the page's).
         if entry["command"]:
             kept["command"] = {key: value for key, value in entry["command"].items() if not key.endswith("_html")}

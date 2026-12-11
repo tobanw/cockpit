@@ -49,9 +49,9 @@ from cockpit.config import Account, user_name
 log = logging.getLogger(__name__)
 
 VERSION_FIELDS = (
-    "ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes", "reply_hint", "core_links",
+    "ask", "why", "brief", "body", "details", "draft", "answers", "command", "permission", "closes", "reply_hint", "core_links",
 )
-VERSION_JSON = ("details", "answers", "command", "permission", "closes", "core_links")
+VERSION_JSON = ("brief", "details", "answers", "command", "permission", "closes", "core_links")
 # An agent's text up to this long shows whole; a longer one gets a summary.
 SHORT_CHARS = 140
 # A to-do started from the sweeper's ideas opens with this (SPEC NEXT-45). The words after it are the sweeper's, so the
@@ -313,8 +313,20 @@ def goals_label(line: str) -> str:
     return fitting
 
 
+def _brief_parts(brief: Any) -> list[str]:
+    if isinstance(brief, str):
+        try:
+            brief = json.loads(brief)
+        except ValueError:
+            return [brief] if brief.strip() else []
+    if not isinstance(brief, dict):
+        return []
+    labels = (("since_last", "Since last turn"), ("what", "What"), ("recommendation", "Recommendation"), ("why", "Why"))
+    return [f"{label}: {brief[key]}" for key, label in labels if isinstance(brief.get(key), str) and brief[key].strip()]
+
+
 def _version_text(version: dict[str, Any]) -> str:
-    parts = [version["ask"], version["why"], version["body"]]
+    parts = [version["ask"], version["why"], *_brief_parts(version.get("brief")), version["body"]]
     return "\n\n".join(part for part in parts if part)
 
 
@@ -791,11 +803,12 @@ def story_text(
         lines.append(f"\n{_moment(entry['at'])}: {name}{on}: {_clip(entry['you']['text'])}")
         answer = entry["answer"]
         if answer["kind"] == "step":
-            version = conn.execute(
-                "SELECT ask, why, body FROM step_versions WHERE step_id = ? AND at = ? ORDER BY id DESC LIMIT 1",
+            version = db.row(conn.execute(
+                "SELECT ask, why, brief, body FROM step_versions WHERE step_id = ? AND at = ? ORDER BY id DESC LIMIT 1",
                 (answer["step_id"], answer["at"]),
-            ).fetchone()
-            lines.append(f"{_moment(answer['at'])}: The agent put up the step: {_clip(_version_text(dict(version)))}")
+            ).fetchone())
+            assert version is not None
+            lines.append(f"{_moment(answer['at'])}: The agent put up the step: {_clip(_version_text(version))}")
         elif answer["kind"] == "closed":
             lines.append(f"{_moment(answer['at'])}: The agent closed the step: {answer['text']}")
         elif answer["kind"] == "reply":

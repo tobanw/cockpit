@@ -101,11 +101,35 @@ The user may be away for hours. For a limit of a few minutes, prefer a step with
 its answer, such as "I am here, make the link", has you make the link the moment the user presses it.
 Renew a passed time once at most while the user has not answered, then change to that kind of step.
 
+## The briefing
+
+A card reads like an intelligence briefing: the bottom line first, then more for whoever wants it.
+Put it in `brief`. The page shows each field under its own bold label, after the ask:
+
+| Field | What goes in it |
+| --- | --- |
+| `what` | The problem, as a person meets it. One or two sentences. |
+| `recommendation` | What you suggest, and what is the user's to decide. |
+| `why` | Why that, over the alternatives. |
+| `since_last` | On a step you hand back: what you did and found since the user's message. |
+
+`what`, `recommendation` and `why` hold 500, 500 and 600 characters at most; the whole brief holds 200 words.
+Aim for far less: one or two sentences a field. Give every new decision, review and result card a brief.
+A finish step needs none. Cockpit's reply to a new step without one says so.
+
+With a brief, the body holds only what fits none of the fields, such as a short table or the actions the user takes
+by hand. The page labels it "Notes:". It is usually empty. Do not repeat the brief in it or in the ask.
+
+**A card that comes back** opens on "Where we left off": the item's summary, the user's last message and
+`since_last`. Cockpit folds every field and section the user already read, and marks what changed.
+So each time you hand a step back, send a new `since_last` that answers their message, and keep the item
+summary current. Rewrite only the fields your work changed: leave the others word for word, and they stay folded.
+
 ## The body
 
-The user reads the title and the ask, and often stops there. Each added sentence makes them less likely to read the body at all.
-So the body holds only what the user needs to act, and the collapsed sections hold the rest.
-The body is short enough that the user reads every word of it, every time.
+The user reads the title and the ask, and often stops there. Each added sentence makes them less likely to read the rest.
+So the brief and the body hold only what the user needs to act, and the collapsed sections hold the rest.
+Both are short enough that the user reads every word, every time.
 
 **Card limits.** The server refuses a body over 80 words or over 900 visible characters.
 When a card is over either limit, move whole sentences into a collapsed `details` section until the body fits.
@@ -152,16 +176,16 @@ Recommend the simplest outcome that improves what people get today. Put minor re
 
 ### Review cards
 
-A step on a `review:` need asks the user to review someone else's PR. It reads as an executive briefing:
-the user should be able to decide from its top half in under a minute.
+A step on a `review:` need asks the user to review someone else's PR.
+The user should be able to decide from its top half in under a minute.
 
 1. **Status line.** The `why` says where the review stands and why, such as "Needs human review: it is a hotfix.".
    For the review sweep, Cockpit writes it; elsewhere, write it in that form.
 2. **PR and ticket.** `core_links` holds the PR, labelled the way people say it, such as `app#10`, and the ticket it implements, labelled with its key, such as `ENG-123`.
    The card shows them as chips right under the status line. Leave both out of the body.
-3. **What it does.** The body opens with "**What it does:**": the problem the PR solves and how it solves it, in one or two plain sentences.
-4. **Recommendation.** Then "**Recommendation:**": approve, request changes or a question for the user, and the one fact that decides it.
-   When the call is close, add one sentence naming the alternative and what it changes.
+3. **What.** `brief.what`: the problem the PR solves and how it solves it, in one or two plain sentences.
+4. **Recommendation.** `brief.recommendation`: approve, request changes or a question for the user.
+   `brief.why`: the one fact that decides it. When the call is close, add one sentence naming the alternative and what it changes.
 
 Offer the choices as `answers`, the recommendation first, each naming what the session does when pressed:
 "Request changes as drafted", "Approve instead", "Ask the author about the retry limit". None of them closes.
@@ -207,10 +231,34 @@ A separate concern goes on its own item, as "One task, one card" in the parent s
 
 ### Collapsed sections
 
-The collapsed sections carry the context the body leaves out, so they are usually longer than the body.
+The collapsed sections carry the context the card leaves out, so they are usually longer than it.
 Each one opens by saying what it covers, so it can be read alone. Give each a plain title.
 When the user needs background to decide, the first one is "The situation from scratch".
 The `writing-style` skill says what goes in it.
+
+Order them from medium depth to deep: the user opens one level to understand, and another only to check.
+A section may hold `children`, its own sections, so the evidence sits one fold below the explanation it backs:
+
+```json
+{"title": "How export works today", "body": "It reads open tasks only.",
+ "children": [{"title": "The filter that drops them", "body": "..."}]}
+```
+
+A card holds 8 top sections and 24 in all, nested 3 deep, each body 8,000 characters at most.
+
+### A task that has drifted
+
+Two fields offer the user a one-press tidy-up. Send them only when they would help:
+
+| Field | When | Value |
+| --- | --- | --- |
+| `suggested_title` | The task is no longer about what its title says. | `{"title": "Reminder time zones"}`, within the title limits. |
+| `suggested_session` | The session is long or full of tangents, and a new one would do better. | `{"reason": "...", "context": "..."}` |
+
+`context` is all the new session gets beyond the card, so write it for a reader who saw none of this one:
+the goal, what is settled, where the work is and what comes next.
+Cockpit offers a fresh session on its own for a very long conversation.
+The user may keep the name or decline; do not offer the same thing again.
 
 ### Example
 
@@ -220,34 +268,32 @@ The user asks whether a sign-up form bug affected the page, saved records or bot
 > **ask:** form saves names correctly; merge the fix?
 > **reply_hint:** Say whether the older saved names need repair too
 >
-> The fix saves **given and family names** in their right places; **CI and code review** pass.
->
-> **Was the form shown wrong?** No, only the saved records were swapped.
->
-> **Does this repair older records?** No, that has its own linked task.
->
-> Say yes and I **merge**, then check a new sign-up after deployment.
+> **brief.what:** Sign-ups saved **given and family names** swapped; the form itself looked right.
+> **brief.recommendation:** **Merge the fix.** Say yes and I merge, then check a new sign-up.
+> **brief.why:** **CI and code review** pass. Older records have their own linked task.
 >
 > **answers:** "Merge it"
 >
-> **details:** "The situation from scratch" (how the form saves names, which records are affected, how the fix was tested)
+> **details:** "The situation from scratch" (how the form saves names, which records are affected), with
+> "How I tested the fix" as its child.
 
-The body is 45 words: the result, one sentence per question, and what the press does. Bold marks each sentence's keyword, and each question is a bold heading. It needs no separate `why`.
+The brief is about 40 words, the body is empty, and the card needs no `why` field.
 
 ### Fields
 
 `cockpit step put --help` lists every field and its limit. These rules decide what goes in them:
 
 - `ask`: aim for 70 characters. A lowercase short line: rough outcome, semicolon, next decision. Use familiar names and keep links in the body.
-- `why`: usually empty. The ask and opening sentence explain why the step is here.
+- `why`: usually empty. It says why the step is here now, which differs from `brief.why`, the case for the recommendation.
+- `brief`: the briefing, as [The briefing](#the-briefing) describes.
 - `reply_hint`: describe the expected kind of answer. Supply it whenever typed words are expected.
-- `details`: the situation, numbers, limits and reviewer evidence, as [Collapsed sections](#collapsed-sections) describes.
+- `details`: the situation, numbers, limits and reviewer evidence, nested by depth, as [Collapsed sections](#collapsed-sections) describes.
 - `draft`: the exact text to post. Prepare it while writing, and keep it understandable to the user.
 - `core_links`: the links the step is about, such as the PR to merge or the page to read. The task's other links sit behind "Other".
 
 Visible character limits count link labels. URLs, `**` bold markers, backticks and quoted `>` lines do not count; single `*`, `_` and `__` markers do.
 [Card limits](#the-body) says how quoted lines count toward the body's 80 words. `reply_hint` is plain text: its limit counts every character.
-Raw source caps still apply: 300 characters for ask and why; 20,000 for body, draft and each details body.
+Raw source caps still apply: 300 characters for ask and why; 20,000 for body and draft; 8,000 for each details body.
 
 Text in `draft`, which the user posts under their own name, opens with the agent attribution line. Use the actual agent's name:
 
@@ -286,15 +332,15 @@ It checks both the wording and whether the user can act. Run it before the first
 and before changing what a step asks or explains, including rewrites after confusion.
 A stale number or state update needs no new reader.
 
-Write a brief file with a file tool: the reader brief below, then the title, ask, `why`, body, answers, reply hint,
-every details section and each of the `core_links` with its label and URL.
+Write a reader file with a file tool: the reader brief below, then the title, ask, `why`, the `brief` fields, body,
+answers, reply hint, every details section and each of the `core_links` with its label and URL.
 Then run this one command, which reads the brief on stdin and writes the reader's answer to a file:
 
 ```bash
-codex exec --skip-git-repo-check --sandbox read-only -o READER.md - < BRIEF.md
+codex exec --skip-git-repo-check --sandbox read-only -o READER.md - < CARD.md
 ```
 
-When `codex` is missing, run `claude -p --tools "" < BRIEF.md > READER.md` instead. Read `READER.md` with a file tool.
+When `codex` is missing, run `claude -p --tools "" < CARD.md > READER.md` instead. Read `READER.md` with a file tool.
 
 > You are the user. You know the product as its users see it and the team's daily work terms.
 > You know nothing of the code, the scripts or this piece of work, and you last looked at it a week ago.
@@ -309,7 +355,7 @@ When `codex` is missing, run `claude -p --tools "" < BRIEF.md > READER.md` inste
 > Then quote the sentences to fix, or answer "none":
 > 8. Each sentence you read twice or could not picture as something a person sees or does. Name the cause: undefined term, number without a comparison, internal mechanism or too many facts. Rewrite it so you can picture it, keeping every fact.
 > 9. Sentences that repeat another or can go without changing your answer. Mark each "cut".
-> 10. Body sentences you could act without, which could move to a collapsed section. Mark each "move".
+> 10. Brief or body sentences you could act without, which could move to a collapsed section. Mark each "move".
 
 For an answer to a handed message, also supply "Your message" and "The step you wrote it on", saved before rewriting, and add:
 

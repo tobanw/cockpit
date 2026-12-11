@@ -68,6 +68,7 @@ function part(from, to) {
       function warmHistory(id) { histories.push(id); }
       ${part("function h(", "// Icons: icons.js")}
       ${part("function figureAddress(", "function fitFigure(")}
+      ${part("function detailHtml(", "function detailNodes(")}
       ${part("function figureImages(", "// The item images a step's card")}
       ${part("const WARM_STEPS =", "// Server Markdown in a block.")}
     ` });
