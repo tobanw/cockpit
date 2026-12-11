@@ -2815,7 +2815,8 @@ function noticeSideAnswers(state) {
   const was = ui.sideAsking;
   ui.sideAsking = new Set(chats.filter((chat) => chat.state === "asking").map((chat) => chat.id));
   if (!was) return;
-  const done = chats.filter((chat) => was.has(chat.id) && chat.state !== "asking");
+  const done = chats.filter((chat) => was.has(chat.id) && chat.state !== "asking"
+    && !(chat.mode === "live" && liveChat.stepId === chat.step_id));
   if (!done.length) return;
   if (done.length > 1) {
     const failed = done.filter((chat) => chat.state === "failed").length;
@@ -3068,7 +3069,7 @@ function forkSession(key, itemId, sessionId, label) {
 // the two stand on their way to the session. A Send from the box after the answer took them along, and they leave
 // (sidechat.recent). `step`: the box's step, or null for the item's own box.
 function askBlock(itemId, stepId, state) {
-  const chats = (state.side_chats || []).filter((chat) => chat.item_id === itemId && (chat.step_id ?? null) === stepId);
+  const chats = (state.side_chats || []).filter((chat) => chat.mode !== "live" && chat.item_id === itemId && (chat.step_id ?? null) === stepId);
   const sessions = sessionMap(state);
   const entry = (chat) => {
     const name = sessionLabel(sessions.get(chat.session_id), "") || chat.session_id.slice(0, 8);
@@ -5598,19 +5599,333 @@ function aboutStep(step, group, checked, ready) {
   ].filter(Boolean);
 }
 
+// A field's purpose, in bold before its words (SPEC NEXT-71).
+function fieldLabel(words) {
+  return h("strong", { class: "field-label", text: words });
+}
+
+// Puts the label on the first line of `el`'s text, or on a line of its own over anything but a paragraph.
+function prefixLabel(el, words) {
+  const first = el.firstElementChild;
+  if (first && first.tagName === "P" && !first.classList.contains("labelled")) first.prepend(fieldLabel(words), " ");
+  else el.prepend(h("p", { class: "field-line" }, fieldLabel(words)));
+}
+
+// A body that opens on a bold label of its own, such as "You wrote …:", needs no second one.
+function opensLabelled(body) {
+  const first = body.firstElementChild;
+  if (!first) return false;
+  const strong = first.matches("p") && first.firstElementChild;
+  return first.matches(".labelled, .label-part-block")
+    || Boolean(strong && strong.tagName === "STRONG" && strong.textContent.trim().endsWith(":"));
+}
+
+const BRIEF_ROWS = [["what", "What:"], ["recommendation", "Recommendation:"], ["why", "Why:"]];
+
+// The card's bottom line up front (NEXT-71): each briefing field of `fields` the step has, under its label.
+// `updated`: the fields to mark as changed since the user read the card.
+function briefBlock(key, step, html, fields, updated) {
+  const rows = BRIEF_ROWS.filter(([field]) => html && html[field] && fields.includes(field)).map(([field, label]) => {
+    const text = prose(`${key}:brief:${field}`, "prose brief-text", html[field]);
+    pageComments(text, step);
+    prefixLabel(text, label);
+    if (updated && updated.includes(field)) text.querySelector(".field-label").after(" ", h("span", { class: "new-tag", text: "Updated" }));
+    return h("div", { class: `brief-field brief-${field}` }, text);
+  });
+  return rows.length ? h("section", { class: "brief", "aria-label": "Briefing" }, rows) : null;
+}
+
+// Every section's HTML, nested ones included.
+function detailHtml(details) {
+  return details.flatMap((detail) => [detail.body_html, ...detailHtml(detail.children || [])]);
+}
+
+// The collapsed sections at one level of a step's details, each opening onto its own (NEXT-72). `marks`: on a
+// returned card, each section by its place as "read", "updated" or "new", else null. `path`: this level's place.
+function detailNodes(key, details, step, marks, path) {
+  return details.map((detail, index) => {
+    const at = path ? `${path}.${index}` : `${index}`;
+    const openKey = `${key}:detail:${at}`;
+    const body = detail.body_html ? prose(openKey, "prose", detail.body_html) : null;
+    if (body && step) pageComments(body, step);
+    const status = marks && marks[at];
+    const title = status === "new" || status === "updated"
+      ? [h("span", { text: detail.title }), " ", h("span", { class: "new-tag", text: status === "new" ? "New" : "Updated" })]
+      : detail.title;
+    return disclosure(openKey, "detail", title, [body, detailNodes(key, detail.children || [], step, marks, at)], false);
+  });
+}
+
 // A step's details as collapsed sections, one under the other: each shows its whole title and opens
 // in place to its text, the way a Markdown <details> block in the body does. Several can be open at
 // once, and a redraw keeps each as the user left it.
 // `step`: the step the details belong to, whose page links open the page for it (NEXT-38). `otherImages`:
-// the closed section of the item's other images, last, or null.
-function detailList(key, details, step, otherImages) {
-  if (!details.length && !otherImages) return null;
-  return h("div", { class: "details" }, details.map((detail, index) => {
-    const openKey = `${key}:detail:${index}`;
-    const body = prose(openKey, "prose", detail.body_html);
-    pageComments(body, step);
-    return disclosure(openKey, "detail", detail.title, body, false);
-  }), otherImages);
+// the closed section of the item's other images, last, or null. On a returned card (`marks`), the sections the
+// user read whole stay out: they sit under "Already read".
+function detailList(key, details, step, otherImages, marks) {
+  const nodes = detailNodes(key, details, step, marks, "").filter((node, index) => !marks || marks[`${index}`] !== "read");
+  if (!nodes.length && !otherImages) return null;
+  return h("div", { class: "details" }, nodes.length > 0 && h("p", { class: "field-line" }, fieldLabel("More detail:")), nodes, otherImages);
+}
+
+// A card that came back (NEXT-73) opens on where the user and the agent left off: the task, what the user last
+// wrote and what happened since.
+function whereBlock(step, item) {
+  const returned = step.returned;
+  const stands = item && (item.agent_summary_html || item.summary_html);
+  return h("section", { class: "where-left", "aria-label": "Where we left off" },
+    h("h2", { class: "where-title", text: "Where we left off" }),
+    stands && h("div", { class: "where-row where-summary" }, fieldLabel("Summary:"), " ", h("span", { html: stands })),
+    h("div", { class: "where-row" }, fieldLabel("You asked:"),
+      saidLine(`asked:${step.id}:${returned.at}`, { at: returned.at, you: { text: returned.asked } }, null)),
+    h("div", { class: "where-row" }, fieldLabel("Since last turn:"),
+      returned.since_html
+        ? prose(`since:${step.id}`, "prose where-since", returned.since_html)
+        : h("p", { class: "where-none", text: "The session left no note. What changed is marked below." })));
+}
+
+// What the user read on this card before, folded (NEXT-73): the parts it still holds as they were, and the whole
+// card as they last saw it. `body`: the unchanged body, or null.
+function readFolds(key, step, body) {
+  const returned = step.returned;
+  const marks = returned.details;
+  const unchanged = briefBlock(`${key}:read`, step, step.brief_html,
+    BRIEF_ROWS.map(([field]) => field).filter((field) => returned.unchanged[field] && field !== "recommendation"), null);
+  const sections = detailNodes(key, step.details, step, marks, "").filter((node, index) => marks[`${index}`] === "read");
+  const draft = step.draft && returned.unchanged.draft;
+  const folds = [];
+  if (unchanged || body || sections.length || draft) {
+    folds.push(disclosure(`${key}:already`, "detail already-read", "Already read: unchanged parts of this card",
+      [unchanged, body, draft && draftBox(`${key}:read`, step), sections], false));
+  }
+  const previous = returned.previous;
+  const shown = `${key}:previous`;
+  folds.push(disclosure(shown, "detail previous-card", "Previous card (already read)", [
+    h("p", { class: "previous-ask" }, fieldLabel("Ask:"), " ", h("span", { html: previous.ask_html })),
+    briefBlock(shown, step, previous.brief_html, BRIEF_ROWS.map(([field]) => field), null),
+    previous.body_html && prose(`${shown}:body`, "prose", previous.body_html),
+    previous.draft_html && h("div", {}, h("p", { class: "field-line" }, fieldLabel("Draft:")), prose(`${shown}:draft`, "prose", previous.draft_html)),
+    detailNodes(shown, previous.details, null, null, ""),
+  ], false));
+  return h("div", { class: "details read-folds" }, folds);
+}
+
+// A rename or a fresh session the card suggests, each one press (NEXT-74).
+function suggestionBands(step, item) {
+  const suggest = step.suggest || {};
+  const band = (kind, label, words, keys, more) => h("section", { class: `suggestion suggest-${kind}`, "aria-label": label },
+    h("p", { class: "suggestion-words" }, fieldLabel(label), " ", words),
+    h("div", { class: "suggestion-keys" }, keys),
+    more);
+  const key = (words, cls, onclick) => h("button", { class: `button small ${cls}`, type: "button", onclick }, words);
+  return [
+    suggest.title && item && suggest.title !== item.title && band("title", "Rename task:", `“${suggest.title}”`, [
+      key("Rename", "", () => patchItem(item, { title: suggest.title }, null)),
+      key("Keep the name", "ghost", () => dismissSuggestion(step, "title")),
+    ]),
+    suggest.session && band("session", "Fresh session:", suggest.session.reason, [
+      key("Start fresh session", "", (event) => startFresh(step, suggest.session.context, event.currentTarget)),
+      key("Not now", "ghost", () => dismissSuggestion(step, "session")),
+    ], disclosure(`step:${step.id}:fresh-context`, "detail", "What the new session starts with",
+      h("p", { class: "fresh-context", text: suggest.session.context || step.fresh_context }), false)),
+  ].filter(Boolean);
+}
+
+function dismissSuggestion(step, kind) {
+  const without = (steps) => steps.map((other) => (other.id === step.id
+    ? { ...other, suggest: { ...other.suggest, [kind]: null } } : other));
+  return run(`suggestion:${step.id}:${kind}`, () => optimistic(
+    (state) => Object.fromEntries(Object.entries(state).map(([name, value]) => [name, STEP_LISTS.includes(name) ? without(value) : value])),
+    () => api("POST", `/api/steps/${step.id}/dismiss-suggestion`, { kind }), null));
+}
+
+// Hands the step to a new session that starts from a short brief instead of the long conversation (NEXT-74).
+// `context`: the agent's own brief, or null for the one Cockpit writes from the card.
+function startFresh(step, context, pressed) {
+  const item = ui.state.items.find((each) => each.id === step.item_id);
+  const provider = (step.target && step.target.provider) || ui.state.default_provider || "claude";
+  const where = { new_cwd: defaultCheckout(item ? item.project : null, ui.state) || null, provider };
+  const words = context ? `${step.fresh_context}\n\nFrom the earlier session:\n${context}` : step.fresh_context;
+  return handOffStep(step, words, where, [], "a new session", flightStart(step, pressed), null, null);
+}
+
+// The user's own new title for the task, from the card's menu (NEXT-74).
+function openRename(item) {
+  const field = h("input", { class: "field time-field", type: "text", autocomplete: "off", spellcheck: "true",
+    maxlength: "120", "data-key": "rename:title", "aria-label": "New title", value: item.title });
+  const form = h("form", { class: "time-form", onsubmit: (event) => {
+    event.preventDefault();
+    const title = field.value.trim();
+    if (!title) { field.focus(); return; }
+    timeDialog().close();
+    if (title !== item.title) patchItem(item, { title }, null);
+  } },
+  h("h2", { id: "time-dialog-title", text: "Rename task" }),
+  h("div", { class: "time-well" }, field),
+  h("div", { class: "time-actions" }, h("button", { class: "button primary", type: "submit", text: "Rename" }),
+    h("button", { class: "button ghost", type: "button", onclick: () => timeDialog().close() }, "Cancel")));
+  showTimeDialog("rename", form, field);
+}
+
+// Live chat (NEXT-75): quick questions in a panel beside the card, answered by a read-only copy of the step's
+// session. The session hears the exchange with the user's next action on the card. The panel is built once and
+// only its thread is drawn again, so a poll never takes the words being typed.
+const liveChat = { stepId: null, panel: null, drafts: new Map() };
+const CHAT_WIDTH_KEY = "cockpit.chat-width";
+
+// Whether the step has a session Cockpit can answer from, and the card is one the user may chat on.
+function chattable(step) {
+  const target = step.target;
+  if (!target || target.is_sweep || target.standing || step.left) return false;
+  return target.provider === "claude" || (ui.state.providers || []).includes("claude");
+}
+
+const liveChats = (state, stepId) => (state.side_chats || []).filter((chat) => chat.mode === "live" && chat.step_id === stepId);
+const openSteps = (state) => STEP_LISTS.flatMap((name) => state[name] || []);
+
+function sendLive(step, text) {
+  const local = {
+    id: `local-${++ui.sendCount}`, item_id: step.item_id, step_id: step.id, session_id: step.target.session_id,
+    question: text, answer: null, answer_html: "", error: null, state: "asking", mode: "live",
+    asked_at: new Date().toISOString(), answered_at: null, forwarded_message_id: null,
+  };
+  return run(`live:${local.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, side_chats: [...(state.side_chats || []), local] }),
+        () => api("POST", `/api/items/${step.item_id}/ask`,
+          { session_id: step.target.session_id, step_id: step.id, text, mode: "live" }), null);
+    } catch (error) {
+      liveChat.drafts.set(step.id, text);
+      const area = liveChat.panel && liveChat.panel.querySelector("textarea");
+      if (area && liveChat.stepId === step.id && !area.value) area.value = text;
+      throw refused("Not asked", error);
+    }
+  });
+}
+
+function setChatWidth(px) {
+  const root = document.documentElement;
+  if (px === null) root.style.removeProperty("--chat-set");
+  else root.style.setProperty("--chat-set", `${Math.round(px)}px`);
+}
+
+function keepChatWidth(px) {
+  setChatWidth(px);
+  try {
+    if (px === null) localStorage.removeItem(CHAT_WIDTH_KEY);
+    else localStorage.setItem(CHAT_WIDTH_KEY, String(Math.round(px)));
+  } catch {
+    // Storage blocked or full: the width lasts while this page does.
+  }
+}
+
+function closeLiveChat() {
+  if (!liveChat.panel) return;
+  liveChat.panel.remove();
+  liveChat.panel = null;
+  liveChat.stepId = null;
+  document.documentElement.classList.remove("chat-open");
+}
+
+function openLiveChat(step) {
+  if (liveChat.stepId === step.id) { liveChat.panel.querySelector("textarea").focus(); return; }
+  closeLiveChat();
+  try {
+    const kept = Number(localStorage.getItem(CHAT_WIDTH_KEY));
+    if (kept > 0) setChatWidth(kept);
+  } catch {
+    // Storage blocked: the panel starts at its usual width.
+  }
+  const area = h("textarea", { rows: 2, placeholder: "Ask a quick question…", "aria-label": "Quick question" });
+  area.value = liveChat.drafts.get(step.id) || "";
+  const submit = () => {
+    const text = area.value.trim();
+    const current = openSteps(drawn(ui.state)).find((each) => each.id === step.id);
+    if (!text || !current || !current.target) return;
+    area.value = "";
+    liveChat.drafts.delete(step.id);
+    sendLive(current, text);
+  };
+  area.addEventListener("input", () => liveChat.drafts.set(step.id, area.value));
+  area.addEventListener("keydown", (event) => {
+    if (!sendsMessage(event)) return;
+    event.preventDefault();
+    submit();
+  });
+  const grip = h("div", { class: "chat-grip", role: "separator", tabindex: "0", "aria-orientation": "vertical",
+    "aria-label": "Resize live chat", title: "Drag to resize · double-click to reset" });
+  const shownWidth = () => liveChat.panel.getBoundingClientRect().width;
+  const settle = (px) => { setChatWidth(px); keepChatWidth(shownWidth()); };
+  grip.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    grip.setPointerCapture(event.pointerId);
+    const move = (each) => setChatWidth(window.innerWidth - each.clientX);
+    const end = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", end);
+      grip.removeEventListener("pointercancel", end);
+      keepChatWidth(shownWidth());
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+  });
+  grip.addEventListener("dblclick", () => keepChatWidth(null));
+  grip.addEventListener("keydown", (event) => {
+    const by = { ArrowLeft: 24, ArrowRight: -24 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    settle(shownWidth() + by);
+  });
+  liveChat.panel = h("aside", { class: "live-chat", "aria-label": "Live chat", onkeydown: (event) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    closeLiveChat();
+  } },
+  grip,
+  h("div", { class: "chat-head" },
+    h("div", {}, h("h2", { text: "Live chat" }), h("p", { class: "chat-about" })),
+    iconButton("x", "Close live chat", { class: "button small ghost", onclick: closeLiveChat })),
+  h("div", { class: "chat-thread", "aria-live": "polite" }),
+  h("p", { class: "chat-note", text: "The session hears this with your next action on the card." }),
+  h("form", { class: "chat-form", onsubmit: (event) => { event.preventDefault(); submit(); } },
+    area, h("button", { class: "button primary small", type: "submit", text: "Ask" })));
+  liveChat.stepId = step.id;
+  document.body.append(liveChat.panel);
+  document.documentElement.classList.add("chat-open");
+  drawLiveChat(drawn(ui.state));
+  area.focus();
+}
+
+// The open panel's thread as the state has it; the panel closes once its card has left the page.
+function drawLiveChat(state) {
+  if (!liveChat.panel) return;
+  const step = openSteps(state).find((each) => each.id === liveChat.stepId);
+  if (!step) { closeLiveChat(); return; }
+  const item = state.items.find((each) => each.id === step.item_id);
+  liveChat.panel.querySelector(".chat-about").textContent = item ? item.title : "";
+  const chats = liveChats(state, step.id);
+  const thread = liveChat.panel.querySelector(".chat-thread");
+  const print = JSON.stringify(chats.map((chat) => [chat.id, chat.state, chat.forwarded_message_id]));
+  if (thread.dataset.print === print) return;
+  thread.dataset.print = print;
+  thread.replaceChildren(...(chats.length ? chats.map((chat) => h("div", { class: `chat-turn ${chat.state}` },
+    h("p", { class: "chat-question" }, fieldLabel("You:"), " ", chat.question),
+    chat.state === "asking" && h("p", { class: "chat-waiting" }, h("span", { class: "state-dot sending", role: "img", "aria-label": "Answering" }), "Answering…"),
+    chat.state === "failed" && h("p", { class: "chat-answer fail-text", text: `No answer: ${chat.error}` }),
+    chat.state === "answered" && h("div", { class: "chat-answer" }, fieldLabel("Answer:"), prose(`chat:${chat.id}`, "prose", chat.answer_html)),
+    chat.forwarded_message_id && h("p", { class: "chat-sent", text: "Sent to the session." }),
+  )) : [h("p", { class: "chat-empty", text: "Ask about this card. A read-only copy of its session answers; nothing changes." })]));
+  thread.scrollTop = thread.scrollHeight;
+}
+
+// Above a step's reply box: the live chat answers that go with the user's next answer.
+function pendingChats(step, state) {
+  const count = liveChats(state, step.id).filter((chat) => chat.state === "answered" && !chat.forwarded_message_id).length;
+  return count > 0 && h("p", { class: "pending-chats" },
+    h("button", { class: "link-button", type: "button", onclick: () => openLiveChat(step) },
+      `${count} live chat answer${count === 1 ? "" : "s"}`), " will go with your reply");
 }
 
 // The text to post: a tinted box with Copy in its corner. A long one folds to its first lines;
@@ -5643,6 +5958,11 @@ function isReview(step) {
 function briefHead(why, links) {
   if (!why && !links) return null;
   return h("div", { class: "brief-head" }, why, links);
+}
+
+function labelledLinks(links) {
+  if (links) links.prepend(fieldLabel("Links:"));
+  return links;
 }
 
 // group: "next" (the Next up card), or the list of an expanded row: "queue", "ready" or "snoozed".
@@ -5690,13 +6010,14 @@ function stepBody(step, state, group) {
     h("h1", { class: "task-heading" }, titleMarks[0], quickMark(step), h("span", { class: "task-heading-text", text: item.title }), titleMarks[1]),
     shortLine(step),
   ];
+  if (ask) ask[1].querySelector(".ask-text").before(fieldLabel("Ask:"), " ");
   // A page linked from the short line opens for the step too, beside its card (NEXT-38, NEXT-47).
   if (ask) pageComments(ask[1], step);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
   const secretKey = `secret:${step.id}`;
   const secretOpen = ui.expanded.has(secretKey);
-  const linkHtml = [step.ask_html, step.why_html, step.body_html, step.draft_html].filter(Boolean).join("");
+  const linkHtml = [step.ask_html, step.why_html, ...Object.values(step.brief_html || {}), step.body_html, step.draft_html].filter(Boolean).join("");
   const full = stepItem(step, state);
   const target = step.target
     ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "")
@@ -5710,20 +6031,44 @@ function stepBody(step, state, group) {
   const completes = finishesItem(step, state);
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
-  const history = historyFold(item, state, step.id, quoted, body ? [...body.querySelectorAll("blockquote")].filter((quote) => !quote.closest("details")).map((quote) => quote.textContent) : []);
+  const flat = (text) => text.split(/\s+/).join(" ").trim();
+  // "Where we left off" holds the user's last message, so the history leaves it out.
+  const said = step.returned && !working && !step.left ? flat(step.returned.asked) : quoted;
+  const history = historyFold(item, state, step.id, said, body ? [...body.querySelectorAll("blockquote")].filter((quote) => !quote.closest("details")).map((quote) => quote.textContent) : []);
   // Steps from before the short line carry a why; it opens the content rather than sitting in the head (NEXT-49).
   const why = step.why_html && pageComments(h("p", { class: briefing ? "why brief-status" : "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }), step);
+  if (why && !briefing) why.prepend(fieldLabel("Why now:"), " ");
   const shownBody = body && body.children.length > 0 && body;
-  // A review card reads as an executive briefing (NEXT-68): the status line with the PR and its ticket, then the
-  // summary and recommendation; the history, the collapsed sections and the draft follow for whoever wants more.
-  const content = (briefing
-    ? [briefHead(why, coreLinks(key, step, full, linkHtml, "core")), snoozeUnreadNote(step, state), shownBody, history]
-    : [history, snoozeUnreadNote(step, state), why, shownBody]
-  ).concat([
+  if (shownBody && !opensLabelled(shownBody)) prefixLabel(shownBody, step.brief ? "Notes:" : "Summary:");
+  // A card that came back (NEXT-73) shows what is new; what the user read is folded under it.
+  const returned = !working && !step.left ? step.returned : null;
+  const unread = (field) => !returned || !returned.unchanged[field];
+  // The recommendation is the decision asked for, so it shows on every turn.
+  const fields = ["what", "recommendation", "why"].filter((field) => field === "recommendation" || unread(field));
+  const brief = briefBlock(key, step, step.brief_html, fields,
+    returned ? fields.filter((field) => !returned.unchanged[field]) : null);
+  const draft = step.draft && unread("draft") && draftBox(key, step);
+  const where = returned && whereBlock(step, full);
+  const head = briefing ? briefHead(why, coreLinks(key, step, full, linkHtml, "core")) : why;
+  // The bottom line leads (NEXT-71): where we left off on a card that came back, then the briefing and what is new,
+  // and under them the folds and the history for whoever wants more. A review card opens on its status line with
+  // the PR and its ticket (NEXT-68).
+  const content = [
+    head,
+    where,
+    snoozeUnreadNote(step, state),
+    brief,
+    unread("body") && shownBody,
+    // A suggested rename or fresh session (NEXT-74) follows the briefing, so the bottom line stays first.
+    live && suggestionBands(step, full),
+    live && chattable(step) && h("button", { class: "button small ghost live-chat-key", type: "button", onclick: () => openLiveChat(step) },
+      icon("chat"), h("span", { class: "label", text: "Live chat" })),
     strip,
-    detailList(key, step.details, step, otherImages),
-    step.draft && draftBox(key, step),
-  ]).filter(Boolean);
+    detailList(key, step.details, step, otherImages, returned && returned.details),
+    draft && h("div", { class: "draft-field" }, h("p", { class: "field-line" }, fieldLabel("Draft:")), draft),
+    returned && readFolds(key, step, unread("body") ? null : shownBody),
+    history,
+  ].filter(Boolean);
   const reasons = reasonChips(step);
   // Task done stands with the step's answers, as one more answer that completes the task (NEXT-53). Beside a closing
   // answer it would do the same thing, so it hides until the reply box holds a last message, when it is the one key
@@ -5762,7 +6107,8 @@ function stepBody(step, state, group) {
       h("span", { class: "context-tags" }, tags),
       !headed && marks),
     ask,
-    changedBanner(step, full),
+    // A card that came back says what changed under "Since last turn".
+    !returned && changedBanner(step, full),
     mergedBanner(full),
     isNext && step.left && leftNote(step),
     reasons.length > 0 && h("div", { class: "chips" }, reasons),
@@ -5775,7 +6121,7 @@ function stepBody(step, state, group) {
     content,
     // The links the step is about, and behind Other the task's others, sit under its text, above its answers. A
     // review card's own links head it instead, so only Other stays here.
-    coreLinks(key, step, full, linkHtml, briefing ? "other" : "all"),
+    labelledLinks(coreLinks(key, step, full, linkHtml, briefing ? "other" : "all")),
     live && step.closes && closesBlock(step, state),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
@@ -5788,6 +6134,7 @@ function stepBody(step, state, group) {
     // The task's details show once the user asks for them from the menu, and the fold's own summary hides them again.
     live && full && ui.open.has(`task:${step.id}`) && taskFold(full, step, state),
     askBlock(item.id, step.id, state),
+    live && pendingChats(step, state),
     live && secretOpen && secretBox(step, replyKey),
     working && workingNote(step, state),
     composer(replyKey, {
@@ -5952,8 +6299,9 @@ function stepMenu(step, state, { group, about, full, closeOpen, secretKey, secre
     render(false);
     if (ui.open.has(taskKey)) document.querySelector(`[data-step="${step.id}"] .task-details`)?.scrollIntoView({ block: "nearest" });
   });
+  const chat = chattable(step) && group !== "working" && entry("chat", "Live chat", null, () => openLiveChat(step));
   const groups = [
-    [...sessions, ...snooze, ...priority],
+    [chat, ...sessions, ...snooze, ...priority],
     timeEntries(step, full, group === "snoozed", close),
     [mark("good", "writing-good", "Good writing", null),
       mark("bad", "writing-bad", "Hard to understand", "Keep this step as an example of writing to avoid")],
@@ -5962,6 +6310,9 @@ function stepMenu(step, state, { group, about, full, closeOpen, secretKey, secre
       // Dismiss closes only this step; Close task closes the whole task and asks why (CONTROL-15).
       entry("x", "Dismiss this step: not needed", isNext ? "X" : null, () => act(step, "dismiss")),
       entry("archive", closeOpen ? "Cancel closing the task" : "Close task…", null, () => toggle(`close:${step.id}`)),
+      full && entry("pencil", "Rename task…", null, () => openRename(full)),
+      full && step.target && !step.handoff && !step.left
+        && entry("fork", "Start a fresh session", null, () => startFresh(step, null, null)),
       entry("key", secretOpen ? "Cancel the secret" : "Give a secret…", null, () => openSecret(secretKey))],
   ].map((members) => members.filter(Boolean)).filter((members) => members.length > 0);
   const menuName = step.timer && step.timer.started_at ? "Timing this task; session, Snooze and more" : "Session, Snooze and more";
@@ -6376,7 +6727,7 @@ function warmNext(state) {
       if (!image.src) image.src = `/item-images/${id}`;
       images.set(id, image);
     }
-    const html = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
+    const html = [...Object.values(step.brief_html || {}), step.body_html, ...detailHtml(step.details)].join("");
     if (!html.includes("figure-frame")) continue;
     const holder = document.createElement("template");
     holder.innerHTML = html;
@@ -7742,7 +8093,7 @@ function timerRuns(step) {
 
 // The words of a step that the user reads. An agent's rewrite changes them; a check or a new score does not.
 function stepWords(step) {
-  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission, step.closes, step.reply_hint, step.core_links]);
+  return JSON.stringify([step.ask_html, step.why, step.brief_html, step.body_html, step.details, step.draft, step.answers, step.command, step.permission, step.closes, step.reply_hint, step.core_links]);
 }
 
 // The words of each step as the user last saw them. A step the user reads (placed, or Next up) keeps the
@@ -11442,7 +11793,7 @@ function shownImages(item) {
 
 // The item images a step's text shows as figures (SPEC NEXT-17), which its card leaves out of the strip.
 function figureImages(step) {
-  const html = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
+  const html = [...Object.values(step.brief_html || {}), step.body_html, ...detailHtml(step.details)].join("");
   return new Set([...html.matchAll(/class="figure-image" src="\/item-images\/(\d+)"/g)].map((match) => Number(match[1])));
 }
 
@@ -13644,6 +13995,7 @@ function render(keepFocused) {
       draw(state);
     }
     placeFigures();
+    drawLiveChat(state);
     // Inside the redraw: a clamp class that changes after it would start motion's
     // animations on the blocked cards on every poll.
     markClippedCalls();

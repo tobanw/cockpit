@@ -1387,12 +1387,14 @@ def _mentioned_links(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int,
 
     marks = ", ".join("?" for _ in item_ids)
     for step in conn.execute(
-        f"SELECT id, item_id, core_links, body, details FROM steps WHERE item_id IN ({marks}) ORDER BY id", item_ids
+        f"SELECT id, item_id, core_links, body, details, brief FROM steps WHERE item_id IN ({marks}) ORDER BY id",
+        item_ids,
     ).fetchall():
         core_links = [] if step["core_links"] == "[]" else json.loads(step["core_links"])
         details = [] if step["details"] == "[]" else json.loads(step["details"])
         add(step["item_id"], step["id"], [(link["label"], link["url"]) for link in core_links])
-        for text in [step["body"], *(detail["body"] for detail in details)]:
+        brief = json.loads(step["brief"] or "null") or {}
+        for text in [*(brief.get(field) or "" for field in BRIEF_FIELDS), step["body"], *_detail_bodies(details)]:
             add(step["item_id"], step["id"], _links_in(text))
     for message in conn.execute(
         f"SELECT COALESCE(s.item_id, g.item_id) AS item_id, g.text FROM messages g LEFT JOIN steps s ON s.id = g.step_id"
@@ -2460,6 +2462,15 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 "hint": None,
             }
         sent = {name: value for name, value in fields.items() if name not in ("item_id", "need", "changed")}
+        if sent.get("details"):
+            sent["details"] = _whole_details(sent["details"])
+        if suggested := sent.get("suggested_session"):
+            # Kept with the session it is about, so it goes once another session holds the step (SPEC NEXT-74).
+            about = (
+                sent.get("session_id") or (existing and existing["session_id"])
+                or next(iter(item["sessions"]), None)
+            )
+            sent["suggested_session"] = suggested | {"session_id": about}
         stamp = {"updated_at": now, "updated_by": actor}
         changed = {name for name, value in sent.items() if existing is None or existing[name] != value}
         if existing is None or existing["withdrawn_at"] is not None or changed - {"score", "reasons"}:
@@ -2595,7 +2606,19 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if timed:
             _place_expiring(conn, step_id, now_moment)  # ty: ignore[invalid-argument-type]
         step = get_step(conn, step_id)  # ty: ignore[invalid-argument-type]
-    return {"step": step, "skipped": None, "held": None, "hint": _finish_hint(conn, step, actor)}
+    hint = _finish_hint(conn, step, actor) or (_brief_hint(step, actor) if event == "created" else None)
+    return {"step": step, "skipped": None, "held": None, "hint": hint}
+
+
+def _brief_hint(step: dict[str, Any], actor: str) -> str | None:
+    """What an agent hears after putting a new step without a briefing (SPEC NEXT-71). The put stands either way."""
+    if not actor.startswith("agent:") or step.get("brief") or rank.finishing(step):
+        return None
+    return (
+        f"this card has no brief, so {user_name()} cannot scan it. Put the step again with"
+        ' "brief": {"what": the problem, "recommendation": what you suggest and what is theirs to decide,'
+        ' "why": why that over the alternatives}, and move deeper context into nested details.'
+    )
 
 
 def _finish_hint(conn: sqlite3.Connection, step: dict[str, Any], actor: str) -> str | None:
@@ -2636,6 +2659,32 @@ ATTRIBUTION_PROBLEM = (
 def _opens_with_attribution(visible: str) -> bool:
     first = next((line for line in visible.splitlines() if line.strip()), "")
     return bool(ATTRIBUTION_LINE.search(first))
+
+
+def dismiss_suggestion(conn: sqlite3.Connection, step_id: int, kind: str) -> dict[str, Any]:
+    """The user keeps the title, or stays in the session, that the card suggests changing (SPEC NEXT-74). A later,
+    different suggestion shows again."""
+    with db.transaction(conn):
+        step = get_step(conn, step_id)
+        if kind == "title":
+            suggested = step.get("suggested_title") or {}
+            entry = f"title:{suggested.get('title', '')}"
+        else:
+            entry = f"session:{target_session(conn, step['item_id'], step_id) or ''}"
+        dismissed = step.get("dismissed_suggestions") or []
+        if entry not in dismissed:
+            conn.execute(
+                "UPDATE steps SET dismissed_suggestions = ? WHERE id = ?", (json.dumps([*dismissed, entry]), step_id)
+            )
+    return get_step(conn, step_id)
+
+
+def _whole_details(details: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each section with its body and its nested sections spelled out, however little the put gave."""
+    return [
+        detail | {"body": detail.get("body") or "", "children": _whole_details(detail.get("children") or [])}
+        for detail in details
+    ]
 
 
 def _detail_bodies(details: list[dict[str, Any]]) -> list[str]:
@@ -2738,16 +2787,6 @@ def _check_step_text(sent: dict[str, Any], need: str, actor: str) -> None:
             problems.append("suggested_session needs a self-contained context brief")
         elif FORGED_HEADER.search(suggested_session.get("context") or ""):
             problems.append("suggested_session.context may not contain a line like Cockpit's sender header")
-        if (
-            suggested_session.get("mode") == "split"
-            and (split_title := (suggested_session.get("title") or "").strip())
-            and actor.startswith("agent:")
-            and (len(split_title.split()) > AGENT_TITLE_WORDS or len(split_title) > AGENT_TITLE_CHARS)
-        ):
-            problems.append(
-                f"suggested_session.title {split_title!r} has {len(split_title.split())} words and {len(split_title)} characters."
-                f" The limit is {AGENT_TITLE_WORDS} words and {AGENT_TITLE_CHARS} characters."
-            )
     if problems:
         raise Invalid("; ".join(problems))
 
@@ -5823,12 +5862,18 @@ def _details_markdown(details: list[dict[str, Any]], depth: int = 2) -> list[str
     return lines
 
 
-def _step_markdown(step: dict[str, Any]) -> str:
+def brief_markdown(brief: dict[str, Any] | str | None) -> list[str]:
+    """The briefing's fields as labelled paragraphs, in the order a returning reader wants them. `brief`: the step's
+    field, decoded or as the database holds it."""
+    if isinstance(brief, str):
+        brief = json.loads(brief)
+    labels = (("since_last", "Since last turn"), ("what", "What"), ("recommendation", "Recommendation"), ("why", "Why"))
+    return [f"**{label}:** {value}" for field, label in labels if brief and (value := (brief.get(field) or "").strip())]
+
+
+def step_markdown(step: dict[str, Any]) -> str:
     parts = [f"# {step['ask']}", step["why"]]
-    if isinstance(brief := step.get("brief"), dict):
-        for field, label in (("since_last", "Since last turn"), ("what", "What"), ("recommendation", "Recommendation"), ("why", "Why")):
-            if value := (brief.get(field) or "").strip():
-                parts.append(f"**{label}:** {value}")
+    parts += brief_markdown(step.get("brief"))
     parts.append(step["body"])
     parts += _details_markdown(step["details"])
     if step["draft"]:
@@ -5885,7 +5930,7 @@ def add_writing_example(
             written_by, written_at = text_version["actor"], text_version["at"]
         session_id = session_id or target_session(conn, item_id, step_id)
         if kind == "step":
-            title, text, fmt, target = text_version["ask"], _step_markdown(text_version), "markdown", f"step:{step_id}"
+            title, text, fmt, target = text_version["ask"], step_markdown(text_version), "markdown", f"step:{step_id}"
             step_version_id = text_version["id"]
         else:
             title, text, fmt = text_version["ask"], quote, "text"
@@ -6451,10 +6496,26 @@ def _rendered_step(step: dict[str, Any], revisions: dict[int, int], verdicts: di
         "body_html": step_markdown_html(step["body"], revisions, refs),
         # A draft is posted elsewhere as it stands, where a link to Cockpit's page means nothing.
         "draft_html": markdown_html(step["draft"], NO_REFS),
-        "details": [detail | {"body_html": step_markdown_html(detail["body"], revisions, refs)} for detail in step["details"]],
+        "details": rendered_details(step["details"], revisions, refs),
+        "brief_html": brief_html(step.get("brief"), refs),
         # A command put before NEXT-40 has no explanation; it shows without one.
         "command": step["command"] and step["command"] | {"explain_html": markdown_html(step["command"].get("explain", ""), refs)},
     }
+
+
+def rendered_details(details: list[dict[str, Any]], revisions: dict[int, int], refs: Refs) -> list[dict[str, Any]]:
+    return [
+        detail | {
+            "body_html": step_markdown_html(detail.get("body") or "", revisions, refs),
+            "children": rendered_details(detail.get("children") or [], revisions, refs),
+        }
+        for detail in details
+    ]
+
+
+def brief_html(brief: dict[str, Any] | None, refs: Refs) -> dict[str, str]:
+    """Each briefing field the step has, as HTML (SPEC NEXT-71)."""
+    return {field: markdown_html(brief[field], refs) for field in BRIEF_FIELDS if brief and (brief.get(field) or "").strip()}
 
 
 def _record_closure(

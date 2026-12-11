@@ -58,6 +58,7 @@ from cockpit import (
     agent_use,
     auth,
     briefing,
+    cards,
     checker,
     codex,
     codex_login,
@@ -535,7 +536,31 @@ class ItemPut(ItemFields):
 
 class Detail(Body):
     title: Line
-    body: Text
+    body: Text = ""
+    # Deeper sections that open inside this one (SPEC NEXT-72).
+    children: list[Detail] = []
+
+
+class Brief(Body):
+    # The card's bottom line up front (SPEC NEXT-71); `since_last` is what changed since the user's last turn (NEXT-73).
+    what: Text = ""
+    recommendation: Text = ""
+    why: Text = ""
+    since_last: Text = ""
+
+
+class SuggestedTitle(Body):
+    title: Line
+
+
+class SuggestedSession(Body):
+    # Why a fresh session would serve better, and what it needs to know to start (SPEC NEXT-74).
+    reason: Line
+    context: Text
+
+
+class SuggestionDismiss(Body):
+    kind: Literal["title", "session"]
 
 
 AnswerText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.ANSWER_CHARS, pattern=r"^[^\n]*$")]
@@ -578,7 +603,10 @@ class StepClose(Body):
 
 
 class StepPut(Body):
-    nullable = frozenset({"item_id", "item_key", "session_id", "command", "permission", "closes", "expires_at"})
+    nullable = frozenset({
+        "item_id", "item_key", "session_id", "command", "permission", "closes", "expires_at", "brief",
+        "suggested_title", "suggested_session",
+    })
 
     item_id: int | None = None
     item_key: str | None = None
@@ -586,9 +614,14 @@ class StepPut(Body):
     session_id: SessionId | None = None
     ask: Annotated[str, StringConstraints(min_length=1, max_length=300)] | None = None
     why: Line | None = None
+    brief: Brief | None = None
     body: Text | None = None
     details: list[Detail] | None = None
     draft: Text | None = None
+    # A better title for the task, or a fresh session for it, which the user takes with one press (SPEC NEXT-74);
+    # null clears.
+    suggested_title: SuggestedTitle | None = None
+    suggested_session: SuggestedSession | None = None
     # What kind of answer the step expects, shown as the reply box's placeholder (SPEC NEXT-51); "" for "Reply…".
     reply_hint: Annotated[str, StringConstraints(max_length=200)] | None = None
     score: Annotated[int, Field(ge=0, le=100)] | None = None
@@ -1056,6 +1089,8 @@ class AskIn(Body):
     # The step whose box the user asked from, or null for the item's own box.
     step_id: int | None
     text: Text
+    # "live": asked from the panel beside the card, sent on only with the user's next action there (SPEC NEXT-75).
+    mode: Literal["ask", "live"] = "ask"
 
 
 class ForkIn(Body):
@@ -2457,6 +2492,7 @@ def create_app(
                 target = step["target"]
                 cache = caches[target["provider"]].get(target["session_id"]) if target else None
                 step["cache"] = None if cache is None else spend.cache_at(cache, now)
+        cards.enrich(conn, result)
         transcript_usages = view.usages
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
@@ -3082,6 +3118,11 @@ def create_app(
     def checked_step(step_id: int, body: StepChecked, request: Request, conn: Conn) -> dict[str, Any]:
         return store.check_step(conn, step_id, body.note, request.state.actor)
 
+    # The user keeps the title, or stays in the session, that a step suggests changing (SPEC NEXT-74).
+    @app.post("/api/steps/{step_id}/dismiss-suggestion", dependencies=[Depends(user_only)])
+    def dismiss_suggestion(step_id: int, body: SuggestionDismiss, conn: Conn) -> dict[str, Any]:
+        return store.dismiss_suggestion(conn, step_id, body.kind)
+
     @app.post("/api/steps/{step_id}/{action}")
     def act_on_step(
         step_id: int, action: str, body: StepActionBody, request: Request, background: BackgroundTasks, conn: Conn
@@ -3387,10 +3428,15 @@ def create_app(
     @app.post("/api/items/{item_id}/ask", dependencies=[Depends(user_only)])
     def ask(item_id: int, body: AskIn, conn: Conn) -> dict[str, Any]:
         session = copyable_session(body.session_id)
-        chat = sidechat.ask(conn, item_id, body.step_id, session, body.text)
+        asker = sidechat.ask_copy
+        if body.mode == "live" and session.provider != "claude":
+            if "claude" not in settings.providers:
+                raise store.Invalid("Live chat answers with Claude, which this Cockpit does not run")
+            asker = sidechat.ask_reader
+        chat = sidechat.ask(conn, item_id, body.step_id, session, body.text, body.mode)
         threading.Thread(
             target=sidechat.answer,
-            args=(settings.db_path, chat["id"], session, sidechat.ask_copy, settings.checkouts_dir, deliverer.send),
+            args=(settings.db_path, chat["id"], session, asker, settings.checkouts_dir, deliverer.send),
             name=f"ask-{chat['id']}",
             daemon=True,
         ).start()

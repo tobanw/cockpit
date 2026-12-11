@@ -279,8 +279,9 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     if step["ask"] != message["step_ask"]:
         lines.append(f"The step has changed since; it now asks: {step['ask']}")
     if first:
-        if step["body"].strip():
-            lines += ["", step["body"]]
+        for part in [*store.brief_markdown(step["brief"]), step["body"]]:
+            if part.strip():
+                lines += ["", part]
         if item["links"]:  # ty: ignore[not-subscriptable]
             lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]  # ty: ignore[not-subscriptable]
         # A new session on a fire-and-forget to-do (SPEC CONTROL-24), such as one started from its blocker step,
@@ -1832,7 +1833,7 @@ def _ask_answering(conn, session_id: str | None) -> bool:
     """A copy of the session still answers an Ask (SPEC MSG-11): the user's messages to the session wait for the
     answer, so it reaches the session with them."""
     return session_id is not None and conn.execute(
-        "SELECT 1 FROM side_chats WHERE session_id = ? AND state = 'asking'", (session_id,)
+        "SELECT 1 FROM side_chats WHERE session_id = ? AND state = 'asking' AND mode = 'ask'", (session_id,)
     ).fetchone() is not None
 
 
