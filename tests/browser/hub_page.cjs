@@ -645,7 +645,7 @@ async function main() {
     await sick.unrouteAll({ behavior: "wait" });
     await troubledContext.close();
 
-    // A machine without a hub: Cockpit answers that it has none, and the machine's own weekly limits show instead.
+    // A machine without a hub: Cockpit answers that it has none, and the machine's own limits show instead.
     const bare = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await bare.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
     const none = await bare.newPage();
@@ -661,8 +661,8 @@ async function main() {
       title: document.getElementById("limits-title").textContent,
       banner: document.getElementById("hub-banner").innerText,
     }));
-    check("on a machine without a hub no part of the hub shows, and the machine's own weekly limits do",
-      without.shown.length === 0 && without.limits && without.title === "Weekly limits" && without.banner === "", JSON.stringify(without));
+    check("on a machine without a hub no part of the hub shows, and the machine's own limits do",
+      without.shown.length === 0 && without.limits && without.title === "Limits" && without.banner === "", JSON.stringify(without));
     await none.unrouteAll({ behavior: "wait" });
     await bare.close();
     check("no page errors", pageErrors.length === 0, pageErrors.join(" | "));

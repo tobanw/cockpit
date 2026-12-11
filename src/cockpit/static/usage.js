@@ -369,7 +369,7 @@ function renderLimits(data) {
   const groups = [claudeRows, codexRows, ...data.agents.map(agentMeters)]
     .map((rows) => rows.filter(Boolean)).filter((rows) => rows.length);
   fill("spend-limits",
-    head("limits-title", "Weekly limits", null),
+    head("limits-title", "Limits", null),
     error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
     !accounts.length && !error ? h("p", { class: "note", text: "Run a Claude session to report its limits" }) : null,
     groups.length ? h("div", { class: "limits" }, groups.map((rows) => h("div", { class: "limit-group" }, rows))) : null,

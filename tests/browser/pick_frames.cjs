@@ -71,7 +71,7 @@ async function main() {
     await sleep(300);
     const picked = await page.evaluate(() => ui.pick && { target: ui.pick.target, quote: ui.pick.quote, box: !document.getElementById("pick-box").hidden });
     check("a click picks the part inside the framed page, named by that page",
-      picked?.target === "page:/usage/limits-title" && picked.quote === "Weekly limits" && picked.box, JSON.stringify(picked));
+      picked?.target === "page:/usage/limits-title" && picked.quote === "Limits" && picked.box, JSON.stringify(picked));
     await page.screenshot({ path: path.join(work, "pick-in-usage.png") });
 
     const way = await page.evaluate(() => {
