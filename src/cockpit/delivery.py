@@ -63,7 +63,21 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, handovers, limits, moves, parts, patterns, provider_quota, rank, removals, review_sweep, store
+from cockpit import (
+    accounts,
+    config,
+    db,
+    handovers,
+    limits,
+    moves,
+    parts,
+    patterns,
+    provider_quota,
+    rank,
+    removals,
+    review_sweep,
+    store,
+)
 from cockpit.acp_agent import Agents
 from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.codex_worker import WorkerClient
@@ -644,7 +658,7 @@ class Deliverer:
     default_provider: str = "claude"
     enabled_providers: tuple[str, ...] = ("claude",)
 
-    # Antigravity's usage figures (gemini_usage.Quota.read), set by the app (SPEC SESSION-32).
+    # What Antigravity and Codex say of their limits, set by the app (SPEC SESSION-32).
     quota_reading: provider_quota.Reading = None
 
     def __post_init__(self) -> None:
@@ -1131,8 +1145,7 @@ class Deliverer:
                     if not restart and all(from_ask(conn, each["id"]) for each in batch) and _holds_asks(self.lookup(message["session_id"])):
                         raise Waiting("an Ask's question and answer wait for the session's turn to end for good")
                     now = datetime.now(UTC)
-                    # Send now (restart) tries all the same.
-                    if not restart and (until := provider_quota.held_until(conn, message, now, self.quota_reading)):
+                    if until := provider_quota.held_until(conn, message, now, self.quota_reading):
                         raise OutOfQuota(until)
                     waited = message["as_prompt"] and any(waited_out(conn, each, now) for each in batch)
                     sent = self._deliver_in_place(conn, message, compose_batch(conn, batch), restart, waited, past_limit)
@@ -1146,7 +1159,7 @@ class Deliverer:
                     log.info("message(s) %s wait: %s", ids, wait)
                     return
                 except OutOfQuota as wait:
-                    provider_quota.hold(conn, ids, wait.until, datetime.now(UTC))
+                    provider_quota.hold(conn, ids, wait.until, datetime.now(UTC), "sending")
                     log.info("message(s) %s wait for quota: %s", ids, wait)
                     return
                 except AtCapacity as wait:
@@ -1985,6 +1998,8 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
             session is None
             or not session.alive
             or session.turn_over
+            # A turn that failed on Codex's limit leaves nothing running to wait for (SPEC SESSION-32).
+            or (session.provider != "claude" and session.state == "failed")
             or session.asks_user
             or background_only(session)
             or any(waited_out(conn, row, now) for row in rows)

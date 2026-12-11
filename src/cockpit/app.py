@@ -1623,8 +1623,10 @@ def create_app(
     codex_sign_in = codex_login.SignIn()
     # Antigravity's limits, read only while Gemini is enabled.
     gemini_quota = gemini_usage.Quota(gemini_usage.run_quota) if "gemini" in settings.providers else None
-    if gemini_quota is not None:
-        deliverer.quota_reading = gemini_quota.read
+    deliverer.quota_reading = provider_quota.readings(
+        gemini_quota.read if gemini_quota is not None else None,
+        codex_index.accounts[0].quota_until if codex_index.accounts else None,
+    )
     # The use of the enabled ACP agents, for the Usage page, in config.ACP_PROVIDERS' order.
     acp_use = {provider: use for provider, use in (("gemini", agent_use.GeminiUse(config.GEMINI_BRAIN)),
                                                    ("grok", agent_use.GrokUse(config.GROK_SESSIONS)))

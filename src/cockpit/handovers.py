@@ -83,11 +83,16 @@ def _readable_content(content: Any) -> str:
     return "```json\n" + json.dumps(content, ensure_ascii=False, indent=2) + "\n```"
 
 
+def codex_rollouts(session_id: str) -> list[Path]:
+    """The records Codex keeps of a thread, in any signed-in folder."""
+    return [path for home in config.CODEX_HOMES for folder_name in ("sessions", "archived_sessions")
+            for path in (home / folder_name).glob(f"**/*{session_id}.jsonl")]
+
+
 def _transcript_paths(session: Session) -> list[Path]:
     """Where the session's agent keeps its conversation, one JSON record per line."""
     if session.provider == "codex":
-        return [path for home in config.CODEX_HOMES for folder_name in ("sessions", "archived_sessions")
-                for path in (home / folder_name).glob(f"**/*{session.session_id}.jsonl")]
+        return codex_rollouts(session.session_id)
     if session.provider == "gemini":
         path = config.GEMINI_BRAIN / session.session_id / ".system_generated" / "logs" / "transcript_full.jsonl"
         return [path] if path.is_file() else []

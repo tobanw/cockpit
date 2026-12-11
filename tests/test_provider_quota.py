@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from cockpit import config, db, delivery, provider_quota, store
+from cockpit.codex_agent import CodexError
+from tests import test_agent_switching
 from tests.test_acp_agent import idle, wait_until
-from tests.test_agent_switching import four, working_session  # noqa: F401 (four is a fixture)
+from tests.test_agent_switching import working_session
 from tests.test_api import put_item
 from tests.test_codex_agent import finish
 from tests.test_next_turn_options import post
 
+four = test_agent_switching.four  # the fixture of all four agents
 NOTICE = ("⚠ Individual quota reached. Please upgrade your subscription to increase your limits."
           " Resets in 82h42m33s.")
 
@@ -55,8 +58,11 @@ def run_out(world, session_id: str, notice: str = NOTICE, table: str = "acp_sess
     """The session's last turn ended on its quota."""
     conn = db.connect(world.db_path)
     try:
+        at = db.now_iso_ms()
         conn.execute(f"UPDATE {table} SET state = ?, detail = ?, updated_at = ? WHERE session_id = ?",
-                     (state, notice, db.now_iso(), session_id))
+                     (state, notice, at, session_id))
+        conn.execute("INSERT INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
+                     (session_id, at, at, notice))
     finally:
         conn.close()
 
@@ -266,7 +272,7 @@ def test_antigravity_s_figures_hold_before_any_notice(world, task) -> None:
     window = {"used": 100.0, "resets_at": (now + timedelta(days=3)).isoformat()}
     free = {"used": 0.0, "resets_at": (now + timedelta(days=3)).isoformat()}
     figures = {"captured_at": now.isoformat(), "groups": [{"name": "Gemini Models", "week": window, "five_hour": free}]}
-    world.deliverer.quota_reading = lambda _: figures
+    world.deliverer.quota_reading = provider_quota.readings(lambda _: figures, None)
 
     sent = say(world, session_id, "Out already")
 
@@ -310,3 +316,137 @@ def test_a_failed_codex_thread_can_switch(world, four) -> None:
 
     assert response.status_code == 200, response.text
     assert message(world, held["id"])["state"] == "sent", message(world, held["id"])
+
+
+def test_a_change_of_agent_the_notice_swallowed_is_continued_not_made_twice(world, four) -> None:
+    item = put_item(world)
+    codex_session = working_session(world, four, "codex", item)
+    sync(world)
+    moved = say(world, codex_session, "[[QUOTA]] carry on there", provider="gemini")
+    assert moved["state"] == "sent", moved
+    target = moved["session_id"]
+    wait_until(lambda: idle(four.acp["gemini"], target))
+    # The fake answers the handed-over prompt with the notice, as the words hold its marker.
+    sync(world)
+    assert message(world, moved["id"])["state"] == "sent"
+    held = one(world, "SELECT * FROM messages WHERE quota_hold IS NOT NULL")
+    assert (held["author"], held["session_id"]) == ("cockpit", target)
+    assert "Continue the task" in held["text"]
+    assert card(world) is not None
+
+
+def test_a_released_message_waits_for_a_running_turn_afresh(world, task) -> None:
+    _, session_id = task
+    run_out(world, session_id)
+    held = say(world, session_id, "Later")
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET waits_since = '2026-01-01T00:00:00+00:00' WHERE id = ?", (held["id"],))
+    conn.close()
+    later = datetime.now(UTC) + timedelta(hours=84)
+
+    sync(world, later)
+
+    assert datetime.fromisoformat(message(world, held["id"])["waits_since"]) > later - timedelta(minutes=1)
+
+
+def test_a_dismissed_message_stays_dismissed(world, task) -> None:
+    _, session_id = task
+    run_out(world, session_id)
+    held = say(world, session_id, "Never mind")
+    conn = db.connect(world.db_path)
+    store.dismiss_message(conn, held["id"], "changed my mind", "user")
+    before = message(world, held["id"])
+    provider_quota.hold(conn, [held["id"]], datetime.now(UTC) + timedelta(days=1), datetime.now(UTC), "queued")
+    conn.close()
+
+    assert message(world, held["id"]) == before
+
+
+def codex_ran_out(world, four, *records: dict) -> tuple[str, int]:
+    """A Codex thread that was sent a message, then failed on its limit with `records` in its own record."""
+    item = put_item(world)
+    session_id = working_session(world, four, "codex", item)
+    sync(world)
+    sent = say(world, session_id, "Ship it")
+    assert sent["state"] == "sent", sent
+    notice = "You've hit your usage limit. Try again at Dec 14th, 2036 9:57 PM."
+    finish(four.codex)
+    run_out(world, session_id, notice, "codex_threads", "failed")
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE session_turns SET reply = '' WHERE id = (SELECT MAX(id) FROM session_turns)")
+    conn.close()
+    path = next(config.CODEX_HOMES[0].glob(f"sessions/*{session_id}.jsonl"))
+    with path.open("a") as handle:
+        handle.writelines(json.dumps(record) + "\n" for record in records)
+    return session_id, sent["id"]
+
+
+def test_a_codex_message_nothing_ran_for_is_sent_again(world, four) -> None:
+    _, sent = codex_ran_out(world, four)
+
+    sync(world)
+
+    assert message(world, sent)["state"] == "queued" and message(world, sent)["quota_hold"]
+
+
+def test_codex_work_with_a_tool_call_is_not_repeated(world, four) -> None:
+    call = {"type": "response_item", "timestamp": "2036-01-01T00:00:00Z",
+            "payload": {"type": "function_call", "name": "exec_command"}}
+    _, sent = codex_ran_out(world, four, call)
+
+    sync(world)
+
+    assert message(world, sent)["state"] == "sent"
+    assert "Continue the task" in one(world, "SELECT text FROM messages WHERE quota_hold IS NOT NULL")["text"]
+
+
+def test_codex_s_own_reading_frees_a_thread_before_the_stated_time(world, four) -> None:
+    item = put_item(world)
+    session_id = working_session(world, four, "codex", item)
+    notice = "You've hit your usage limit. Try again at Dec 14th, 2036 9:57 PM."
+    run_out(world, session_id, notice, "codex_threads", "failed")
+    held = say(world, session_id, "Carry on")
+    assert held["quota_hold"], held
+    room = datetime.now(UTC) + timedelta(minutes=1)
+    reading = provider_quota.readings(None, lambda: room)
+    later = room + timedelta(minutes=1)
+
+    sync(world, later, reading)
+
+    assert message(world, held["id"])["quota_hold"] is None
+    assert due(world, later) == [held["id"]]
+    # The same limit stops a turn again: the reading was wrong about it, so it frees nothing more.
+    run_out(world, session_id, notice, "codex_threads", "failed")
+    again = datetime.now(UTC) + timedelta(minutes=2)
+    conn = db.connect(world.db_path)
+    until = provider_quota.out_until(conn, "codex", "Codex", again, provider_quota.readings(None, lambda: again))
+    conn.close()
+    assert until is not None
+
+
+def test_a_switch_that_failed_can_be_asked_again(world, four, task, monkeypatch) -> None:
+    _, session_id = task
+    real = world.deliverer.codex.start_for_message
+    calls: list[int] = []
+
+    def down_once(*args, **kwargs):
+        if not calls:
+            calls.append(1)
+            raise CodexError("Codex is down")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(world.deliverer.codex, "start_for_message", down_once)
+    run_out(world, session_id)
+    first = say(world, session_id, "Please finish it")
+    say(world, session_id, "And the docs")
+    sync(world)
+    asked = card(world)
+    world.client.post(f"/api/steps/{asked['id']}/quota-switch", json={"provider": "codex"}, headers=world.user())
+    assert message(world, first["id"])["state"] == "failed", message(world, first["id"])
+    sync(world)
+
+    response = world.client.post(f"/api/steps/{card(world)['id']}/quota-switch", json={"provider": "codex"},
+                                 headers=world.user())
+
+    assert response.status_code == 200, response.text
+    assert message(world, first["id"])["state"] == "sent", message(world, first["id"])

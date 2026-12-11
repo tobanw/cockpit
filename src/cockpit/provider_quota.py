@@ -57,8 +57,39 @@ CONTINUE = (
     " you were on from where it stopped."
 )
 OPEN_CARDS = f"SELECT s.* FROM steps s WHERE {store.OPEN} AND s.need LIKE 'quota:%'"
-# usage reading of Antigravity's limits (gemini_usage.Quota.read), asked only when a Gemini quota is in question.
-Reading = Callable[[datetime], dict[str, Any]] | None
+# What the provider itself last said of a quota, (provider, group, now) -> (read at, when it returns): a time to
+# return means used up, none means there was room when read. None when it has said nothing.
+Reading = Callable[[str, str, datetime], tuple[datetime | None, datetime | None] | None] | None
+
+
+def readings(
+    antigravity: Callable[[datetime], dict[str, Any]] | None, codex_until: Callable[[], datetime | None] | None
+) -> Reading:
+    """A Reading from Antigravity's limits (gemini_usage.Quota.read) and Codex's own answer about its account
+    (codex.CodexAccount.quota_until: the reset of a used-up window, else the time it showed room)."""
+
+    def read(provider: str, group: str, now: datetime) -> tuple[datetime | None, datetime | None] | None:
+        if provider == "codex":
+            until = codex_until() if codex_until is not None else None
+            if until is None:
+                return None
+            return (None, until) if until > now else (until, None)
+        if antigravity is None:
+            return None
+        figures = antigravity(now)
+        captured = rank.parse_time(figures.get("captured_at"))
+        windows = next(
+            ([each["week"], each["five_hour"]] for each in figures.get("groups", []) if each["name"] == group), None
+        )
+        if windows is None or captured is None:
+            return None
+        full = [
+            rank.parse_time(window["resets_at"]) for window in windows
+            if window["used"] is not None and window["used"] >= 100 and window["resets_at"]
+        ]
+        return captured, max((each for each in full if each > now), default=None)
+
+    return read
 
 
 def returns_at(provider: str, text: str, at: datetime) -> datetime | None:
@@ -111,6 +142,15 @@ def _session(conn: sqlite3.Connection, session_id: str) -> dict[str, Any] | None
     ).fetchone())
 
 
+def _stale(conn: sqlite3.Connection, row: dict[str, Any]) -> bool:
+    """The notice is left over: something wrote the session's row since its last turn ended, such as a change of
+    model, or that turn is not recorded yet."""
+    return conn.execute(
+        "SELECT MAX(julianday(ended_at)) < julianday(?) FROM session_turns WHERE session_id = ?",
+        (row["updated_at"], row["session_id"]),
+    ).fetchone()[0] == 1
+
+
 def _stopped(row: dict[str, Any]) -> tuple[datetime, datetime] | None:
     """(when, until when) for a session whose last turn ended on its quota."""
     if row["state"] == "working" or (row["provider"] == "codex" and row["state"] != "failed"):
@@ -126,11 +166,15 @@ def record_stops(conn: sqlite3.Connection) -> None:
     changed = False
     for row in _sessions(conn):
         stop = _stopped(row)
-        if stop is None:
+        if stop is None or _stale(conn, row):
             continue
         key = f"{row['provider']}|{model_group(row['provider'], row['model'])}"
-        if key not in kept or datetime.fromisoformat(kept[key]["at"]) < stop[0]:
-            kept[key] = {"at": stop[0].isoformat(), "until": stop[1].isoformat()}
+        old = kept.get(key)
+        if old is None or datetime.fromisoformat(old["at"]) < stop[0]:
+            # A reading said there was room and the same outage stopped a turn again: readings are wrong about it.
+            firm = old is not None and abs(datetime.fromisoformat(old["until"]) - stop[1]) < SAME_OUTAGE and (
+                old.get("firm", False) or old.get("freed", False))
+            kept[key] = {"at": stop[0].isoformat(), "until": stop[1].isoformat(), "firm": firm}
             changed = True
     if changed:
         db.kv_set(conn, OUTAGES, kept)
@@ -155,27 +199,28 @@ def out_until(
     conn: sqlite3.Connection, provider: str, group: str, now: datetime, reading: Reading = None
 ) -> datetime | None:
     """When this quota returns, or None while it is not known to be used up. The newest evidence wins: a notice, a
-    later turn that ran, or for Antigravity its own usage figures."""
+    later turn that ran, or what the provider itself says of its limits."""
     record_stops(conn)
-    stop = (db.kv_get(conn, OUTAGES) or {}).get(f"{provider}|{group}")
+    kept = db.kv_get(conn, OUTAGES) or {}
+    stop = kept.get(f"{provider}|{group}")
     at, until = (datetime.fromisoformat(stop["at"]), datetime.fromisoformat(stop["until"])) if stop else (None, None)
     if until is not None and (until + AFTER_RESET <= now or _ran_since(conn, provider, group, at)):
         at, until = None, None
-    if provider != "gemini" or reading is None:
+    answer = reading(provider, group, now) if reading is not None else None
+    if answer is None:
         return until
-    figures = reading(now)
-    captured = rank.parse_time(figures.get("captured_at"))
-    windows = next(
-        ([each["week"], each["five_hour"]] for each in figures.get("groups", []) if each["name"] == group), None
-    )
-    if windows is None or captured is None or (at is not None and captured <= at):
+    captured, back = answer
+    if at is not None and captured is not None and captured <= at:
         return until
-    full = [
-        rank.parse_time(window["resets_at"]) for window in windows
-        if window["used"] is not None and window["used"] >= 100 and window["resets_at"]
-    ]
-    # Read after the notice, so these figures say whether it still holds.
-    return max((each for each in full if each > now), default=None)
+    if back is not None:
+        return back
+    if stop is None or until is None:
+        return None
+    if stop.get("firm"):
+        return until
+    if not stop.get("freed"):
+        db.kv_set(conn, OUTAGES, kept | {f"{provider}|{group}": stop | {"freed": True}})
+    return None
 
 
 def task_of(conn: sqlite3.Connection, message: dict[str, Any]) -> dict[str, Any] | None:
@@ -229,22 +274,49 @@ def said(moment: datetime, now: datetime) -> str:
     return f"{day} {local.hour % 12 or 12}:{local:%M}{'am' if local.hour < 12 else 'pm'}"
 
 
-def hold(conn: sqlite3.Connection, ids: list[int], until: datetime, now: datetime) -> None:
-    """Keep claimed or sent messages waiting for the quota."""
+def hold(conn: sqlite3.Connection, ids: list[int], until: datetime, now: datetime, was: str) -> None:
+    """Keep messages waiting for the quota. `was` is the state they are held from; one that changed meanwhile, as a
+    dismissed one has, stays as it is."""
     detail = f"Held: out of quota until {said(until, now)}."
     with db.transaction(conn):
         for message_id in ids:
             conn.execute(
                 "UPDATE messages SET state = 'queued', via = NULL, sent_at = NULL, capacity_since = NULL,"
-                " waits_since = COALESCE(waits_since, ?), quota_hold = ?, detail = ? WHERE id = ?",
-                (db.now_iso(), until.isoformat(), detail, message_id),
+                " waits_since = COALESCE(waits_since, ?), quota_hold = ?, detail = ? WHERE id = ? AND state = ?"
+                " AND dismissed_at IS NULL",
+                (db.now_iso(), until.isoformat(), detail, message_id, was),
             )
 
 
-def _did_work(conn: sqlite3.Connection, session: dict[str, Any], reply: str) -> bool:
+def _codex_called(session_id: str, since: datetime) -> bool:
+    """Whether the thread's own record holds a tool call made since `since`; True where there is no record to read,
+    so that work is not repeated."""
+    paths = handovers.codex_rollouts(session_id)
+    if not paths:
+        return True
+    for line in max(paths, key=lambda path: path.stat().st_mtime).read_text().split("\n"):
+        if '_call"' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue  # a record cut short as it is written
+        kind = (entry.get("payload") or {}).get("type", "")
+        if entry.get("type") == "response_item" and kind.endswith("_call"):
+            at = rank.parse_time(entry.get("timestamp"))
+            if at is None or at >= since:
+                return True
+    return False
+
+
+def _did_work(conn: sqlite3.Connection, session: dict[str, Any], turn: sqlite3.Row) -> bool:
     """The turn that ended on the notice got somewhere first: it said something else, or made a tool call."""
+    reply = turn["reply"]
     if session["provider"] == "codex":
-        return bool(reply.strip()) and CODEX_NOTICE.match(reply.strip()) is None
+        words = reply.strip()
+        if words and CODEX_NOTICE.match(words) is None:
+            return True
+        return _codex_called(session["session_id"], datetime.fromisoformat(turn["started_at"]))
     if GEMINI_NOTICE.sub("", reply).strip():
         return True
     calls = conn.execute(
@@ -270,45 +342,61 @@ def take_back_lost(conn: sqlite3.Connection, now: datetime, checkouts_dir: Path)
             continue
         if session["name"] in store.SWEEP_SESSION_NAMES:
             continue
-        turns = conn.execute(
-            "SELECT started_at, ended_at, reply FROM session_turns WHERE session_id = ?"
-            " ORDER BY julianday(ended_at) DESC, id DESC LIMIT 2",
-            (session["session_id"],),
-        ).fetchall()
-        if not turns:
-            continue
-        turn = turns[0]
-        before = turns[1]["ended_at"] if len(turns) > 1 else None
-        # The turn's messages were marked sent as it started; sent_at keeps whole seconds.
-        lost = db.rows(conn.execute(
-            "SELECT * FROM messages WHERE session_id = ?1 AND state = 'sent' AND dismissed_at IS NULL"
-            " AND julianday(sent_at) >= julianday(?2) - 5.0 / 86400 AND julianday(sent_at) <= julianday(?3) + 60.0 / 86400"
-            " AND (?4 IS NULL OR julianday(sent_at) >= julianday(?4) - 1.0 / 86400) ORDER BY id",
-            (session["session_id"], turn["started_at"], turn["ended_at"], before),
-        ).fetchall())
-        lost = [
-            each for each in lost
-            if not each["detail"].endswith(STOPPED) and (task := task_of(conn, each)) is not None and not _ended(task)
-        ]
-        if not lost:
-            continue
-        with db.transaction(conn):
-            if _did_work(conn, session, turn["reply"]):
-                # The session has the messages; only what is left of the turn waits.
-                text = CONTINUE.format(provider=config.PROVIDER_NAMES[session["provider"]])
-                task = task_of(conn, lost[0])
-                assert task is not None  # `lost` keeps only messages with one
-                target = {"item_id": task["id"], "session_id": session["session_id"]}
-                ids = [store.create_message(conn, ACTOR, text, target, checkouts_dir)["id"]]
-                conn.executemany(
-                    "UPDATE messages SET detail = detail || ? WHERE id = ?", [(STOPPED, each["id"]) for each in lost],
-                )
-            else:
-                ids = [each["id"] for each in lost]
-            hold(conn, ids, stop[1], now)
-            for message_id in ids:
-                patterns.record(conn, "message.held", ACTOR, lost[0]["item_id"], None, None, {"message_id": message_id})
-        log.info("held message(s) %s: %s had no quota for session %s", ids, session["provider"], session["session_id"])
+        try:
+            _take_back(conn, session, stop[1], now, checkouts_dir)
+        except Exception:  # one session's trouble must not stop the others being held, released and asked about
+            log.exception("holding what session %s lost to its quota failed", session["session_id"])
+
+
+def _take_back(
+    conn: sqlite3.Connection, session: dict[str, Any], until: datetime, now: datetime, checkouts_dir: Path
+) -> None:
+    turns = conn.execute(
+        "SELECT started_at, ended_at, reply FROM session_turns WHERE session_id = ?"
+        " ORDER BY julianday(ended_at) DESC, id DESC LIMIT 2",
+        (session["session_id"],),
+    ).fetchall()
+    if not turns or _stale(conn, session):
+        return
+    turn = turns[0]
+    before = turns[1]["ended_at"] if len(turns) > 1 else None
+    # The turn's messages were marked sent as it started; sent_at keeps whole seconds.
+    lost = db.rows(conn.execute(
+        "SELECT * FROM messages WHERE session_id = ?1 AND state = 'sent' AND dismissed_at IS NULL"
+        " AND julianday(sent_at) >= julianday(?2) - 1.0 / 86400 AND julianday(sent_at) <= julianday(?3) + 60.0 / 86400"
+        " AND (?4 IS NULL OR julianday(sent_at) >= julianday(?4) - 1.0 / 86400) ORDER BY id",
+        (session["session_id"], turn["started_at"], turn["ended_at"], before),
+    ).fetchall())
+    lost = [
+        each for each in lost
+        if not each["detail"].endswith(STOPPED) and (task := task_of(conn, each)) is not None and not _ended(task)
+    ]
+    if not lost:
+        return
+    # A message that moved the task here has done that, and sending it again would move it twice.
+    moved = any(
+        conn.execute("SELECT 1 FROM session_handovers WHERE message_id = ?", (each["id"],)).fetchone()
+        for each in lost
+    )
+    with db.transaction(conn):
+        if moved or _did_work(conn, session, turn):
+            # The session has the messages; only what is left of the turn waits.
+            text = CONTINUE.format(provider=config.PROVIDER_NAMES[session["provider"]])
+            task = task_of(conn, lost[0])
+            assert task is not None  # `lost` keeps only messages with one
+            target = {"item_id": task["id"], "session_id": session["session_id"]}
+            ids = [store.create_message(conn, ACTOR, text, target, checkouts_dir)["id"]]
+            conn.executemany(
+                "UPDATE messages SET detail = detail || ? WHERE id = ?", [(STOPPED, each["id"]) for each in lost],
+            )
+            was = "queued"
+        else:
+            ids = [each["id"] for each in lost]
+            was = "sent"
+        hold(conn, ids, until, now, was)
+        for message_id in ids:
+            patterns.record(conn, "message.held", ACTOR, lost[0]["item_id"], None, None, {"message_id": message_id})
+    log.info("held message(s) %s: %s had no quota for session %s", ids, session["provider"], session["session_id"])
 
 
 def held(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -328,12 +416,15 @@ def release(conn: sqlite3.Connection, now: datetime, reading: Reading) -> None:
             continue
         until = held_until(conn, message, now, reading)
         if until is None:
+            # Its wait for a running turn starts now, so it does not cut that turn short (SPEC MSG-7).
             conn.execute(
-                "UPDATE messages SET quota_hold = NULL, detail = '' WHERE id = ? AND state = 'queued'", (message["id"],)
+                "UPDATE messages SET quota_hold = NULL, detail = '', waits_since = ?"
+                " WHERE id = ? AND state = 'queued' AND quota_hold IS NOT NULL",
+                (now.isoformat(timespec="seconds"), message["id"]),
             )
             log.info("message %s no longer waits for quota", message["id"])
         elif until.isoformat() != message["quota_hold"]:
-            hold(conn, [message["id"]], until, now)
+            hold(conn, [message["id"]], until, now, "queued")
 
 
 def _switching(conn: sqlite3.Connection, session_id: str, provider: str) -> bool:
@@ -342,6 +433,11 @@ def _switching(conn: sqlite3.Connection, session_id: str, provider: str) -> bool
         "SELECT 1 FROM messages WHERE session_id = ? AND provider IS NOT NULL AND provider != ?"
         " AND state IN ('queued', 'sending')", (session_id, provider),
     ).fetchone() is not None
+
+
+def _owns(conn: sqlite3.Connection, message: dict[str, Any], item_id: int) -> bool:
+    """The message's session does the task, so its conversation is the one to move."""
+    return any(item["id"] == item_id for item in handovers.items(conn, message["session_id"]))
 
 
 def available(conn: sqlite3.Connection, provider: str, now: datetime, reading: Reading) -> bool:
@@ -433,7 +529,8 @@ def _ask_on(
     conn: sqlite3.Connection, item_id: int, messages: list[dict[str, Any]], card: dict[str, Any] | None,
     providers: tuple[str, ...], now: datetime, reading: Reading,
 ) -> None:
-    first = messages[0]
+    owned = [each for each in messages if each["session_id"] is not None and _owns(conn, each, item_id)]
+    first = (owned or messages)[0]
     found = destination(conn, first)
     if found is None or _switching(conn, first["session_id"], found[0]):
         return
@@ -458,7 +555,7 @@ def _ask_on(
         done = sum(row["status"] == "done" for row in same)
         if done:
             need = f"{need}:{done + 1}"
-    others = targets(conn, provider, providers, now, reading)
+    others = targets(conn, provider, providers, now, reading) if owned else []
     fields = _card_text(conn, messages, provider, group, until, others, now)
     if card is not None:
         need = card["need"]
@@ -506,7 +603,20 @@ def switch(
         ]
         if not waiting:
             raise store.Conflict("Nothing on this task waits for quota any more.")
+        waiting = [each for each in waiting if _owns(conn, each, step["item_id"])]
+        if not waiting:
+            raise store.Conflict("The held messages go to a session that no longer does this task.")
         message = next((each for each in waiting if each["author"] == "user"), waiting[0])
+        # An earlier switch that failed keeps its transfer, and only its own message can carry it out.
+        earlier = handovers.status(conn, message["session_id"])
+        if earlier is not None:
+            kept = store.get_message(conn, earlier["message_id"])
+            if earlier["session_id"] is not None or kept["state"] != "failed" or kept["dismissed_at"]:
+                raise store.Conflict(
+                    "An earlier change of agent for this session is unfinished. Retry its message, or pick Hold."
+                )
+            conn.execute("UPDATE messages SET state = 'queued' WHERE id = ?", (kept["id"],))
+            message = kept
         picked, chosen = model_defaults.task_start(conn, provider, {key: None for key in store.START_OPTION_KEYS})
         picked, options = store.start_options(conn, picked, chosen)
         conn.execute(
