@@ -84,16 +84,18 @@ async function main() {
       page.on("console", (message) => { if (/Content Security Policy/.test(message.text())) errors.push(message.text()); });
       await page.goto(info.origin);
       await page.locator("#next .next-card").waitFor({ timeout: 20e3 });
-      // The seeded team question above the card is not what these shots show.
-      const skip = page.locator("button", { hasText: "Skip" }).first();
-      if (await skip.isVisible().catch(() => false)) await skip.click();
       return page;
     };
     const card = (page) => page.locator("#next .next-card").first();
-    // The pause lets a card that is still fading in finish.
+    // The window grows to the card's height for the shot, so the pinned reply box covers none of it. The pause lets a
+    // card that is still fading in finish.
     const shot = async (page, name) => {
+      const size = page.viewportSize();
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      await page.setViewportSize({ width: size.width, height: Math.max(size.height, height + 80) });
       await sleep(1200);
-      await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+      await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+      await page.setViewportSize(size);
     };
     const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
@@ -102,6 +104,9 @@ async function main() {
     for (const group of ["queue", "ready_next", "snoozed", "with_agents"]) {
       for (const step of seeded[group]) await user("POST", `/api/steps/${step.id}/dismiss`, {});
     }
+
+    // A named team keeps the team question off the page.
+    await user("PUT", "/api/team", { team: "Alex: lists and sharing" });
 
     // A new card.
     await item("note:export-done", "Export done tasks");
