@@ -2510,6 +2510,12 @@ def create_app(
                 target = step["target"]
                 cache = caches[target["provider"]].get(target["session_id"]) if target else None
                 step["cache"] = None if cache is None else spend.cache_at(cache, now)
+                # The reply box's meters (SPEC SESSION-33): Claude sessions only, as Cockpit holds no prices or
+                # windows for the others.
+                step["meter"] = (
+                    spend.session_meter(step["cache"], spent.get(target["session_id"]))
+                    if target and target["provider"] == "claude" else None
+                )
         cards.enrich(conn, result)
         transcript_usages = view.usages
         for row in result["sessions"]:

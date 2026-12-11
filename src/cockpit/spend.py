@@ -82,6 +82,10 @@ PRICES = {
 }
 # What writing to the cache costs as a multiple of input's price, by the minutes the cache keeps what was written.
 CACHE_WRITE_MULTIPLIERS = {5: 1.25, 60: 2.0}
+# The context window in tokens of the models that have one other than DEFAULT_CONTEXT_WINDOW, by PRICES key. The
+# transcripts name a model without the window a session runs it with, so this is the model's largest.
+CONTEXT_WINDOWS = {"opus-5-5": 1_000_000, "sonnet-5-5": 1_000_000}
+DEFAULT_CONTEXT_WINDOW = 200_000
 # Models whose calls cost more when the prompt is long: the prompt's size in tokens above which they do, and their
 # prices then. A call's prompt is its input read fresh, written to the cache and read from it.
 LONG_PROMPT_PRICES = {"haiku-5-5": (100_000, (0.50, 2.50, 0.05))}
@@ -992,6 +996,45 @@ class SpendIndex:
                 }
             self._caches = (self._version, caches)
             return caches
+
+
+def context_window(model: str) -> int:
+    """The context window in tokens of the model a call named."""
+    return CONTEXT_WINDOWS.get(priced_as(model) or "", DEFAULT_CONTEXT_WINDOW)
+
+
+def session_meter(cache: dict[str, Any] | None, use: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What a card's reply box shows of the Claude session that gets its answer (SPEC SESSION-33), None without any of it.
+
+    `cache`: the session's cache as `cache_at` gives it; `use`: its use as `per_session` gives it, subagents' too.
+    `cost` is what its calls cost so far at API list prices. `context` is the input of its latest call against the
+    model's window: the conversation as that call sent it, before the reply it got. `next` is the least the next
+    request costs: that input at the price of reading it from the cache while the cache is warm (`warm_usd`), or of
+    writing it to the cache again when it is not (`cold_usd`; `usd` is the one that holds now). It leaves out the
+    reply that call gave, the tool results and message the next request adds, and the output and reasoning it
+    costs. A session with no cache (one a compaction just started anew) shows only its cost."""
+    model = priced_as(cache["model"] or "") if cache else None
+    cost = None if not use else {
+        "usd": use["usd"], "subagent_usd": use["subagent_usd"], "calls": use["calls"], "tokens": use["tokens"],
+        "usd_by_kind": use["usd_by_kind"],
+    }
+    if cache is None or model is None:
+        return None if cost is None else {"cost": cost, "context": None, "next": None}
+    tokens = cache["tokens"]
+    window = context_window(cache["model"])
+    per_input, _, per_read = call_prices(model, {"cache_read_input_tokens": tokens})
+    warm_usd = tokens * per_read / 1e6
+    cold_usd = tokens * per_input * CACHE_WRITE_MULTIPLIERS[cache["lifetime_minutes"]] / 1e6
+    warm = cache["minutes_left"] > 0
+    return {
+        "cost": cost,
+        "context": {"tokens": tokens, "window": window, "model": cache["model"]},
+        "next": {
+            "warm": warm, "usd": round(warm_usd if warm else cold_usd, 4), "warm_usd": round(warm_usd, 4),
+            "cold_usd": round(cold_usd, 4), "warm_until": cache["warm_until"], "minutes_left": cache["minutes_left"],
+            "lifetime_minutes": cache["lifetime_minutes"],
+        },
+    }
 
 
 def cache_at(cache: dict[str, Any], now: datetime) -> dict[str, Any]:

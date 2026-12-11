@@ -872,6 +872,13 @@ def test_each_step_shows_the_cache_of_the_session_that_gets_its_answer(world: Wo
         120_000, 60, 0.94, "claude-opus-5-5")
     # The sweeper reads it in `cockpit get` too.
     assert f"     cache warm {cache['minutes_left']} more min, 120K tokens, $0.94 to reload cold\n" in cli.summary(state)
+    # The reply box's meters (SESSION-33): the 120k of history in Opus 5.5's 1M window, read at $0.20 a million while
+    # warm or written again at $8 when cold, and what the session's one call cost: $8 a million written, $20 output.
+    meter = step_of(state)["meter"]
+    assert meter["context"] == {"tokens": 120_000, "window": 1_000_000, "model": "claude-opus-5-5"}
+    assert (meter["next"]["warm"], meter["next"]["usd"], meter["next"]["warm_usd"], meter["next"]["cold_usd"]) == (
+        True, 0.024, 0.024, 0.96)
+    assert (meter["cost"]["usd"], meter["cost"]["calls"]) == (0.96, 1)
     # Past its hour the cache expired.
     expired = stamped("msg_2", timedelta(minutes=90))
     transcript(projects, SESSION_A, [expired])
@@ -881,11 +888,14 @@ def test_each_step_shows_the_cache_of_the_session_that_gets_its_answer(world: Wo
     assert (step_of(state)["cache"]["warm_until"], step_of(state)["cache"]["minutes_left"]) == (
         until.strftime("%Y-%m-%dT%H:%M:%SZ"), 0)
     assert "     cache cold, 120K tokens\n" in cli.summary(state)
+    assert (step_of(state)["meter"]["next"]["warm"], step_of(state)["meter"]["next"]["usd"]) == (False, 0.96)
     # A Codex session's cache comes from Codex's files, which hold none for it here.
     world.cache.sessions = [replace(world.cache.sessions[0], provider="codex")]
     state = world.client.get("/api/state").json()
     assert step_of(state)["cache"] is None
     assert "cache " not in cli.summary(state)
+    # Cockpit holds no prices or windows for Codex's models, so its reply box has no meters.
+    assert step_of(state)["meter"] is None
 
 
 def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> None:
@@ -1442,3 +1452,41 @@ def test_use_counts_an_account_that_keeps_its_own_transcripts_folder(tmp_path: P
     subagent(own, SESSION, "a", [call("m3", 2, usage(output=10))])
     uses = index_of(projects).per_session(NOW)
     assert {session: use["calls"] for session, use in uses.items()} == {"44444444-4444-4444-8444-444444444444": 1, SESSION: 2}
+
+
+def cache_state(tokens: int, minutes_left: int, model: str = "claude-opus-5-5", lifetime: int = 5) -> dict[str, Any]:
+    return {"tokens": tokens, "warm_until": "2026-01-12T10:05:00Z", "minutes_left": minutes_left,
+            "lifetime_minutes": lifetime, "lifetime_estimated": False, "cold_usd": 0.0, "model": model}
+
+
+def test_the_next_request_costs_at_least_its_history_read_while_warm_and_written_when_cold() -> None:
+    # Opus 5.5: $4 a million input, a read $0.20, a 5-minute write 1.25 times input; an hour's write twice input.
+    warm = spend.session_meter(cache_state(200_000, 3), None)["next"]
+    assert (warm["warm"], warm["usd"], warm["warm_usd"], warm["cold_usd"]) == (True, 0.04, 0.04, 1.0)
+    cold = spend.session_meter(cache_state(200_000, 0), None)["next"]
+    assert (cold["warm"], cold["usd"]) == (False, 1.0)
+    assert spend.session_meter(cache_state(200_000, 0, lifetime=60), None)["next"]["usd"] == 1.6
+    # Sonnet 5 (one price list, a 200k window): $2 a million input.
+    older = spend.session_meter(cache_state(100_000, 0, model="claude-sonnet-5-20260101"), None)
+    assert older["next"]["usd"] == 0.25
+    assert older["context"]["window"] == 200_000
+
+
+def test_the_context_window_follows_the_model() -> None:
+    assert spend.context_window("claude-opus-5-5") == 1_000_000
+    assert spend.context_window("claude-sonnet-5-5-20260101") == 1_000_000
+    assert spend.context_window("claude-haiku-4-5") == 200_000
+    assert spend.context_window("example-model") == 200_000
+
+
+def test_a_session_without_a_cache_shows_only_its_cost_and_one_without_use_shows_nothing() -> None:
+    use = {"usd": 1.23, "subagent_usd": 0.2, "calls": 4, "tokens": {"fresh": 1, "cache_write": 2, "cache_read": 3, "output": 4},
+           "usd_by_kind": {"fresh": 0.0, "cache_write": 1.0, "cache_read": 0.2, "output": 0.03}}
+    assert spend.session_meter(None, use) == {
+        "cost": {"usd": 1.23, "subagent_usd": 0.2, "calls": 4, "tokens": use["tokens"], "usd_by_kind": use["usd_by_kind"]},
+        "context": None, "next": None,
+    }
+    assert spend.session_meter(None, None) is None
+    # With a cache but no use read yet, the context and the next request still show.
+    meter = spend.session_meter(cache_state(10_000, 2), None)
+    assert meter["cost"] is None and meter["context"]["tokens"] == 10_000

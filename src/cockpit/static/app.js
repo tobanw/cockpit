@@ -5449,6 +5449,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     capacityHint,
     h("div", { class: "composer-foot" }, turning, h("div", { class: "send-split" }, sendButton, ways)),
     ...(handOff && step ? [replyTools(step, key)].filter(Boolean) : []),
+    ...(step ? [sessionMeter(step)].filter(Boolean) : []),
     picker);
   box.refreshTurn = explain;
   // Nothing shows under the box about a message sent from it: Messages and the handed row say how it is doing, and the
@@ -5743,6 +5744,98 @@ function replyTools(step, replyKey) {
       fresh && key("fork", "Fresh session", "fresh-session-key", "A new session takes the card, with what you typed",
         (event) => startFresh(step, fresh.context, event.currentTarget, replyKey)),
       fresh && h("button", { class: "button small ghost", type: "button", onclick: () => dismissSuggestion(step, "session") }, "Not now")));
+}
+
+// Token counts in few letters: 840, 8.2k, 231k, 1.2M.
+function tokenWords(tokens) {
+  if (tokens >= 1e6) return `${(tokens / 1e6).toFixed(tokens >= 1e7 ? 0 : 1).replace(/\.0$/, "")}M`;
+  if (tokens >= 1e4) return `${Math.round(tokens / 1e3)}k`;
+  if (tokens >= 1e3) return `${(tokens / 1e3).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(tokens);
+}
+
+// Dollars as `spendDollars` writes them, with three digits under ten cents: what one request's input costs can be a
+// fraction of a cent.
+function meterDollars(usd) {
+  return usd >= 0.1 || usd === 0 ? spendDollars(usd) : `$${usd.toFixed(usd < 0.001 ? 4 : 3)}`;
+}
+
+// Along the bottom of a card's reply box (SESSION-33), for a Claude session: how full its context window is, what its
+// calls have cost so far at API list prices, and the least its next request costs, which is its whole history as input
+// (read from the cache while that is warm, written to it again when it has expired). Each opens a hover card with its
+// details, built when it opens, so the cache's warmth is read from `warm_until` at that moment.
+function sessionMeter(step) {
+  const meter = step.meter;
+  if (!meter || (!meter.context && !meter.cost)) return null;
+  const { context, cost, next } = meter;
+  const share = context ? context.tokens / context.window : 0;
+  const warmNow = () => secondsLeft(next.warm_until) > 0;
+  const nextUsd = () => (warmNow() ? next.warm_usd : next.cold_usd);
+  const note = (words) => h("span", { class: "uc-dim", text: words });
+  // `name` identifies the card to the tooltip, which finds the part again after a redraw.
+  const part = (name, cls, label, card, ...children) => {
+    const el = h("span", { class: `meter-part ${cls}`, role: "img", tabindex: "0", "aria-label": label, "data-tip-card": `meter-${name}:${step.id}` }, ...children);
+    el.tipCard = () => h("div", { class: "usage-card meter-card" }, card());
+    return el;
+  };
+  const bar = (cls) => {
+    const el = h("span", { class: `acct-bar meter-bar ${cls}` }, share > 0 && h("span", { class: "acct-fill" }));
+    el.style.setProperty("--used", `${Math.min(100, share * 100)}%`);
+    return el;
+  };
+  const parts = [];
+  if (context) {
+    const level = share >= 0.9 ? "over" : share >= 0.7 ? "near" : "";
+    const percent = (share * 100).toFixed(share > 0 && share < 0.1 ? 1 : 0);
+    const label = `Context window ${percent}% full: ${tokenWords(context.tokens)} of ${tokenWords(context.window)} tokens`;
+    parts.push(part("context", `meter-context ${level}`, label, () => h("div", { class: "uc-notes" },
+      h("span", { class: "uc-email", text: `Context window: ${percent}% full` }),
+      bar(level),
+      note(`${context.tokens.toLocaleString("en-US")} of ${context.window.toLocaleString("en-US")} tokens`),
+      note("Input tokens in the latest request."),
+      note(`Uses the largest window for ${modelLabel(ui.state, context.model)}.`)),
+    bar(level), h("span", { class: "meter-words", text: `Context ${percent}% of ${tokenWords(context.window)}` })));
+  }
+  if (cost) {
+    const tokens = cost.tokens;
+    const breakdown = [["fresh", "Uncached input"], ["cache_write", "Cache writes"], ["cache_read", "Cache reads"], ["output", "Output"]];
+    const total = spendDollars(cost.usd);
+    parts.push(part("cost", "meter-cost", `Estimated session cost ${total} at API list prices`, () => h("div", { class: "uc-notes" },
+      h("span", { class: "uc-email", text: `Estimated session cost ${total}` }),
+      note(`API list prices for ${cost.calls} ${cost.calls === 1 ? "call" : "calls"}, including subagents.`),
+      breakdown.map(([kind, label]) => note(`${label} · ${tokenWords(tokens[kind])} tokens · ${spendDollars(cost.usd_by_kind[kind])}`)),
+      cost.subagent_usd > 0 && note(`${spendDollars(cost.subagent_usd)} of the total came from subagents.`)),
+    h("span", { class: "meter-words", text: `${total} est. spent` })));
+  }
+  if (next && context) {
+    const warm = warmNow();
+    const label = (usd) => `Estimated next request lower bound ${meterDollars(usd)}`;
+    const words = h("span", { class: "meter-words", text: `Next ≥ ${meterDollars(nextUsd())}` });
+    const state = h("span", { class: "meter-state", text: warm ? "cached" : "cold" });
+    const nextPart = part("next", `meter-next ${warm ? "warm" : "cold"}`, label(nextUsd()), () => {
+      const left = Math.ceil(secondsLeft(next.warm_until) / 60);
+      const history = `${context.tokens.toLocaleString("en-US")} tokens of history`;
+      return h("div", { class: "uc-notes" },
+        h("span", { class: "uc-email", text: label(nextUsd()) }),
+        note(`Based on the ${history} in the latest request.`),
+        left > 0
+          ? note(`Cached for about ${left} more min. Reloading after expiry is estimated at ${meterDollars(next.cold_usd)}.`)
+          : note(`Cache expired. The estimate uses the cache write price. It was ${meterDollars(next.warm_usd)} with a warm cache.`),
+        note("History input only. Your new message, the last reply, tool results, reasoning and output are extra."));
+    }, words, state);
+    if (warm) {
+      nextPart.dataset.meterWarmUntil = next.warm_until;
+      nextPart.expireCache = () => {
+        delete nextPart.dataset.meterWarmUntil;
+        nextPart.classList.replace("warm", "cold");
+        nextPart.setAttribute("aria-label", label(next.cold_usd));
+        words.textContent = `Next ≥ ${meterDollars(next.cold_usd)}`;
+        state.textContent = "cold";
+      };
+    }
+    parts.push(nextPart);
+  }
+  return h("div", { class: "session-meter", role: "group", "aria-label": "Session usage" }, parts);
 }
 
 function dismissSuggestion(step, kind) {
@@ -7145,6 +7238,10 @@ function tickTimers() {
   // A paused clock pulses with the seconds (TRACK-6); one class on the page keeps every paused clock in
   // step, and a redraw does not restart it.
   document.body.classList.toggle("pulse-dim");
+  // The reply box stays in place while someone types, even if its prompt cache expires.
+  for (const el of document.querySelectorAll("[data-meter-warm-until]")) {
+    if (secondsLeft(el.dataset.meterWarmUntil) === 0) el.expireCache();
+  }
   for (const el of document.querySelectorAll("[data-timer-start]")) {
     const text = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
     if (el.textContent !== text) el.textContent = text;
