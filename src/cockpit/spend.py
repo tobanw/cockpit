@@ -510,7 +510,8 @@ class SpendIndex:
     def refresh(self, now: datetime) -> None:
         """Read what was appended to every transcript written within HORIZON_DAYS."""
         oldest = (now - timedelta(days=HORIZON_DAYS)).timestamp()
-        for path in self.projects_dir.glob("**/*.jsonl"):
+        found = ((root, path) for root in config.transcript_folders(self.projects_dir) for path in root.glob("**/*.jsonl"))
+        for root, path in found:
             try:
                 stat = path.stat()
             except OSError:
@@ -521,14 +522,14 @@ class SpendIndex:
             if known is not None and stat.st_size == known.offset:
                 continue
             try:
-                self._read(path, known, stat.st_size)
+                self._read(root, path, known, stat.st_size)
             except OSError as exc:
                 log.error("reading %s for Claude use failed: %s", path, exc)
         self.ready_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def _read(self, path: Path, known: Transcript | None, size: int) -> None:
+    def _read(self, root: Path, path: Path, known: Transcript | None, size: int) -> None:
         if known is None:
-            parts = path.relative_to(self.projects_dir).parts
+            parts = path.relative_to(root).parts
             subagent = "subagents" in parts
             known = Transcript(session_id=parts[1] if subagent else path.stem, subagent=subagent)
             # The page reads only the transcripts in _files, so a new one is read without the lock.

@@ -12,7 +12,7 @@ from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from pathlib import Path
 
-from cockpit import spend
+from cockpit import config, spend
 
 log = logging.getLogger(__name__)
 
@@ -26,8 +26,8 @@ class _PublishingIndex(spend.SpendIndex):
         super().__init__(projects_dir)
         self.output = output
 
-    def _read(self, path: Path, known: spend.Transcript | None, size: int) -> None:
-        super()._read(path, known, size)
+    def _read(self, root: Path, path: Path, known: spend.Transcript | None, size: int) -> None:
+        super()._read(root, path, known, size)
         # send serializes before returning, so a later refresh cannot mutate a record still being sent.
         try:
             self.output.send(("transcript", path, self._files[path], self.unpriced))
@@ -44,7 +44,8 @@ class _ForwardLogs(logging.Handler):
         self.output.send(("log", record.name, record.levelno, self.format(record)))
 
 
-def _run(projects_dir: Path, output: Connection) -> None:
+def _run(projects_dir: Path, accounts: tuple[config.Account, ...], output: Connection) -> None:
+    config.ACCOUNTS = accounts  # the worker reads the transcript folders its server reads
     root = logging.getLogger()
     root.handlers = [_ForwardLogs(output)]
     root.setLevel(logging.INFO)
@@ -116,7 +117,7 @@ def start(index: spend.SpendIndex) -> Worker:
     """Start a parser with its own Python interpreter; only the parent/child pipe carries parsed records."""
     context = multiprocessing.get_context("spawn")
     reader, writer = context.Pipe(duplex=False)
-    process = context.Process(target=_run, args=(index.projects_dir, writer), name="cockpit-usage-index", daemon=True)
+    process = context.Process(target=_run, args=(index.projects_dir, config.ACCOUNTS, writer), name="cockpit-usage-index", daemon=True)
     try:
         process.start()
     except BaseException:

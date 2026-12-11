@@ -93,7 +93,7 @@ def _transcript_paths(session: Session) -> list[Path]:
         return [path] if path.is_file() else []
     if session.provider == "grok":
         return list(config.GROK_SESSIONS.glob(f"*/{session.session_id}/chat_history.jsonl"))
-    return list(sessions.PROJECTS_DIR.glob(f"*/{session.session_id}.jsonl"))
+    return list(sessions.transcript_files(f"*/{session.session_id}.jsonl"))
 
 
 def _transcript(session: Session, folder: Path) -> tuple[Path, list[str], list[str]]:

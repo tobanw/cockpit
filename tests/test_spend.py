@@ -1432,3 +1432,13 @@ def test_usage_without_a_saved_reading_still_waits_for_its_first_count(world: Wo
     assert reading["refreshing"] is True
     with db.connect(world.db_path) as conn:
         assert db.kv_get(conn, "spend-report-v3:week") is None
+
+
+def test_use_counts_an_account_that_keeps_its_own_transcripts_folder(tmp_path: Path, claude_accounts) -> None:
+    _, work = claude_accounts
+    projects, own = tmp_path / "projects", work.folder / "projects"
+    transcript(projects, "44444444-4444-4444-8444-444444444444", [prompt(0, "go"), call("m1", 1, usage(output=10))])
+    transcript(own, SESSION, [prompt(0, "go"), call("m2", 1, usage(output=10))])
+    subagent(own, SESSION, "a", [call("m3", 2, usage(output=10))])
+    uses = index_of(projects).per_session(NOW)
+    assert {session: use["calls"] for session, use in uses.items()} == {"44444444-4444-4444-8444-444444444444": 1, SESSION: 2}
