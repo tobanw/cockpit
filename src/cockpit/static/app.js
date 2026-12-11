@@ -6128,7 +6128,8 @@ function answerButtons(step, target, taskDone) {
         onclick: (event) => (action
           ? answerAction(step, action)
           : closes
-            ? finishItem(step, "complete", text, "", [], "", null, event.currentTarget)
+            // The whole split key goes down with the close, its "+" with it.
+            ? finishItem(step, "complete", text, "", [], "", null, event.currentTarget.closest(".answer-split") || event.currentTarget)
             : handOffStep(step, text, step.target ? { session_id: step.target.session_id } : newSessionWhere(step), [], target,
               flightStart(step, event.currentTarget), null, null)),
       }, closes && icon("done"), !action && !closes && !step.target && sessionBot(), h("span", { class: "answer-words", text }));
@@ -13855,7 +13856,7 @@ function nextStepAction(key) {
   }
   // With Task done hidden beside a closing answer (CONTROL-31), E presses that answer.
   const closer = finishing && !(ui.drafts.get(reply) || "").trim() && closingAnswer(step);
-  if (closer) finishItem(step, "complete", closer.text, "", [], "", null, document.querySelector(`[data-step="${step.id}"] .answers .button.closes:not(.task-done)`));
+  if (closer) finishItem(step, "complete", closer.text, "", [], "", null, document.querySelector(`[data-step="${step.id}"] .answers :is(.answer-split, .button).closes:not(.task-done)`));
   else if (finishing) taskDone(step, reply, document.querySelector(`[data-step="${step.id}"] .task-done`));
   else if (key === "e") act(step, "done");
   else if (key === "x") act(step, "dismiss");
