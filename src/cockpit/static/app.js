@@ -5768,7 +5768,7 @@ function openRename(item) {
 }
 
 // Live chat (NEXT-75): quick questions in a panel beside the card, answered by a read-only copy of the step's
-// session. The session hears the exchange with the user's next action on the card. The panel is built once and
+// session. The session hears the exchange with the user's next reply or Task done on the card. The panel is built once and
 // only its thread is drawn again, so a poll never takes the words being typed.
 const liveChat = { stepId: null, panel: null, drafts: new Map() };
 const CHAT_WIDTH_KEY = "cockpit.chat-width";
@@ -5888,7 +5888,7 @@ function openLiveChat(step) {
     h("div", {}, h("h2", { text: "Live chat" }), h("p", { class: "chat-about" })),
     iconButton("x", "Close live chat", { class: "button small ghost", onclick: closeLiveChat })),
   h("div", { class: "chat-thread", "aria-live": "polite" }),
-  h("p", { class: "chat-note", text: "The session hears this with your next action on the card." }),
+  h("p", { class: "chat-note", text: "The session hears this with your next reply or Task done." }),
   h("form", { class: "chat-form", onsubmit: (event) => { event.preventDefault(); submit(); } },
     area, h("button", { class: "button primary small", type: "submit", text: "Ask" })));
   liveChat.stepId = step.id;

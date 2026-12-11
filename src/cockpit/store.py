@@ -1386,8 +1386,10 @@ def _mentioned_links(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int,
                 mentioned[item_id].append({"label": label, "url": url, "step_id": step_id})
 
     marks = ", ".join("?" for _ in item_ids)
+    # A database part way through its upgrade has no brief column yet.
+    briefs = "brief" if any(column[1] == "brief" for column in conn.execute("PRAGMA table_info(steps)")) else "NULL AS brief"
     for step in conn.execute(
-        f"SELECT id, item_id, core_links, body, details, brief FROM steps WHERE item_id IN ({marks}) ORDER BY id",
+        f"SELECT id, item_id, core_links, body, details, {briefs} FROM steps WHERE item_id IN ({marks}) ORDER BY id",
         item_ids,
     ).fetchall():
         core_links = [] if step["core_links"] == "[]" else json.loads(step["core_links"])
@@ -2165,7 +2167,9 @@ def refuse_unexplained_rewrite(conn: sqlite3.Connection, fields: dict[str, Any],
         "SELECT * FROM steps WHERE item_id = ? AND need = ? AND status = 'open' AND withdrawn_at IS NULL",
         (fields["item_id"], fields["need"]),
     ).fetchone())
-    if existing is None or not any(name in fields and existing[name] != fields[name] for name in STEP_TEXT_FIELDS):
+    if existing is None or not any(
+        name in fields and _comparable(name, existing[name]) != _comparable(name, fields[name]) for name in STEP_TEXT_FIELDS
+    ):
         return
     presses = ", ".join("?" for _ in _USER_PRESSES)
     acted_at = conn.execute(
@@ -2679,6 +2683,15 @@ def dismiss_suggestion(conn: sqlite3.Connection, step_id: int, kind: str) -> dic
     return get_step(conn, step_id)
 
 
+def _comparable(name: str, value: Any) -> Any:
+    """A step field as a put would store it, so a repeat that leaves defaults out reads as no rewrite."""
+    if name == "details" and value:
+        return _whole_details(value)
+    if name == "suggested_session" and value:
+        return {key: part for key, part in value.items() if key != "session_id"}
+    return value
+
+
 def _whole_details(details: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each section with its body and its nested sections spelled out, however little the put gave."""
     return [
@@ -2785,6 +2798,8 @@ def _check_step_text(sent: dict[str, Any], need: str, actor: str) -> None:
             problems.append("suggested_session needs a reason")
         if not (suggested_session.get("context") or "").strip():
             problems.append("suggested_session needs a self-contained context brief")
+        elif len(suggested_session["context"]) > DETAIL_CHARS:
+            problems.append(f"suggested_session.context is over {DETAIL_CHARS} characters")
         elif FORGED_HEADER.search(suggested_session.get("context") or ""):
             problems.append("suggested_session.context may not contain a line like Cockpit's sender header")
     if problems:
@@ -4059,8 +4074,10 @@ def _takes_page_answers(conn: sqlite3.Connection, step_id: int) -> bool:
     """Whether page comments or choices wait to go with the user's next answer to the step (`hand_off`)."""
     return conn.execute(
         "SELECT EXISTS (SELECT 1 FROM page_comments WHERE step_id = ? AND state = 'unsent')"
-        " OR EXISTS (SELECT 1 FROM page_choices WHERE step_id = ? AND message_id IS NULL)",
-        (step_id, step_id),
+        " OR EXISTS (SELECT 1 FROM page_choices WHERE step_id = ? AND message_id IS NULL)"
+        " OR EXISTS (SELECT 1 FROM side_chats c JOIN steps s ON s.id = ? WHERE c.mode = 'live' AND c.state = 'answered'"
+        " AND c.item_id = s.item_id AND (c.step_id = s.id OR c.step_id IS NULL) AND c.forwarded_message_id IS NULL)",
+        (step_id, step_id, step_id),
     ).fetchone()[0] == 1
 
 
@@ -6497,7 +6514,7 @@ def _rendered_step(step: dict[str, Any], revisions: dict[int, int], verdicts: di
         # A draft is posted elsewhere as it stands, where a link to Cockpit's page means nothing.
         "draft_html": markdown_html(step["draft"], NO_REFS),
         "details": rendered_details(step["details"], revisions, refs),
-        "brief_html": brief_html(step.get("brief"), refs),
+        "brief_html": brief_html(step.get("brief"), revisions, refs),
         # A command put before NEXT-40 has no explanation; it shows without one.
         "command": step["command"] and step["command"] | {"explain_html": markdown_html(step["command"].get("explain", ""), refs)},
     }
@@ -6513,9 +6530,12 @@ def rendered_details(details: list[dict[str, Any]], revisions: dict[int, int], r
     ]
 
 
-def brief_html(brief: dict[str, Any] | None, refs: Refs) -> dict[str, str]:
+def brief_html(brief: dict[str, Any] | None, revisions: dict[int, int], refs: Refs) -> dict[str, str]:
     """Each briefing field the step has, as HTML (SPEC NEXT-71)."""
-    return {field: markdown_html(brief[field], refs) for field in BRIEF_FIELDS if brief and (brief.get(field) or "").strip()}
+    return {
+        field: step_markdown_html(brief[field], revisions, refs)
+        for field in BRIEF_FIELDS if brief and (brief.get(field) or "").strip()
+    }
 
 
 def _record_closure(

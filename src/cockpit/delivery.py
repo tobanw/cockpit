@@ -1803,6 +1803,12 @@ def _after_send(conn, message: dict, started: bool, new_session_id: str | None) 
         conn.execute("UPDATE items SET touched_at = ? WHERE id = ?", (now, message["item_id"]))
     if started:
         conn.execute("UPDATE items SET start_options = NULL WHERE id = ?", (message["item_id"],))
+    if new_session_id and message.get("hands_off"):
+        # A card that named its session now goes to the one it was handed to, also after it comes back (SPEC NEXT-74).
+        conn.execute(
+            "UPDATE steps SET session_id = ? WHERE id = ? AND handoff_message_id = ? AND session_id IS NOT NULL",
+            (new_session_id, message["step_id"], message["id"]),
+        )
     if new_session_id and new_session_id not in item["sessions"]:
         conn.execute(
             "UPDATE items SET sessions = ?, updated_at = ?, updated_by = ? WHERE id = ?",

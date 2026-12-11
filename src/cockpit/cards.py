@@ -30,21 +30,23 @@ def enrich(conn: sqlite3.Connection, state: dict[str, Any]) -> None:
         return
     refs = store.mention_refs(conn)
     revisions = dict(conn.execute("SELECT id, revision FROM item_pages").fetchall())
+    replies = _last_replies(conn, [step["id"] for step in steps])
     for step in steps:
-        message = _last_message(conn, step["item_id"])
+        message = replies.get(step["id"])
         step["returned"] = message and _returned(conn, step, message, revisions, refs)
         step["suggest"] = _suggestions(conn, step)
         step["fresh_context"] = fresh_context(step, message)
 
 
-def _last_message(conn: sqlite3.Connection, item_id: int) -> dict[str, Any] | None:
-    """The user's latest message from one of the item's cards, with the card's version they sent it from."""
-    return db.row(conn.execute(
-        "SELECT text, created_at, step_version FROM messages WHERE item_id = ? AND author = 'user'"
-        " AND step_version IS NOT NULL AND state IN ('queued', 'sending', 'sent') AND dismissed_at IS NULL"
-        " ORDER BY id DESC LIMIT 1",
-        (item_id,),
-    ).fetchone())
+def _last_replies(conn: sqlite3.Connection, step_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """By card, the user's latest message sent from it, with the card's version they sent it from."""
+    marks = ", ".join("?" for _ in step_ids)
+    rows = conn.execute(
+        f"SELECT step_id, text, created_at, step_version FROM messages WHERE step_id IN ({marks}) AND author = 'user'"
+        " AND step_version IS NOT NULL AND state IN ('queued', 'sending', 'sent') AND dismissed_at IS NULL ORDER BY id",
+        step_ids,
+    ).fetchall()
+    return {row["step_id"]: db.row(row) for row in rows}
 
 
 def _returned(
@@ -65,11 +67,20 @@ def _returned(
     # `since_last` counts only when written for this return: one left from an earlier turn is old news.
     since = brief.get("since_last", "")
     if since == before.get("since_last", ""):
-        notes = conn.execute(
-            "SELECT note FROM step_changes WHERE step_id = ? AND at >= ? AND note != '' ORDER BY id",
-            (step["id"], message["created_at"]),
-        ).fetchall()
-        since = "\n\n".join(dict.fromkeys(note["note"] for note in notes))
+        since, written = "", message["created_at"]
+    else:
+        # The first version that holds this recap: later notes tell what changed after it.
+        written = next(
+            (row["at"] for row in conn.execute(
+                "SELECT at, brief FROM step_versions WHERE step_id = ? AND id > ? ORDER BY id",
+                (step["id"], message["step_version"]),
+            ) if (json.loads(row["brief"] or "null") or {}).get("since_last") == since),
+            step["updated_at"],
+        )
+    notes = conn.execute(
+        "SELECT note FROM step_changes WHERE step_id = ? AND at > ? AND note != '' ORDER BY id", (step["id"], written)
+    ).fetchall()
+    since = "\n\n".join(dict.fromkeys(part for part in [since, *(note["note"] for note in notes)] if part))
     return {
         "at": message["created_at"],
         "asked": message["text"],
@@ -78,7 +89,7 @@ def _returned(
         "details": _compare_details(step["details"], previous["details"] or []),
         "previous": {
             "ask_html": render.markdown_inline_html(previous["ask"], refs),
-            "brief_html": store.brief_html(before, refs),
+            "brief_html": store.brief_html(before, revisions, refs),
             "body_html": render.step_markdown_html(previous["body"], revisions, refs),
             "details": store.rendered_details(previous["details"] or [], revisions, refs),
             "draft_html": render.markdown_html(previous["draft"], render.NO_REFS),

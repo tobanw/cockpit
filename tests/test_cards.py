@@ -3,6 +3,8 @@ as read, the rename and fresh-session suggestions, and live chat."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from cockpit import cards, db, delivery, review_sweep, sidechat, store
@@ -199,3 +201,57 @@ def test_a_review_card_may_hold_its_summary_in_the_brief_alone() -> None:
     assert review_sweep._summary(step) == "**What:** Adds a link.\n\n**Recommendation:** Would auto-approve."
     assert review_sweep._summary({**step, "brief": '{"what": "Stored."}'}) == "**What:** Stored."
     assert review_sweep._summary({"brief": None, "body": ""}) == ""
+
+
+def test_a_reply_to_one_card_does_not_fold_another_card_of_the_task(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    first = put(world, item, ask="Include done tasks?", brief=BRIEF)["step"]
+    answer(world, first["id"], "Yes")
+    world.client.post(f"/api/steps/{first['id']}/done", json={}, headers=world.agent())
+    other = agent_client(world).post(
+        "/api/steps", json={"item_key": item["key"], "need": "read:result", "ask": "Read the result", "brief": BRIEF},
+        headers=world.agent(),
+    ).json()["step"]
+    assert shown(world, other["id"])["returned"] is None
+
+
+def test_a_card_handed_to_a_new_session_goes_to_it_from_then_on(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    step = put(world, item, ask="Include done tasks?", brief=BRIEF, session_id=SESSION_A)["step"]
+    sent = world.client.post(
+        f"/api/steps/{step['id']}/hand-off", json={"text": "Go", "new_cwd": str(world.checkout)}, headers=world.user()
+    ).json()
+    new = "33333333-3333-4333-8333-333333333333"
+    with db.connect(world.db_path) as conn:
+        delivery._after_send(conn, store.get_message(conn, sent["id"]), True, new)
+        assert store.get_step(conn, step["id"])["session_id"] == new
+
+
+def test_task_done_with_no_words_carries_a_live_chat(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    step = put(world, item, ask="Include done tasks?", brief=BRIEF)["step"]
+    with db.connect(world.db_path) as conn:
+        assert not store._takes_page_answers(conn, step["id"])
+        conn.execute(
+            "INSERT INTO side_chats (item_id, step_id, session_id, question, answer, state, asked_at, mode)"
+            " VALUES (?, ?, ?, 'Why?', 'Because.', 'answered', ?, 'live')",
+            (item["id"], step["id"], SESSION_A, "2020-01-01T00:00:00Z"),
+        )
+        assert store._takes_page_answers(conn, step["id"])
+        # An exchange not yet sent stays on the page however old it is.
+        assert [chat["question"] for chat in sidechat.recent(conn, datetime.now(UTC))] == ["Why?"]
+
+
+def test_a_repeat_that_leaves_defaults_out_is_no_rewrite() -> None:
+    bare = [{"title": "How", "body": "x"}]
+    assert store._comparable("details", bare) == store._comparable("details", store._whole_details(bare))
+    asked = {"reason": "Long.", "context": "Goal."}
+    assert store._comparable("suggested_session", asked) == store._comparable("suggested_session", asked | {"session_id": "s"})
+
+
+def test_a_brief_renders_as_a_body_does_and_a_fresh_context_has_a_limit(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    html = store.brief_html({"what": "A **bold** [link](https://example.com)."}, {}, store.NO_REFS)["what"]
+    assert "<strong>bold</strong>" in html and 'href="https://example.com"' in html
+    step = put(world, item, ask="Include done tasks?", suggested_session={"reason": "Long.", "context": "g" * 7999})["step"]
+    assert step["suggested_session"]["session_id"] == SESSION_A

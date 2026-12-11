@@ -113,7 +113,8 @@ def recent(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     chats = db.rows(
         conn.execute(
             "SELECT c.*, m.state AS sent_state, m.sent_at FROM side_chats c LEFT JOIN messages m ON m.id = c.sent_message_id"
-            " WHERE c.asked_at >= ? AND (c.mode = 'live' OR ((c.state != 'answered' OR c.sent_message_id IS NOT NULL)"
+            " WHERE (c.asked_at >= ? OR (c.mode = 'live' AND c.state = 'answered' AND c.forwarded_message_id IS NULL"
+            " AND c.step_id IN (SELECT id FROM steps WHERE status = 'open'))) AND (c.mode = 'live' OR ((c.state != 'answered' OR c.sent_message_id IS NOT NULL)"
             " AND NOT EXISTS (SELECT 1 FROM messages later WHERE later.author = 'user' AND later.fork_of IS NULL"
             " AND later.item_id = c.item_id AND later.step_id IS c.step_id AND later.session_id IS c.session_id"
             " AND later.dismissed_at IS NULL"
@@ -194,12 +195,17 @@ def reader_prompt(conn: sqlite3.Connection, chat: dict[str, Any]) -> str:
     ]
     if words:
         lines += ["", f"{name}'s latest messages on the task, oldest first:", "", "\n\n---\n\n".join(reversed(words))]
+    earlier, size = [], 0
     for record in conn.execute(
         "SELECT question, answer FROM side_chats WHERE item_id = ? AND id < ? AND mode = 'live' AND state = 'answered'"
-        " ORDER BY id",
+        " ORDER BY id DESC",
         (chat["item_id"], chat["id"]),
     ):
-        lines += ["", f"{name} asked: {record['question']}", f"Answer: {store.defused(record['answer'])}"]
+        size += len(record["question"]) + len(record["answer"])
+        if size > EARLIER_CHARS:
+            break
+        earlier.append(["", f"{name} asked: {record['question']}", f"Answer: {store.defused(record['answer'])}"])
+    lines += [line for exchange in reversed(earlier) for line in exchange]
     lines += ["", f"{name}'s question:", chat["question"]]
     return "\n".join(lines)
 
