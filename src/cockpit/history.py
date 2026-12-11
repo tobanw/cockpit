@@ -254,7 +254,7 @@ def read_all_turns(conn: sqlite3.Connection) -> int:
     """Read new turns of every item's sessions; the number added."""
     wanted = item_sessions(conn)
     added = 0
-    for path in sessions.PROJECTS_DIR.glob("*/*.jsonl"):
+    for path in sessions.transcript_files("*/*.jsonl"):
         if path.stem in wanted:
             added += read_turns(conn, path.stem, path)
     return added

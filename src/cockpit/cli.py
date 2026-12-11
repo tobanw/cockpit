@@ -848,8 +848,9 @@ def flashes_text(found: list[dict[str, Any]]) -> str:
 
 def transcript_path(session_id: str) -> str:
     """The session's Claude Code transcript on this machine, or "" when none is here."""
-    found = sorted(Path.home().glob(f"{config.CLAUDE_HOME.name}/projects/*/{session_id}.jsonl"))
-    return str(found[0]) if found else ""
+    default = Path.home() / config.CLAUDE_HOME.name / "projects"
+    found = [path for folder in config.transcript_folders(default) for path in folder.glob(f"*/{session_id}.jsonl")]
+    return str(max(found, key=lambda path: path.stat().st_mtime_ns)) if found else ""
 
 
 WRITING_HEADS = {

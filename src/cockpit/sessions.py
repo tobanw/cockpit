@@ -8,8 +8,8 @@ transcript.
 
 Each Claude account in use (accounts.py, SPEC SESSION-17) has a list of its own, so the
 listing runs once per account, with that account's folder, and tags each session with
-the account it runs on. Transcripts are shared: every account's `projects` links to
-~/.claude/projects.
+the account it runs on. Every account's `projects` is meant to be ~/.claude/projects (SPEC
+SESSION-17); one that is a folder of its own is read too (transcript_files).
 
 Cockpit runs `claude` in a transient systemd scope of its own. The first `claude`
 call after a reboot starts the daemon that hosts every background session; in
@@ -27,7 +27,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -232,6 +232,12 @@ def _assistant_text(entry: Any) -> tuple[str, str]:
     return _text(entry["message"].get("id")), text
 
 
+def transcript_files(pattern: str) -> Iterator[Path]:
+    """The transcripts that match `pattern`, such as "*/<session id>.jsonl", in every account's folder."""
+    for folder in config.transcript_folders(PROJECTS_DIR):
+        yield from folder.glob(pattern)
+
+
 # The last listing of PROJECTS_DIR's transcripts: the folder listed, when (time.monotonic()), and each session's
 # transcripts by session id.
 _transcripts: tuple[Path, float, dict[str, list[Path]]] = (PROJECTS_DIR, float("-inf"), {})
@@ -245,7 +251,7 @@ def _listing(max_age: float) -> dict[str, list[Path]]:
         folder, listed_at, found = _transcripts
         if folder != PROJECTS_DIR or time.monotonic() - listed_at >= max_age:
             listed_at, found = time.monotonic(), {}
-            for path in PROJECTS_DIR.glob("*/*.jsonl"):
+            for path in transcript_files("*/*.jsonl"):
                 found.setdefault(path.stem, []).append(path)
             _transcripts = (PROJECTS_DIR, listed_at, found)
         return found
@@ -882,7 +888,7 @@ def transcript_usages(session_ids: list[str]) -> dict[str, Usage]:
     """Read a listing's usage with one transcript search, including sessions without a transcript."""
     found: dict[str, list[tuple[Path, os.stat_result]]] = {session_id: [] for session_id in session_ids}
     if found:
-        for path in PROJECTS_DIR.glob("*/*.jsonl"):
+        for path in transcript_files("*/*.jsonl"):
             if path.stem not in found:
                 continue
             try:

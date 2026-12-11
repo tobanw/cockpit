@@ -59,10 +59,14 @@ def _read_in_worker(
     return read(db_path, me, listing, warnings, checkouts, opened)
 
 
-def _configure(setup_path: Path, package: str, projects: Path, logs: multiprocessing.Queue) -> None:
+def _configure(
+    setup_path: Path, package: str, projects: Path, accounts: tuple[config.Account, ...],
+    logs: multiprocessing.Queue,
+) -> None:
     config.SETUP_PATH = setup_path
     parts.PACKAGE = package
     sessions.PROJECTS_DIR = projects
+    config.ACCOUNTS = accounts
     root = logging.getLogger()
     root.addHandler(QueueHandler(logs))
     root.setLevel(logging.INFO)
@@ -105,7 +109,7 @@ class Pool:
         self.server_log = _ServerLog(records)
         self.executor = ProcessPoolExecutor(
             max_workers=2, mp_context=context, initializer=_configure,
-            initargs=(setup_path, package, projects, records),
+            initargs=(setup_path, package, projects, config.ACCOUNTS, records),
         )
 
     def read(
