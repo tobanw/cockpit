@@ -37,7 +37,7 @@ def test_a_put_that_changes_the_text_keeps_a_version_and_a_score_change_does_not
     conn = connect(world)
     kept = versions(conn, step["id"])
     assert [version["ask"] for version in kept] == ["Approve PR 10", "Approve PR 10 now"]
-    assert kept[1]["details"] == [{"title": "Checks", "body": "CI green"}]
+    assert kept[1]["details"] == [{"title": "Checks", "body": "CI green", "children": []}]
     assert kept[1]["actor"] == "agent:sweep"
 
 
