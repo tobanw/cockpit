@@ -1,7 +1,8 @@
 // A Claude account's weekly limit that counts one model's use alone, beside the week all models share (SPEC UI-12,
 // SESSION-10), on local accounts: the hover card names both weeks, "All models" and the model, each with its
-// own bar and lines; an account without such a limit keeps its one unnamed bar; the display's spoken words give both
-// figures; and the Usage page has a meter for the model's limit after the account's own.
+// own bar and lines, with the account's 5-hour limit after "All models"; an account without such a limit keeps its one
+// unnamed bar, with the 5 hours as a line beneath; the display's spoken words give both figures; and the Usage page has a
+// meter for the account's 5-hour limit and one for the model's limit after the account's own.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives a
 // headless Chromium. Prints one line per check and exits 1 when one failed. The hover card and the Usage page's meters
@@ -87,13 +88,16 @@ async function main() {
       const other = card.find((account) => account.email === WITHOUT);
       check(`${scheme}: the spoken words give the model's figure beside the week's`,
         /personal 62% \(Fable 38%\)/.test(said) && /work 62%$/.test(said), said);
-      check(`${scheme}: an account with a model's limit names both weeks`, one && String(one.labels) === "All models,Fable", JSON.stringify(one));
+      check(`${scheme}: an account with a model's limit names both weeks`, one && String(one.labels) === "All models,5h,Fable", JSON.stringify(one));
       // Each bar is as wide as the single bar of an account with one week, within a pixel of rounding.
       check(`${scheme}: each of its weeks has its own bar, filled to its share`,
-        one && other && String(one.bars) === "62%,38%" && one.widths.every((width) => Math.abs(width - other.widths[0]) <= 1), JSON.stringify([one, other]));
+        one && other && String(one.bars) === "62%,20%,38%" && one.widths.every((width) => Math.abs(width - other.widths[0]) <= 1), JSON.stringify([one, other]));
       check(`${scheme}: each of its weeks says its use and its reset`,
         one && /62% used[^]*Resets [^]*38% used[^]*Resets /.test(one.text), one && one.text);
-      check(`${scheme}: an account without one keeps its single week`, other && String(other.labels) === "7d" && other.bars.length === 1, JSON.stringify(other));
+      check(`${scheme}: its 5 hours say their use and reset between the week and the model's`,
+        one && /62% used[^]*20% used[^]*Resets [^]*38% used/.test(one.text), one && one.text);
+      check(`${scheme}: an account without one keeps its single week, with its 5 hours beneath`,
+        other && String(other.labels) === "7d,5h" && other.bars.length === 1 && /20% used/.test(other.text), JSON.stringify(other));
     }
 
     // The Usage page: the model's meter follows its account's, named for the model.
@@ -110,7 +114,9 @@ async function main() {
       await page.locator("#spend-limits").screenshot({ path: path.join(work, width === 1280 ? "limits.png" : "limits-phone.png") });
       await context.close();
       const own = meters.findIndex((line) => line.startsWith(`Claude ${WITH_MODEL}`));
-      check(`${width} px: the model's meter follows its account's`, own >= 0 && (meters[own + 1] || "").startsWith(`Claude Fable · ${WITH_MODEL}`) && /38/.test(meters[own + 1]),
+      check(`${width} px: the account's 5-hour meter follows its week's`, own >= 0 && (meters[own + 1] || "").startsWith(`Claude 5-hour · ${WITH_MODEL}`) && /20/.test(meters[own + 1]),
+        meters.join(" | "));
+      check(`${width} px: the model's meter follows its account's`, own >= 0 && (meters[own + 2] || "").startsWith(`Claude Fable · ${WITH_MODEL}`) && /38/.test(meters[own + 2]),
         meters.join(" | "));
       check(`${width} px: one model meter, for the account that has the limit`, meters.filter((line) => line.startsWith("Claude Fable · ")).length === 1, meters.join(" | "));
       check(`${width} px: nothing wider than the window`, overflow <= 0, `${overflow} px over`);

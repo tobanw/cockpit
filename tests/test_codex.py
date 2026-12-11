@@ -148,6 +148,55 @@ def test_the_weekly_meter_is_the_latest_count(tmp_path: Path) -> None:
     assert (later["used"], later["elapsed"], later["pace"]) == (None, None, None)
 
 
+def five_count(hours: float, five_used: float, five_resets: datetime, used: float = 40.0) -> dict[str, Any]:
+    """A count whose limits hold the five-hour window as Codex writes it, beside the week."""
+    entry = count(hours, 100, 0, 10, used=used)
+    entry["payload"]["rate_limits"]["secondary"] = {"used_percent": five_used, "window_minutes": 300,
+                                                    "resets_at": int(five_resets.timestamp())}
+    return entry
+
+
+def test_the_week_carries_the_five_hour_window_of_its_reading(tmp_path: Path) -> None:
+    rollout(tmp_path, SESSION, [meta(2, "exec"), five_count(1, 30.0, NOW + timedelta(hours=2))])
+    index = indexed(tmp_path)
+    five = index.weeks(NOW)[0]["week"]["five_hour"]
+    assert (five["key"], five["label"], five["used"], five["elapsed"]) == ("five_hour", "5h", 30, 60)
+    assert five["resets_at"] == (NOW + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert five["pace"] in {"under", "near", "over"}
+    # The summary the Usage page reads holds the same window.
+    assert index.summary(NOW - timedelta(days=1), NOW, [])["accounts"][0]["week"]["five_hour"] == five
+    # Once it has reset, its use is unknown until Codex counts again, while the week still holds.
+    later = index.weeks(NOW + timedelta(hours=3))[0]["week"]
+    assert (later["five_hour"]["used"], later["five_hour"]["resets_at"]) == (None, None)
+    assert later["used"] == 40.0
+
+
+def test_a_week_read_without_five_hours_has_unknown_five_hours(tmp_path: Path) -> None:
+    rollout(tmp_path, SESSION, [meta(2, "exec"), count(1, 100, 0, 10, used=40.0)])
+    index = indexed(tmp_path)
+    five = index.weeks(NOW)[0]["week"]["five_hour"]
+    assert (five["key"], five["used"], five["elapsed"], five["resets_at"]) == ("five_hour", None, None, None)
+    # A week saved before Cockpit read the five hours, or with a mangled one, reads the same.
+    [account] = index.accounts
+    for saved in (None, "x", {"used_percentage": "x", "resets_at": 1}):
+        account._week = {**account._week, "five_hour": saved}
+        assert account.week(NOW)["five_hour"]["used"] is None
+
+
+def test_the_answer_to_the_limits_question_holds_the_five_hour_window(tmp_path, monkeypatch):
+    _signed_in(tmp_path, "new@example.com")
+    account = codex.AccountIndex(tmp_path)
+    answer = _answer(10.0, NOW + timedelta(days=6))
+    answer["result"]["rateLimits"]["secondary"] = {
+        "usedPercent": 55, "windowDurationMins": 300, "resetsAt": int((NOW + timedelta(hours=1)).timestamp())}
+    monkeypatch.setattr(codex, "ask_limits", lambda home, command: answer)
+    account.ask("codex", NOW)
+    week = account.week(NOW)
+    assert (week["used"], week["five_hour"]["used"], week["five_hour"]["elapsed"]) == (10.0, 55, 80)
+    # It is kept with the saved meter across a restart.
+    assert codex.AccountIndex(tmp_path).week(NOW)["five_hour"]["used"] == 55
+
+
 def test_the_usage_display_gets_each_accounts_week(tmp_path: Path) -> None:
     """The display at the foot of the page (SPEC UI-57) lists every Codex account's latest week, with its pace, the same
     week the Usage page shows, and an account that has not read its meter yet with no week."""

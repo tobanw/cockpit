@@ -68,7 +68,7 @@ async function main() {
         type: "token_count", info: { total_token_usage: counts, last_token_usage: counts },
         rate_limits: { limit_id: "codex", plan_type: "pro", primary: {
           used_percent: 20 + n * 10, window_minutes: 10080, resets_at: Math.round(now / 1000 + 4 * 86400),
-        }, secondary: null },
+        }, secondary: { used_percent: 5 + n * 10, window_minutes: 300, resets_at: Math.round(now / 1000 + 2 * 3600) } },
       } },
     ];
   });
@@ -105,9 +105,12 @@ async function main() {
         now.tileDetails = await page.locator(".spend-readout.codex .breakdown").textContent();
         await context.close();
         const where = `${width} px ${scheme}`;
-        const accounts = now.meters.filter((line) => !line.startsWith("Codex All accounts "));
+        const accounts = now.meters.filter((line) => !line.startsWith("Codex All accounts ") && !line.startsWith("Codex 5-hour · "));
+        const fives = now.meters.filter((line) => line.startsWith("Codex 5-hour · "));
         check(`${where}: a weekly meter for each Codex account`, accounts.length === CODEX_ACCOUNTS && accounts.every((line) => /%/.test(line)),
           now.meters.join(" | "));
+        check(`${where}: a 5-hour meter for each Codex account, with its reset`,
+          fives.length === CODEX_ACCOUNTS && fives.every((line) => /%/.test(line) && /Resets /.test(line)), now.meters.join(" | "));
         check(`${where}: the Codex accounts' sum when there are several`,
           (CODEX_ACCOUNTS > 1) === now.meters.some((line) => line.startsWith("Codex All accounts ")), now.meters.join(" | "));
         check(`${where}: Codex's chart in the last 30 days`, now.chart === "Codex" && /weekly limit|own week/.test(now.chartTitle), now.chart);
