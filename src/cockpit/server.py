@@ -45,6 +45,7 @@ from cockpit import (
     patterns,
     permissions,
     projects,
+    provider_quota,
     questions,
     removals,
     request_stats,
@@ -327,6 +328,13 @@ def wake_sweeper_forever(
                 except Exception as exc:
                     if not cut_short("asking sessions to try calls again that auto mode's checker gave no verdict on", exc):
                         log.exception("asking sessions to try calls again that auto mode's checker gave no verdict on failed")
+                try:
+                    # Before waiting_due, so a message whose quota is back goes in this poll.
+                    provider_quota.sync(conn, deliverer.enabled_providers, datetime.now(UTC), deliverer.quota_reading,
+                                        config.setup().checkouts)
+                except Exception as exc:
+                    if not cut_short("holding messages for a provider's quota", exc):
+                        log.exception("holding messages for a provider's quota failed")
                 sidechat.expire(conn, datetime.now(UTC))
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))

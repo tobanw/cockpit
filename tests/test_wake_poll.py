@@ -20,6 +20,9 @@ class Stop(BaseException):
 class Recorder:
     """A deliverer that runs a counted thread's work when started, so the test sees what the poll dispatched."""
 
+    enabled_providers = ("claude",)
+    quota_reading = None
+
     def __init__(self) -> None:
         self.sent: list[int] = []
         self.started: list[str] = []

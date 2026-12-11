@@ -1255,6 +1255,8 @@ def test_page_agent_activity_skips_message_bodies_after_upgrade(tmp_path):
             state.pop("local_now")
         for each in after["items"]:
             each.pop("compared_on")  # a column a later migration adds to items
+        for each in after["messages"]:
+            each.pop("quota_hold", None)  # a column a later migration adds to messages
         assert after == before
         query = next(query for query in queries if "MAX(created_at) AS at FROM messages" in query)
         plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
@@ -1308,6 +1310,8 @@ def test_page_reads_sends_failures_and_sweeps_by_index_after_upgrade(tmp_path):
             state.pop("local_now")
         for each in after[0]["items"]:
             each.pop("compared_on")  # a column a later migration adds to items
+        for each in after[0]["messages"]:
+            each.pop("quota_hold", None)  # a column a later migration adds to messages
         assert after == before
         for marker, index in (("state = 'sent' AND item_id IS NOT NULL", "messages_sent_session"),
                               ("(state = 'failed' AND dismissed_at IS NULL)", "messages_state"),

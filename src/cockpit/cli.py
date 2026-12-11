@@ -920,9 +920,14 @@ def goals_text(goals: list[dict[str, Any]]) -> str:
 
 def wait_for_delivery(message: dict[str, Any]) -> dict[str, Any] | str:
     """The message once it is delivered; or, in words, that it waits for a place among the working sessions
-    (SPEC SESSION-23), which is no failure: Cockpit sends it when a session finishes."""
+    (SPEC SESSION-23) or for its provider's quota (SESSION-32), which is no failure: Cockpit sends it later."""
     deadline = time.monotonic() + SEND_WAIT_SECONDS
     while message["state"] in ("queued", "sending"):
+        if message["state"] == "queued" and message.get("quota_hold"):
+            return (
+                f"waits: {message['detail']} Cockpit sends message {message['id']} then, unless {user_name()}"
+                " switches the task to another provider on its card. Do not send it again."
+            )
         if message["state"] == "queued" and message["capacity_since"] is not None:
             return (
                 f"waits: at most {store.WORKING_LIMIT} sessions work at once, and every place is taken."

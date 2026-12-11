@@ -509,7 +509,9 @@ function workingNote(step, state) {
   const item = state.items.find((one) => one.id === step.item_id) || step.item;
   const session = handoff.session_id ? sessionMap(state).get(handoff.session_id) : null;
   const agent = handoff.session_id ? sessionLabel(session, "") : `a new session in ${repoOf(handoff.new_cwd)}`;
-  const activity = item.activity || "";
+  // A message held for its provider's quota says until when (SESSION-32); nothing works on it meanwhile.
+  const held = handoff.state === "queued" && handoff.quota_hold ? handoff.detail : "";
+  const activity = held || item.activity || "";
   const runs = WORKING_ACTIVITY.has(activity);
   const named = session && itermLink(session, { class: "working-agent" }, h("span", { text: agent }));
   // Where it stands, as the item's card says it (`itemCard`): the session's latest status on an item the user added,

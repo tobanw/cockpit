@@ -87,6 +87,8 @@ A live session reads it; a stopped session resumes. `--new-in` starts the config
 Before messaging several stopped sessions at once, weigh each as the sweeper does under [Deciding what to wake](sweep.md#deciding-what-to-wake).
 Use `--provider claude` or `--provider codex` only when that provider is enabled.
 A failed delivery exits one with its reason. Set a new agent wait only after delivery succeeds.
+A message that says it waits for quota is on its way: Cockpit sends it when the quota returns, and asks the user on its task
+with a `quota:` card whether to switch provider instead (SPEC SESSION-32). Do not resend it, move its work, or edit that card.
 Use Cockpit between sessions and your provider's subagent messaging for its own subagents.
 
 ## Messages from agents

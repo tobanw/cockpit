@@ -27,6 +27,8 @@ A prompt is answered by its words:
 - "[[LATER]]": "Started it." and the turn ends; once the file `go` exists beside $FAKE_ACP_ARGS, a late reply follows
   with no prompt open, "It finished.", and once `go-end` exists, the usage update that closes it.
 - one holding "[[WAIT]]": nothing until the client cancels the turn.
+- one holding "[[QUOTA]]": only Antigravity's notice that its quota is used up; "[[QUOTA AFTER WORK]]" does one tool
+  call first.
 - anything else: "Hello from the fake" in two chunks and one finished tool call.
 `session/load` replays one old message before it answers, which the client must not log again.
 """
@@ -45,6 +47,10 @@ answers: dict[int, dict] = {}
 answered = threading.Condition()
 cancelled: set[str] = set()
 next_id = 1000
+
+
+QUOTA = ("⚠ Individual quota reached. Please upgrade your subscription to increase your limits."
+         " Resets in 82h42m33s.")
 
 
 def send(message: dict) -> None:
@@ -149,6 +155,16 @@ def prompt(request_id: int, params: dict) -> None:
         with answered:
             answered.wait_for(lambda: session in cancelled)
         send({"id": request_id, "result": {"stopReason": "cancelled"}})
+        return
+    if "[[QUOTA AFTER WORK]]" in text:
+        update(session, {"sessionUpdate": "tool_call", "toolCallId": "q1", "title": "Read README.md", "kind": "read",
+                         "status": "completed"})
+        words(session, QUOTA)
+        send({"id": request_id, "result": {"stopReason": "end_turn"}})
+        return
+    if "[[QUOTA]]" in text:
+        words(session, QUOTA)
+        send({"id": request_id, "result": {"stopReason": "end_turn"}})
         return
     if "[[LATER]]" in text:
         words(session, "Started it.")

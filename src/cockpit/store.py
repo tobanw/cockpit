@@ -390,9 +390,10 @@ def working_sessions(sessions: list[Session]) -> list[Session]:
 
 def wake_waits_for_place(conn: sqlite3.Connection, item_id: int) -> bool:
     """Whether a message of Cockpit's own on the item waits for a place among the working sessions (SPEC
-    SESSION-23). A wake-up that repeats holds its next one back meanwhile, so the session gets one."""
+    SESSION-23) or for its provider's quota (SESSION-32). A wake-up that repeats holds its next one back meanwhile, so the session gets one."""
     return conn.execute(
-        "SELECT 1 FROM messages WHERE item_id = ? AND author = 'cockpit' AND state = 'queued' AND capacity_since IS NOT NULL",
+        "SELECT 1 FROM messages WHERE item_id = ? AND author = 'cockpit' AND state = 'queued'"
+        " AND (capacity_since IS NOT NULL OR quota_hold IS NOT NULL)",
         (item_id,),
     ).fetchone() is not None
 
@@ -5597,7 +5598,7 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
         if gone is not None:
             raise Conflict(gone)
         updated = conn.execute(
-            "UPDATE messages SET state = 'queued', detail = '', waits_since = NULL, capacity_since = NULL"
+            "UPDATE messages SET state = 'queued', detail = '', waits_since = NULL, capacity_since = NULL, quota_hold = NULL"
             " WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",
             (message_id,),
         )

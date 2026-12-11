@@ -253,7 +253,7 @@ def resume_refusal(conn: sqlite3.Connection, session_id: str, now: datetime) -> 
             until = rank.parse_time(step["snoozed_until"])
             if until is not None and until > now:
                 return "a current assignment is snoozed by the user"
-            if step["handoff_message_id"] is not None or step["need"].startswith("move:"):
+            if step["handoff_message_id"] is not None or step["need"].startswith(("move:", "quota:")):
                 continue
             # A fresh instruction can ask for more work while an earlier card stays open. Ranking edits
             # update updated_at, so prepared_at gives the time of the agent's actual question instead.

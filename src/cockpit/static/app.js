@@ -6535,8 +6535,16 @@ function answerButtons(step, target, taskDone) {
 // dismisses the step.
 const MOVE_NEED = /^move:([0-9a-f-]{36}):([a-z]+):/;
 
+// On a card that holds messages for a provider's quota (SESSION-32), Hold dismisses it and "Switch to …" moves the
+// task to that provider.
 function answerAction(step, action) {
   if (action === "dismiss") return act(step, "dismiss");
+  if (action.startsWith("switch:")) {
+    return run(`quota:${step.id}`, async () => {
+      const moved = await api("POST", `/api/steps/${step.id}/quota-switch`, { provider: action.slice("switch:".length) });
+      toast(moved.detail, false, null, "");
+    });
+  }
   const [, sessionId, account] = step.need.match(MOVE_NEED);
   return run(`move:${sessionId}`, async () => {
     const moved = await api("POST", `/api/sessions/${sessionId}/move`, { account });

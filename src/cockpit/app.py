@@ -86,6 +86,7 @@ from cockpit import (
     patterns,
     permissions,
     projects,
+    provider_quota,
     rank,
     render,
     request_stats,
@@ -1120,6 +1121,10 @@ class MessageDismiss(Body):
     reason: Line | None
 
 
+class QuotaSwitch(BaseModel):
+    provider: Literal["claude", "codex", "gemini"]
+
+
 class SessionMove(Body):
     # The Claude account to move the session to (config.ACCOUNTS).
     account: Annotated[str, StringConstraints(min_length=1, max_length=40)]
@@ -1618,6 +1623,8 @@ def create_app(
     codex_sign_in = codex_login.SignIn()
     # Antigravity's limits, read only while Gemini is enabled.
     gemini_quota = gemini_usage.Quota(gemini_usage.run_quota) if "gemini" in settings.providers else None
+    if gemini_quota is not None:
+        deliverer.quota_reading = gemini_quota.read
     # The use of the enabled ACP agents, for the Usage page, in config.ACP_PROVIDERS' order.
     acp_use = {provider: use for provider, use in (("gemini", agent_use.GeminiUse(config.GEMINI_BRAIN)),
                                                    ("grok", agent_use.GrokUse(config.GROK_SESSIONS)))
@@ -2933,6 +2940,13 @@ def create_app(
             if closed.get("held"):
                 return put | {"held": closed["held"]}
             return put | {"closed_handed": closes, "step": store.get_step(conn, put["step"]["id"])}
+
+    # The user's Switch on a card that holds messages for a provider's quota (SPEC SESSION-32). Hold is its Dismiss.
+    @app.post("/api/steps/{step_id}/quota-switch", dependencies=[Depends(user_only)])
+    def quota_switch(step_id: int, body: QuotaSwitch, background: BackgroundTasks, conn: Conn) -> Any:
+        moved = provider_quota.switch(conn, step_id, body.provider, deliverer.enabled_providers)
+        background.add_task(deliverer.send, moved["message_id"])
+        return moved
 
     # Before the generic action route, which would otherwise take "hand-off", "run" and "allow" as actions.
     # The message waits for Take back (SPEC MSG-8): it goes on the page's release, or on the wake loop's.

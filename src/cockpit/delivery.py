@@ -63,7 +63,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, handovers, limits, moves, parts, patterns, rank, removals, review_sweep, store
+from cockpit import accounts, config, db, handovers, limits, moves, parts, patterns, provider_quota, rank, removals, review_sweep, store
 from cockpit.acp_agent import Agents
 from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.codex_worker import WorkerClient
@@ -195,6 +195,14 @@ class ListingFailed(DeliveryError):
 
 class Waiting(Exception):
     """The user's message waits for the live session's turn to end; nothing was sent (SPEC MSG-3)."""
+
+
+class OutOfQuota(Exception):
+    """The message's session has no quota until `until` (SPEC SESSION-32): it waits."""
+
+    def __init__(self, until: datetime) -> None:
+        super().__init__(f"out of quota until {until.isoformat()}")
+        self.until = until
 
 
 class AtCapacity(Exception):
@@ -635,6 +643,9 @@ class Deliverer:
     codex: CodexAgent | WorkerClient | Agents | None = None
     default_provider: str = "claude"
     enabled_providers: tuple[str, ...] = ("claude",)
+
+    # Antigravity's usage figures (gemini_usage.Quota.read), set by the app (SPEC SESSION-32).
+    quota_reading: provider_quota.Reading = None
 
     def __post_init__(self) -> None:
         self._locks: dict[str, threading.Lock] = {}
@@ -1120,6 +1131,9 @@ class Deliverer:
                     if not restart and all(from_ask(conn, each["id"]) for each in batch) and _holds_asks(self.lookup(message["session_id"])):
                         raise Waiting("an Ask's question and answer wait for the session's turn to end for good")
                     now = datetime.now(UTC)
+                    # Send now (restart) tries all the same.
+                    if not restart and (until := provider_quota.held_until(conn, message, now, self.quota_reading)):
+                        raise OutOfQuota(until)
                     waited = message["as_prompt"] and any(waited_out(conn, each, now) for each in batch)
                     sent = self._deliver_in_place(conn, message, compose_batch(conn, batch), restart, waited, past_limit)
                 except Waiting as wait:
@@ -1130,6 +1144,10 @@ class Deliverer:
                             [(db.now_iso(), each) for each in ids],
                         )
                     log.info("message(s) %s wait: %s", ids, wait)
+                    return
+                except OutOfQuota as wait:
+                    provider_quota.hold(conn, ids, wait.until, datetime.now(UTC))
+                    log.info("message(s) %s wait for quota: %s", ids, wait)
                     return
                 except AtCapacity as wait:
                     with db.transaction(conn):
@@ -1145,7 +1163,10 @@ class Deliverer:
                     log.error("message(s) %s failed: %s", ids, detail, exc_info=not isinstance(exc, DeliveryError))
                     with db.transaction(conn):
                         for each in batch:
-                            conn.execute("UPDATE messages SET state = 'failed', detail = ? WHERE id = ?", (detail, each["id"]))
+                            conn.execute(
+                                "UPDATE messages SET state = 'failed', detail = ?, quota_hold = NULL WHERE id = ?",
+                                (detail, each["id"]),
+                            )
                             patterns.record(
                                 conn, "message.failed", each["author"], each["item_id"], each["step_id"], None,
                                 {"message_id": each["id"], "detail": detail},
@@ -1154,7 +1175,7 @@ class Deliverer:
                 with db.transaction(conn):
                     for each in batch:
                         conn.execute(
-                            "UPDATE messages SET state = 'sent', via = ?, detail = ?, sent_at = ?,"
+                            "UPDATE messages SET state = 'sent', via = ?, detail = ?, sent_at = ?, quota_hold = NULL,"
                             " session_id = COALESCE(session_id, ?) WHERE id = ?",
                             (sent.via, sent.detail + _together(ids, each["id"]), db.now_iso(), sent.session_id, each["id"]),
                         )
@@ -1397,7 +1418,8 @@ class Deliverer:
                 raise DeliveryError(f"{message['provider']} is not enabled")
             if parts.is_standing(source) or session.name in store.SWEEP_SESSION_NAMES:
                 raise DeliveryError("Choose a task session to change its agent.")
-            if (session.alive and not session.turn_over) or session.working_now or session.runs_subagent:
+            failed = session.provider != "claude" and session.state == "failed"
+            if (session.alive and not session.turn_over and not failed) or session.working_now or session.runs_subagent:
                 raise Waiting("the source agent's turn and background work must finish before changing agent")
             item_id = message["item_id"]
             if item_id is None:
@@ -1828,7 +1850,7 @@ def _older_waits(conn, message: dict) -> bool:
     return (
         conn.execute(
             "SELECT 1 FROM messages WHERE session_id = ? AND id < ? AND state = 'queued' AND as_prompt = 1"
-            " AND id NOT IN (SELECT sent_message_id FROM side_chats WHERE sent_message_id IS NOT NULL)",
+            " AND quota_hold IS NULL AND id NOT IN (SELECT sent_message_id FROM side_chats WHERE sent_message_id IS NOT NULL)",
             (message["session_id"], message["id"]),
         ).fetchone()
         is not None
@@ -1948,7 +1970,7 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
     waiting: dict[str, list[dict]] = {}
     for row in conn.execute(
         "SELECT id, session_id, waits_since FROM messages WHERE state = 'queued' AND waits_since IS NOT NULL"
-        " ORDER BY as_prompt DESC, id"
+        " AND quota_hold IS NULL ORDER BY as_prompt DESC, id"
     ):
         waiting.setdefault(row["session_id"], []).append(dict(row))
     due: list[int] = []

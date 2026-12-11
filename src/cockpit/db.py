@@ -1861,6 +1861,10 @@ MIGRATIONS: list[str] = [
     ALTER TABLE side_chats ADD COLUMN mode TEXT NOT NULL DEFAULT 'ask';
     ALTER TABLE side_chats ADD COLUMN forwarded_message_id INTEGER;
     """,
+    # A message that waits for its session's provider to have quota again, and until when (SPEC SESSION-32).
+    """
+    ALTER TABLE messages ADD COLUMN quota_hold TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
