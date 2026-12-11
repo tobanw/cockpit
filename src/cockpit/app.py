@@ -374,6 +374,8 @@ SessionId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-
 Url = Annotated[str, StringConstraints(pattern=r"^https?://\S+$", max_length=2000)]
 Text = Annotated[str, StringConstraints(max_length=20000)]
 Line = Annotated[str, StringConstraints(max_length=300)]
+# Cockpit writes it from a card, whose links alone can pass what the user may type.
+FreshBrief = Annotated[str, StringConstraints(max_length=100_000)]
 # A model, effort or account name as config.SESSION_OPTIONS and config.ACCOUNTS spell them.
 OptionName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")]
 # Ids of images on the message's task, sent with the words (store.attach_message_images checks them).
@@ -730,7 +732,7 @@ class HandOff(Body):
 
     text: Text
     # What a fresh session starts from (SPEC NEXT-74): it follows the words, and Take back leaves it out.
-    brief: Text | None = None
+    brief: FreshBrief | None = None
     # Images on the step's item that go with the words (SPEC MSG-18).
     images: MessageImages = []
     # Both left out: the step's own session.

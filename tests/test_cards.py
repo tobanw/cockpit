@@ -265,10 +265,11 @@ def test_a_fresh_sessions_brief_follows_the_words_and_take_back_leaves_it_out(wo
     long = words + "x" * 19_000 if words else ""
     sent = world.client.post(
         f"/api/steps/{step['id']}/hand-off",
-        json={"text": long, "brief": "Take over this task.\n", "new_cwd": str(world.checkout)}, headers=world.user(),
+        json={"text": long, "brief": "Take over this task.\n" + "y" * 30_000 if words else "Take over this task.\n", "new_cwd": str(world.checkout)}, headers=world.user(),
     )
     assert sent.status_code == 200, sent.text
-    assert sent.json()["text"] == "\n\n".join(part for part in (long, "Take over this task.") if part)
+    brief = ("Take over this task.\n" + "y" * 30_000) if words else "Take over this task."
+    assert sent.json()["text"] == "\n\n".join(part for part in (long, brief) if part)
     back = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
     assert back.status_code == 200, back.text
     assert back.json()["unsent"] == long

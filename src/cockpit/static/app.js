@@ -5448,7 +5448,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     turnHint,
     capacityHint,
     h("div", { class: "composer-foot" }, turning, h("div", { class: "send-split" }, sendButton, ways)),
-    ...(handOff && step ? [replyTools(step)].filter(Boolean) : []),
+    ...(handOff && step ? [replyTools(step, key)].filter(Boolean) : []),
     picker);
   box.refreshTurn = explain;
   // Nothing shows under the box about a message sent from it: Messages and the handed row say how it is doing, and the
@@ -5727,7 +5727,7 @@ function renameBand(step, item) {
 
 // On a card's reply box, which holds at the screen's bottom: Live chat (NEXT-75), and Fresh session with its reason
 // when the card suggests one (NEXT-74).
-function replyTools(step) {
+function replyTools(step, replyKey) {
   const fresh = (step.suggest || {}).session;
   const chat = chattable(step);
   if (!chat && !fresh) return null;
@@ -5741,7 +5741,7 @@ function replyTools(step) {
     h("div", { class: "reply-keys" },
       chat && key("chat", "Live chat", "live-chat-key", "Quick questions in a side panel; the card stays with you", () => openLiveChat(step)),
       fresh && key("fork", "Fresh session", "fresh-session-key", "A new session takes the card, with what you typed",
-        (event) => startFresh(step, fresh.context, event.currentTarget)),
+        (event) => startFresh(step, fresh.context, event.currentTarget, replyKey)),
       fresh && h("button", { class: "button small ghost", type: "button", onclick: () => dismissSuggestion(step, "session") }, "Not now")));
 }
 
@@ -5757,9 +5757,11 @@ function dismissSuggestion(step, kind) {
 // `context`: the agent's own brief, or null for the one Cockpit writes from the card. What the card's reply box
 // holds goes too, ahead of the brief, so the new session and "You asked" lead with the user's words. The server
 // joins the two, so Take back returns the words alone.
-function startFresh(step, context, pressed) {
+// `key`: the box whose words go; a session's conversation has a reply box of its own for the step.
+function startFresh(step, context, pressed, key = `msg:step:${step.id}`) {
+  // A Take back still on its way has yet to put the words and picks back.
+  if (ui.inFlight.get(step.id)?.undoing) { toast("Still taking your message back; press again in a moment"); return null; }
   const item = ui.state.items.find((each) => each.id === step.item_id);
-  const key = `msg:step:${step.id}`;
   const sent = ui.drafts.get(key) || "";
   const typed = sent.trim();
   const choice = ui.choices.get(key) || null;
