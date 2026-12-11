@@ -290,6 +290,25 @@ function weekGone(week) {
 
 const hoverLines = (...lines) => lines.filter(Boolean).join("\n");
 
+// A 5-hour limit's line, as weekLine's for a week: when it resets. `unread` is what to say of one with no figure, since
+// a window with none is not known to be unused when its account has not reported it (Codex, Gemini).
+function fiveLine(five, unread) {
+  if (five.disabled) return "Disabled by Antigravity";
+  if (five.used === null) return unread;
+  return five.resets_at ? `Resets ${moment(five.resets_at)}, in ${countdown(five.resets_at)}` : "Its 5 hours have not started";
+}
+
+// An account's 5-hour limit as a row under its week (usage.py window): the bar, the share and the time to its reset.
+// `agent` names the limit's owner in the hover; `reported` is when its figures were read, null when not known.
+function fiveMeter({ agent, who, five, unread, owner, reported, error }) {
+  if (!five) return null;
+  return meter({
+    agent, name: `5-hour · ${who}`, used: five.used, elapsed: five.elapsed, pace: five.pace, line: error || fiveLine(five, unread),
+    title: hoverLines(`${owner}'s 5-hour limit`, five.used !== null && five.elapsed !== null ? `${five.elapsed} % of its 5 hours gone` : null,
+      reported && `Reported ${moment(reported)}`, error),
+  });
+}
+
 // An account's name with its plan, where it reports one.
 const withPlan = (name, plan) => [name, plan].filter(Boolean).join(" · ");
 
@@ -326,25 +345,31 @@ function renderLimits(data) {
       line: weekLine(week),
       title: hoverLines(account.model_weeks.length ? "The weekly limit all models share" : null, weekGone(week),
         `Reported ${moment(account.captured_at)}`),
+    }), fiveMeter({
+      agent: "Claude", who: account.email, five: account.windows.find((window) => window.key === "five_hour"),
+      unread: account.captured_at ? "No use since its 5 hours reset" : "Not reported yet", owner: "The Claude account", reported: account.captured_at,
     }), ...account.model_weeks.map((modelWeek) => modelMeter(account, modelWeek))]),
   ];
   const codexRows = [
     codex.length > 1 && sumMeter("Codex", codexSum, codex.length),
-    ...codex.map(({ email, folder, week }) => week
-      ? meter({
+    ...codex.flatMap(({ email, folder, week }) => (week
+      ? [meter({
           agent: "Codex", name: withPlan(email || folder, week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`),
           used: week.used, elapsed: week.elapsed, pace: week.pace, line: weekLine(week),
           title: hoverLines("Codex's own weekly limit", weekGone(week), `Reported ${moment(week.captured_at)}`),
-        })
-      : meter({
+        }), fiveMeter({
+          agent: "Codex", who: email || folder, five: week.five_hour, unread: "Not reported yet", owner: "Codex",
+          reported: week.captured_at,
+        })]
+      : [meter({
           agent: "Codex", name: email || folder, used: null, elapsed: null, pace: null,
           line: "Not reported yet", title: "Codex's own weekly limit\nNo Codex session has read it yet",
-        })),
+        })])),
   ];
   const groups = [claudeRows, codexRows, ...data.agents.map(agentMeters)]
     .map((rows) => rows.filter(Boolean)).filter((rows) => rows.length);
   fill("spend-limits",
-    head("limits-title", "Weekly limits", null),
+    head("limits-title", "Limits", null),
     error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
     !accounts.length && !error ? h("p", { class: "note", text: "Run a Claude session to report its limits" }) : null,
     groups.length ? h("div", { class: "limits" }, groups.map((rows) => h("div", { class: "limit-group" }, rows))) : null,
@@ -371,13 +396,16 @@ function agentMeters({ provider, limits }) {
     return [unknown(limits.error ? "Its limits could not be read" : "Reading Antigravity's limits…",
       limits.error || "Antigravity's weekly limits")];
   }
-  return limits.groups.map(({ name, week }) => meter({
+  return limits.groups.flatMap(({ name, week, five_hour: five }) => [meter({
     agent, name: name.replace(/ Models$/, " models"), used: week.used, elapsed: week.elapsed, pace: week.pace,
     line: limits.error ? `Last read ${moment(limits.captured_at)}; reading it again failed`
       : week.used !== null && week.resets_at === null ? "Its week has not started" : weekLine(week),
     title: hoverLines(`Antigravity's weekly limit for ${name.replace(/ Models$/, " models")}`,
       week.resets_at === null ? null : weekGone(week), `Reported ${moment(limits.captured_at)}`, limits.error),
-  }));
+  }), fiveMeter({
+    agent, who: name.replace(/ Models$/, " models"), five, unread: "Not reported yet", owner: "Antigravity",
+    reported: limits.captured_at, error: limits.error ? `Last read ${moment(limits.captured_at)}; reading it again failed` : null,
+  })]);
 }
 
 // Which account new sessions start on (SPEC SESSION-17), and the user's choice to send them to one account for a

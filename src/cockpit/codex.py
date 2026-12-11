@@ -62,6 +62,7 @@ log = logging.getLogger(__name__)
 # Session files last written longer ago than this are not read, as for Claude (spend.HORIZON_DAYS).
 HORIZON_DAYS = 35
 WEEK_MINUTES = 7 * 24 * 60
+FIVE_HOUR_MINUTES = 5 * 60
 # Readings of one week name the time it resets give or take a few seconds; weeks lie hours or days apart.
 SAME_WEEK_SECONDS = 3600
 KINDS = ("fresh", "cached", "output", "reasoning")
@@ -163,12 +164,40 @@ def _weekly(limits: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _five(limits: dict[str, Any]) -> dict[str, Any] | None:
+    """The `codex` limit's five-hour window in a token count's rate limits, in the shape usage.window reads
+    ({used_percentage, resets_at in Unix seconds, or None while it has not started}); None when the limits hold none or
+    it is not in a shape Cockpit reads."""
+    if limits.get("limit_id") != "codex":
+        return None
+    for window in (limits.get("primary"), limits.get("secondary")):
+        if not window or window.get("window_minutes") != FIVE_HOUR_MINUTES:
+            continue
+        try:
+            resets_at = window.get("resets_at")
+            return {"used_percentage": float(window["used_percent"]), "resets_at": None if resets_at is None else int(resets_at)}
+        except (KeyError, TypeError, ValueError):
+            return None
+    return None
+
+
+def _valid_five(five: Any) -> bool:
+    """Whether a saved five-hour reading holds the values usage.window reads."""
+    if not isinstance(five, dict):
+        return False
+    used, resets_at = five.get("used_percentage"), five.get("resets_at")
+    return (isinstance(used, int | float) and not isinstance(used, bool)
+            and (resets_at is None or (isinstance(resets_at, int | float) and not isinstance(resets_at, bool))))
+
+
 def _week(window: dict[str, Any], limits: dict[str, Any], stamp: str) -> dict[str, Any]:
-    """One reading of the weekly meter as AccountIndex keeps it: {used, resets_at, plan, captured_at}."""
+    """One reading of the weekly meter as AccountIndex keeps it: {used, resets_at, plan, captured_at, five_hour}, with
+    the five-hour window read in the same count (_five)."""
     return {
         "used": float(window["used_percent"]),
         "resets_at": datetime.fromtimestamp(window["resets_at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "plan": str(limits.get("plan_type") or ""), "captured_at": stamp,
+        "five_hour": _five(limits),
     }
 
 
@@ -746,12 +775,16 @@ class AccountIndex:
 
     def week(self, now: datetime) -> dict[str, Any] | None:
         """The latest weekly meter {used, resets_at, plan, captured_at} with its share of the week gone (`elapsed`),
-        its pace at `now`, the end it counts to and its banked resets (`resets`), as Claude's (usage.week_counted);
-        None before any reading."""
+        its pace at `now`, the end it counts to and its banked resets (`resets`), as Claude's (usage.week_counted), and
+        its five-hour window as `five_hour` (usage.window's shape); None before any reading."""
         with self._lock:
             week = self._week and {**self._week, "resets": self._resets.get(self.email)}
         if not week:
             return None
+        # The five-hour window of the same reading, as Claude's is (usage.window): a window that reset since has
+        # unknown use, as does one the reading did not hold.
+        five = week.get("five_hour")
+        week["five_hour"] = usage.window("five_hour", five if _valid_five(five) else None, now.timestamp(), self.email)
         resets_at = datetime.fromisoformat(week["resets_at"]).timestamp()
         # A week that reset since its last count has unknown use.
         if resets_at <= now.timestamp():

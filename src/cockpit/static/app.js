@@ -8284,6 +8284,11 @@ function weekOf(account) {
   return account.windows.find((limit) => limit.key === "seven_day");
 }
 
+// The account's 5-hour window, in the same shape as its week; null for an account without one.
+function fiveOf(account) {
+  return account.windows.find((limit) => limit.key === "five_hour") || null;
+}
+
 // The weekly limits' lanes (SPEC UI-57, UI-73). Every lane uses one scale, LANE_PX pixels per percent of a week, and
 // ends half a week after now. A week whose use runs to that end or past it would draw as full however much is left,
 // so its lane runs on to that week's reset, and the room left shows as the empty end of its bar. An account's week is
@@ -8488,11 +8493,16 @@ function usageWindowLine(limit, reported) {
   ];
 }
 
-// An account's week in the card: its bar, then its lines. A Claude account with a weekly limit that counts one model's
-// use alone (usage.py model_week) shows two named weeks, "All models" and the model's, each with its own bar and lines.
-function usageWeeks(week, modelWeeks, reported) {
-  if (!modelWeeks.length) return [h("div", { class: "uc-graphic" }, usageBar(week)), h("div", { class: "uc-windows" }, usageWindowLine(week, reported))];
-  return h("div", { class: "uc-weeks" }, [{ ...week, label: "All models" }, ...modelWeeks].flatMap((limit) => {
+// An account's week in the card: its bar, then its lines, and its five-hour window's lines beneath the week's (the same
+// as Gemini's card). A Claude account with a weekly limit that counts one model's use alone (usage.py model_week) shows
+// named weeks, "All models" and the model's, each with its own bar and lines, and the five hours after "All models".
+function usageWeeks(week, modelWeeks, reported, five = null) {
+  if (!modelWeeks.length) {
+    return [h("div", { class: "uc-graphic" }, usageBar(week)),
+      h("div", { class: "uc-windows" }, usageWindowLine(week, reported), five && usageWindowLine(five, reported))];
+  }
+  const limits = [{ ...week, label: "All models" }, ...(five ? [five] : []), ...modelWeeks];
+  return h("div", { class: "uc-weeks" }, limits.flatMap((limit) => {
     const [label, words] = usageWindowLine(limit, reported);
     return [label, h("div", { class: "uc-week" }, usageBar(limit), words)];
   }));
@@ -8539,13 +8549,15 @@ function usageCardAccount(account, starts) {
       h("span", { class: "uc-email", text: account.email }),
       h("span", { class: "uc-folder", text: account.folder ? `Claude, ${account.folder}` : "Claude" }),
       starts && h("span", { class: "uc-tag", text: account.preferred_until ? `New sessions start here, your choice until ${clock(account.preferred_until)}` : "New sessions start here" })),
-    usageWeeks(seven, account.model_weeks, Boolean(account.captured_at)),
+    usageWeeks(seven, account.model_weeks, Boolean(account.captured_at), fiveOf(account)),
     lines.length > 0 && h("div", { class: "uc-notes" }, lines));
 }
 
 // A Codex account's week (codex.py, CodexIndex.weeks): Codex's own weekly limit, apart from Claude's.
 function usageCardCodex({ email, folder, week }) {
   const seven = week ? { ...week, label: "7d" } : { used: null, label: "7d" };
+  // Codex's five-hour window comes with the week's reading (codex.py _five); none while no reading holds one.
+  const five = week && week.five_hour ? week.five_hour : null;
   const lines = [];
   if (!week) lines.push(h("span", { class: "uc-dim", text: "No Codex session here has read its meter yet" }));
   else if (usageStale(week)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(week.captured_at)}` }));
@@ -8558,7 +8570,7 @@ function usageCardCodex({ email, folder, week }) {
       h("span", { class: "uc-email", text: email || `~/${folder}` }),
       h("span", { class: "uc-folder", text: email ? `Codex, ~/${folder}` : "Codex" })),
     h("div", { class: "uc-graphic" }, usageBar(seven)),
-    h("div", { class: "uc-windows" }, usageWindowLine(seven, Boolean(week))),
+    h("div", { class: "uc-windows" }, usageWindowLine(seven, Boolean(week)), five && usageWindowLine(five, false)),
     lines.length > 0 && h("div", { class: "uc-notes" }, lines),
     entry && !entry.problem && !entry.signing_in && h("div", { class: "uc-choice uc-codex-sign-in" },
       h("button", { type: "button", "data-focus": `codex-sign-in-${folder}`, onclick: () => prepareCodexSignIn(folder) }, "Sign in again")));
