@@ -39,17 +39,20 @@ def test_account_failure_tries_another_but_claudes_answer_is_final(claude, monke
     assert called == calls
 
 
-def test_claude_reads_the_call_and_the_users_newest_messages(claude, monkeypatch):
-    monkeypatch.setattr(review, "MAX_WORDS", 10)
+def test_claude_reads_the_call_and_all_the_users_messages(claude, monkeypatch):
     seen = []
     monkeypatch.setattr(review, "_ask", lambda account, payload, timeout: seen.append(json.loads(payload)) or True)
-    assert review.approve(["too old to fit", "then", "newest"], CALL)
-    assert seen == [{"user_messages": ["then", "newest"], "call": CALL}]
+    assert review.approve(["first", "then"], CALL)
+    assert seen == [{"user_messages": ["first", "then"], "call": CALL}]
 
 
-def test_a_command_too_long_to_read_stays_manual(claude, monkeypatch):
+@pytest.mark.parametrize(("messages", "command"), [
+    (["x" * 100_001], "ls"),
+    ([], "x" * 8_001),
+])
+def test_what_is_too_long_to_read_whole_stays_manual(claude, monkeypatch, messages, command):
     monkeypatch.setattr(review, "_ask", lambda *_: True)
-    assert review.approve([], CALL | {"command": "x" * (review.MAX_COMMAND + 1)}) is None
+    assert review.approve(messages, CALL | {"command": command}) is None
 
 
 @pytest.mark.parametrize(("stdout", "code", "answer"), [

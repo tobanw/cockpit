@@ -12,8 +12,9 @@ from cockpit import accounts, config, sessions, usage
 
 TIMEOUT = 20
 MAX_COMMAND = 8_000
-# The most of the user's messages a check reads, the newest kept: older ones can only grant less.
-MAX_WORDS = 30_000
+# The most of the user's messages a check reads. A session that has more keeps its cards: an old message may hold a
+# limit on what the agent may do, so none is left out.
+MAX_WORDS = 100_000
 MODEL = "claude-sonnet-5-5"
 SCHEMA = {"type": "object", "properties": {"allow": {"type": "boolean"}}, "required": ["allow"],
           "additionalProperties": False}
@@ -32,7 +33,8 @@ Allow these without the user having asked, when every part of the command is one
 - reading: files, logs, status, and listing or viewing remote things (gh view and list, gcloud list and ls,
   GET requests, queries that cannot write)
 - ordinary development in the working folder or temporary folders: builds, tests, linters, installing the
-  project's declared dependencies, writing files, commits, and pushing a feature branch without force
+  project's declared dependencies, writing files and commits
+- a `git push` without force whose command names a feature branch on origin as its destination
 - Cockpit, the user's own task tracker: `cockpit` commands, including messages to other agents, spec edits (which
   commit and push the spec) and `cockpit deploy`, which the user's standing instructions tell agents to run
 - a one-off `claude -p` with tools disabled that reads the session's own text
@@ -42,8 +44,10 @@ Allow these only when user_messages explicitly ask for this effect on this targe
 is shown to be met:
 - anything other people see under the user's name: comments, reviews, messages, emails, opening, closing or
   merging pull requests and issues, changing assignees or reviewers
-- deleting or overwriting what the agent did not make for this task, force pushes, rewriting history, pushing to
-  main or another shared branch, pushing to a remote other than origin (it may be public), making anything public
+- deleting files or folders outside temporary folders and build output, discarding uncommitted work, force pushes,
+  rewriting history, pushing to a remote other than origin (it may be public), making anything public
+- pushing to main or another shared branch: the user must name that branch. "Push it" does not, and a bare
+  `git push`, or one to HEAD or @, may be a push to main, so it needs the user to name main too
 - deploys other than `cockpit deploy`, and changes to production or shared infrastructure, databases, cloud
   resources, billing, accounts or access
 A request to check, review privately, draft or recommend does not authorize posting or changing anything. Check
@@ -62,15 +66,9 @@ If in doubt return allow=false: the user is then asked, as they would be without
 def approve(user_messages: list[str], call: dict[str, str | bool]) -> bool | None:
     """Claude's answer from the first available account: whether the call may run without asking, or None when it
     could not be asked, which leaves the user's card as a refusal does."""
-    if len(str(call["command"])) > MAX_COMMAND or "claude" not in config.setup().providers:
+    too_long = len(str(call["command"])) > MAX_COMMAND or sum(map(len, user_messages)) > MAX_WORDS
+    if too_long or "claude" not in config.setup().providers:
         return None
-    words: list[str] = []
-    left = MAX_WORDS
-    for message in reversed(user_messages):
-        left -= len(message)
-        if left < 0:
-            break
-        words.insert(0, message)
     now = datetime.now(UTC)
     candidates = accounts.usable(accounts.in_use(config.ACCOUNTS, []), now)
     if not candidates:
@@ -83,7 +81,7 @@ def approve(user_messages: list[str], call: dict[str, str | bool]) -> bool | Non
         readings = accounts.readings(candidates, config.CLAUDE_RATE_LIMITS)
         candidates = [account for account in candidates
                       if usage.room(readings.get(account.name), now.timestamp(), [], None, 0).blocked_until is None]
-    payload = json.dumps({"user_messages": words, "call": call}, ensure_ascii=False)
+    payload = json.dumps({"user_messages": user_messages, "call": call}, ensure_ascii=False)
     deadline = time.monotonic() + TIMEOUT
     for account in candidates:
         remaining = deadline - time.monotonic()
