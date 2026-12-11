@@ -681,3 +681,49 @@ def test_a_transcript_removed_since_the_listing_is_looked_for_again(tmp_path, mo
     moved.unlink()
     assert sessions.last_message(SESSION) == ""
     assert sessions.error_stop(SESSION) is None
+
+
+def account_transcript(projects: Path, session_id: str, answer: str) -> Path:
+    path = projects / "-home-x" / f"{session_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entry = assistant("m1", text(answer))
+    entry["message"]["model"] = "claude-opus-5-5"
+    path.write_text(json.dumps(entry) + "\n")
+    return path
+
+
+def test_transcripts_are_read_from_an_account_that_does_not_share_them(transcripts: Path, claude_accounts) -> None:
+    _, work = claude_accounts
+    other = SESSION_A
+    own = account_transcript(work.folder / "projects", SESSION, "from the work account")
+    shared = account_transcript(transcripts, other, "from the default account")
+    assert sessions.transcript_paths(SESSION) == [own]
+    assert sessions.transcript_paths(other) == [shared]
+    assert sessions.last_message(SESSION) == "from the work account"
+    assert sessions.transcript_usages([SESSION, other])[SESSION].model == "claude-opus-5-5"
+
+
+def test_a_shared_transcripts_folder_is_listed_once(transcripts: Path, claude_accounts) -> None:
+    _, work = claude_accounts
+    path = account_transcript(transcripts, SESSION, "hello")
+    work.folder.mkdir(parents=True)
+    (work.folder / "projects").symlink_to(transcripts)
+    assert sessions.transcript_paths(SESSION) == [path]
+
+
+def test_an_account_folder_that_cannot_be_checked_leaves_the_others_readable(
+    transcripts: Path, claude_accounts, monkeypatch, caplog,
+) -> None:
+    _, work = claude_accounts
+    shared = account_transcript(transcripts, SESSION, "hello")
+    is_dir = Path.is_dir
+
+    def denied(path: Path) -> bool:
+        if path == work.folder / "projects":
+            raise PermissionError("denied")
+        return is_dir(path)
+
+    monkeypatch.setattr(Path, "is_dir", denied)
+    assert sessions.transcript_paths(SESSION) == [shared]
+    assert sessions.transcript_paths(SESSION) == [shared]
+    assert caplog.text.count("could not check the transcripts folder") == 1

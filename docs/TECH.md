@@ -290,7 +290,9 @@ open step in the state, so nothing about a returned card is stored twice:
 - `fresh_context`, the opening words a new session gets from the card.
 
 `cockpit get` leaves all three out. A fresh session is an ordinary hand-off with
-`new_cwd`.
+`new_cwd`. Its button sits on the step's reply box, beside Live chat. The words in
+that box go ahead of the brief: the hand-off takes the two apart (`text`, `brief`) and
+stores the brief with the page answers, so Take back returns the words without it.
 
 ### Messages, permissions, sessions
 
@@ -449,7 +451,8 @@ A side question can use a copy of the session's context while the original work
 continues. Its answer returns to the same item. A fork creates a separate item for
 work that should have its own conversation.
 
-Live chat (`mode: "live"` on the same route and table) shows beside the card and
+Live chat (`mode: "live"` on the same route and table) opens from the step's reply
+box, shows beside the card and
 sends nothing by itself: its exchanges reach the session with the user's next
 message on the card. A Claude session is asked through its copy. Another provider
 cannot be copied, so a fresh read-only Claude reads the card, the item, the user's

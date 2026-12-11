@@ -374,6 +374,8 @@ SessionId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-
 Url = Annotated[str, StringConstraints(pattern=r"^https?://\S+$", max_length=2000)]
 Text = Annotated[str, StringConstraints(max_length=20000)]
 Line = Annotated[str, StringConstraints(max_length=300)]
+# Cockpit writes it from a card, whose links alone can pass what the user may type.
+FreshBrief = Annotated[str, StringConstraints(max_length=100_000)]
 # A model, effort or account name as config.SESSION_OPTIONS and config.ACCOUNTS spell them.
 OptionName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")]
 # Ids of images on the message's task, sent with the words (store.attach_message_images checks them).
@@ -726,9 +728,11 @@ class StepAllow(StepPermission, NewSessionStart):
 
 
 class HandOff(Body):
-    nullable = frozenset({"session_id", "new_cwd", "provider", "model", "effort", "account", "speed"})
+    nullable = frozenset({"session_id", "new_cwd", "provider", "model", "effort", "account", "speed", "brief"})
 
     text: Text
+    # What a fresh session starts from (SPEC NEXT-74): it follows the words, and Take back leaves it out.
+    brief: FreshBrief | None = None
     # Images on the step's item that go with the words (SPEC MSG-18).
     images: MessageImages = []
     # Both left out: the step's own session.
@@ -2937,7 +2941,7 @@ def create_app(
         sweeper.resume(conn, "handed off a step")
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
                   "model": body.model, "effort": body.effort, "account": body.account, "speed": body.speed}
-        return store.hand_off_step(conn, step_id, body.text, target, body.images, settings.checkouts_dir)
+        return store.hand_off_step(conn, step_id, body.text, target, body.images, settings.checkouts_dir, body.brief)
 
     # A secret for the step's session (SPEC MSG-15): its value goes to a file of its own, and the step goes to the
     # session with a message that says only where the file is. It goes at once: Take back could not unwrite the file.

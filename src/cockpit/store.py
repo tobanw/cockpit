@@ -1826,8 +1826,8 @@ COMMENTS_HEADER_END = "on this step:"
 
 
 def _own_words(message: dict[str, Any]) -> str:
-    """A hand-off message's text without the page comments and choices `hand_off` added after the user's words
-    (`page_answers`): what Take back puts back in the reply box, as the comments and choices themselves wait again,
+    """A hand-off message's text without what `hand_off` added after the user's words (`page_answers`: a fresh
+    session's brief, page comments and choices): what Take back puts back in the reply box, as the comments and choices themselves wait again,
     and where Add more joins its words (SPEC NEXT-38, NEXT-48)."""
     added = message["page_answers"]
     text = message["text"]
@@ -3980,7 +3980,8 @@ TAKE_BACK_LIMIT = timedelta(seconds=60)
 
 
 def hand_off_step(
-    conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], images: list[int], checkouts_dir: Path
+    conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], images: list[int], checkouts_dir: Path,
+    brief: str | None = None,
 ) -> dict[str, Any]:
     """The user's message hands the step to an agent; the step leaves the user's queue and ready next.
 
@@ -3995,7 +3996,7 @@ def hand_off_step(
     queued message.
     """
     with db.transaction(conn):
-        message = hand_off(conn, step_id, "user", text, target, checkouts_dir, "hand_off")
+        message = hand_off(conn, step_id, "user", text, target, checkouts_dir, "hand_off", brief)
         message = attach_message_images(conn, message, images)
         reopened = reopen_for_message(conn, message["item_id"])
         until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
@@ -4096,6 +4097,7 @@ def hand_off(
     target: dict[str, Any],
     checkouts_dir: Path,
     action: str,
+    brief: str | None = None,
 ) -> dict[str, Any]:
     """Hand the step over with a message, inside the caller's transaction; `action` names the step event.
 
@@ -4122,7 +4124,8 @@ def hand_off(
         " AND (step_id IS ? OR step_id IS NULL) AND forwarded_message_id IS NULL ORDER BY id",
         (step["item_id"], step_id),
     ).fetchall()) if author == "user" else []
-    added = []
+    # A fresh session's brief (SPEC NEXT-74) is Cockpit's text after the user's words, as the page answers are.
+    added = [brief.strip()] if brief and brief.strip() else []
     if comments:
         count = f"{len(comments)} page comment{'s' if len(comments) > 1 else ''}"
         added += [f"{user_name()}'s {count} {COMMENTS_HEADER_END}", _comment_lines(conn, comments)]

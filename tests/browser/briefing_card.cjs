@@ -164,6 +164,17 @@ async function main() {
     await desk.waitForFunction(() => document.querySelector("#next .task-heading-text")?.textContent === "Reminder time zones", null, { timeout: 10e3 });
     check("Rename takes the suggested title and the band goes", await card(desk).locator(".suggest-title").count() === 0, "");
 
+    // Live chat and Fresh session sit on the reply box, which holds at the screen's bottom.
+    const onBox = await card(desk).locator(":scope > .composer .reply-keys > button").allTextContents();
+    check("the reply box carries Live chat and Fresh session",
+      onBox.includes("Live chat") && onBox.includes("Fresh session"), JSON.stringify(onBox));
+    const reason = await card(desk).locator(":scope > .composer .suggest-session").innerText();
+    check("the fresh session's reason stands above its button", reason.includes("about the build"), reason);
+    await desk.evaluate(() => window.scrollTo(0, 0));
+    const keyBox = await card(desk).locator(".live-chat-key").boundingBox();
+    check("Live chat is on screen without scrolling", keyBox.y + keyBox.height <= desk.viewportSize().height, JSON.stringify(keyBox));
+    await desk.screenshot({ path: path.join(SHOTS, "8-reply-box-desktop.png") });
+
     // Live chat.
     await card(desk).locator(".live-chat-key").click();
     const panel = desk.locator("aside.live-chat");
@@ -189,6 +200,7 @@ async function main() {
     await card(phone).locator(".where-left").waitFor();
     check("nothing scrolls sideways on a phone", await sideways(phone) <= 0, String(await sideways(phone)));
     await shot(phone, "5-returned-phone");
+    await phone.screenshot({ path: path.join(SHOTS, "9-reply-box-phone.png") });
     await card(phone).locator(".live-chat-key").click();
     const full = await phone.locator("aside.live-chat").boundingBox();
     check("live chat takes the phone's screen", full.width === 390 && full.x === 0, JSON.stringify(full));
@@ -196,7 +208,9 @@ async function main() {
     await phone.locator("aside.live-chat button[aria-label='Close live chat']").click();
 
     // Start fresh hands the card to a new session with the short brief.
-    await card(desk).locator(".suggest-session button", { hasText: "Start fresh session" }).click();
+    await card(desk).locator(":scope > .composer textarea").fill("Start with the repeating ones.");
+    await desk.screenshot({ path: path.join(SHOTS, "10-reply-box-typed.png") });
+    await card(desk).locator(".fresh-session-key").click();
     await desk.waitForFunction(async () => {
       const read = await (await fetch("/api/state")).json();
       return read.messages.some((each) => each.new_cwd && each.text.includes("Take over this task"));
@@ -204,8 +218,15 @@ async function main() {
     const sent = (await user("GET", "/api/state")).messages.find((each) => each.new_cwd);
     check("Start fresh session sends a brief to a new session", sent.text.includes("convert the 312 existing ones")
       && sent.text.includes("repeating reminders"), sent.text);
+    check("what the user typed goes with it, ahead of the brief", sent.text.startsWith("Start with the repeating ones."), sent.text);
+    await desk.getByRole("button", { name: /Undo|Take back/ }).first().click();
+    const replyBox = desk.locator('#next .next-card > .composer textarea[data-key]');
+    await desk.waitForFunction(() => document.querySelector("#next .next-card > .composer textarea[data-key]")?.value, null, { timeout: 15e3 })
+      .catch(() => {});
+    check("Take back returns only the typed words", await replyBox.inputValue() === "Start with the repeating ones.", await replyBox.inputValue());
 
     // The new card again on a phone, once it is next.
+    await user("POST", `/api/steps/${back.step.id}/dismiss`, {});
     await phone.reload();
     await card(phone).locator(".brief").waitFor({ timeout: 20e3 });
     await shot(phone, "7-new-phone");

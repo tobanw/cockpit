@@ -1997,3 +1997,27 @@ def test_a_message_takes_no_later_one_past_cockpit_s_prompt_whose_worker_has_not
     assert message(world, third["id"])["state"] == "queued"
     [resume] = [args for args, _ in world.runner.calls if "--resume" in args]
     assert "First" in resume[-1] and "Third" not in resume[-1]
+
+
+def test_a_resume_on_an_account_with_its_own_transcripts_folder_is_seen(
+    world: World, tmp_path: Path, monkeypatch, claude_accounts,
+) -> None:
+    """The work account's `projects` is a folder of its own where nothing linked or mounted it, as on a macOS
+    install. Its sessions write their prompts there, and Cockpit reads them there."""
+    resumable(world, tmp_path, monkeypatch)
+    _, work = claude_accounts
+    stopped = make_session(SESSION_A, pid=None, cwd=str(tmp_path), account="work")
+    world.cache.sessions = [stopped]
+    transcript = work.folder / "projects" / "-home-x" / f"{SESSION_A}.jsonl"
+
+    def runner(account, args, cwd):
+        world.cache.sessions = [replace(stopped, pid=99)]
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        entry = {"type": "user", "message": {"role": "user", "content": args[-1]}, "timestamp": now}
+        transcript.write_text(json.dumps(entry) + "\n")
+        return subprocess.CompletedProcess(args, 0, stdout=f"backgrounded · {SESSION_A[:8]}\n", stderr="")
+
+    world.deliverer.run = runner
+    sent = send(world, {"session_id": SESSION_A})
+    assert (sent["state"], sent["via"]) == ("sent", "resume"), sent["detail"]

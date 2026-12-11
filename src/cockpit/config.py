@@ -16,6 +16,7 @@ one never show in the other. Without COCKPIT_INSTANCE, Cockpit uses the folders 
 from __future__ import annotations
 
 import functools
+import logging
 import os
 import re
 import sys
@@ -214,6 +215,30 @@ SHARED_ENTRIES = ("projects", "settings.json", "skills", "plugins", "agents", "s
 # asks before every write through a symlink that leads outside the session's folders, and allow rules cannot
 # open it, so with projects as a symlink every auto-memory write on another account raises a dialog (SPEC PERM-15).
 MOUNTED_ENTRIES = ("projects",)
+
+# The transcript folders that could not be checked, each logged once: they are looked at on every listing.
+_unchecked_folders: set[Path] = set()
+
+
+def transcript_folders(default: Path) -> list[Path]:
+    """The folders Claude writes transcripts to: `default` (sessions.PROJECTS_DIR), and each other account's
+    `projects` that is not that same folder. An install without the mount, such as one on macOS, leaves the other
+    account's sessions writing in a folder of their own, and Cockpit must read them there all the same."""
+    found = [default]
+    for account in ACCOUNTS:
+        if account.default:
+            continue
+        folder = account.folder / "projects"
+        try:
+            if folder.is_dir() and not any(each.is_dir() and folder.samefile(each) for each in found):
+                found.append(folder)
+        except OSError as exc:
+            # One account's folder that cannot be checked must not stop the reads of the others.
+            if folder not in _unchecked_folders:
+                _unchecked_folders.add(folder)
+                logging.getLogger(__name__).error("could not check the transcripts folder %s: %s", folder, exc)
+    return found
+
 
 # The Codex accounts signed in on this machine, one folder (CODEX_HOME) each, with its own sign-in (auth.json),
 # session files and weekly limit (SPEC SESSION-10). ~/.codex is Codex's default; a folder that does not exist
