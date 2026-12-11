@@ -20,6 +20,7 @@
     ["server", "Server", "/server", "v", "processor cpu memory load machine host tasks resources", "box"],
     ["spec", "Spec", "/spec", "d", "documentation requirements", "doc"],
     ["skills", "Skills", "/skills", "k", "instructions", "bolt"],
+    ["settings", "Settings", "/settings", "s", "preferences configuration", "tune"],
   ];
   const SHOW_KEY = "cockpit.showSection";
   // The Cockpit page, with the list of items at its left (VIEW-26).

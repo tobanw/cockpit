@@ -67,7 +67,10 @@ let page;
   await press("Escape");
   await page.evaluate(() => document.activeElement?.blur());
   await press("?");
-  await page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true }).waitFor();
+  const help = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+  await help.waitFor();
+  assert.equal(await help.locator(".shortcut-binding").filter({ hasText: "Settings" }).locator("kbd").textContent(), "G then S");
+  assert.equal(await help.locator(".shortcut-binding").filter({ hasText: "Skills" }).locator("kbd").textContent(), "G then K");
   await press("Escape");
   const timed = await (await fetch(origin + "/api/state", { headers: { Cookie: cookie } })).json();
   assert.equal(timed.timer?.step_id, 1);
@@ -76,6 +79,17 @@ let page;
   await page.reload();
   await page.locator("#next [data-step]").waitFor();
   console.log("PASS Opening commands and help preserves the active work timer");
+
+  const layer = page.locator("section.center-layer");
+  await press("g"); await press("s");
+  await layer.locator('iframe.center-page[src^="/settings"]').waitFor();
+  await page.goBack();
+  await layer.waitFor({ state: "hidden" });
+  await press("g"); await press("k");
+  await layer.locator('iframe.center-page[src^="/skills"]').waitFor();
+  await page.goBack();
+  await layer.waitFor({ state: "hidden" });
+  console.log("PASS G S opens Settings and G K opens Skills");
 
   await press(`${mod}+k`);
   await palette.waitFor();
@@ -260,7 +274,6 @@ let page;
   console.log("PASS Typing and IME input trigger no actions; closing the palette restores focus");
 
   await press("?");
-  const help = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
   await help.waitFor();
   await press("e"); await press("x"); await press("z");
   assert.equal(writes.length, 0);
@@ -280,7 +293,6 @@ let page;
   console.log("PASS The palette opens a session and focuses its composer");
 
   // G R opens Briefing in the layer over the page, in place of the session it showed, and Back closes the layer.
-  const layer = page.locator("section.center-layer");
   await press("g"); await press("r");
   await layer.locator('iframe.center-page[src^="/briefing"]').waitFor();
   assert.equal(new URL(page.url()).pathname, "/");
