@@ -718,17 +718,17 @@ body[data-briefing-unread] .top-inner:not(:has(.page-tabs)) .brand-mark::before 
 .uc-graphic { display: grid; grid-template-columns: 204px; margin-top: 10px; }
 .uc-windows { display: grid; grid-template-columns: 20px 1fr; column-gap: 6px; margin-top: 10px; }
 .uc-window { display: grid; }
-/* An account with a weekly limit for one model alone: each week named, its bar above its lines. */
+/* An account's limits, each named, its bar above its lines (app.js usageWeeks). */
 .uc-weeks { display: grid; grid-template-columns: max-content 1fr; column-gap: 8px; row-gap: 8px; margin-top: 10px; }
 .uc-week { display: grid; row-gap: 4px; }
 .uc-week .acct-bar { width: 204px; }
 .uc-weeks .uc-label { line-height: 8px; }
 .uc-window + .uc-label, .uc-window + .uc-label + .uc-window { margin-top: 4px; }
 .uc-label { color: var(--pace, var(--uc-dim)); font-weight: 600; font-variant-numeric: tabular-nums; }
-/* Gemini's groups of models (app.js usageCardGemini): each group's name over its week's bar and its two windows. */
+/* Gemini's groups of models (app.js usageCardGemini): each group's name over its two limits. */
 .uc-group { margin-top: 10px; }
 .uc-group-name { color: var(--uc-dim); }
-.uc-group .uc-graphic, .uc-group .uc-windows { margin-top: 4px; }
+.uc-group .uc-weeks { margin-top: 6px; }
 .uc-notes { display: grid; row-gap: 3px; margin-top: 8px; }
 .uc-dim { color: var(--uc-dim); }
 .uc-warn { color: oklch(0.83 0.12 72); }

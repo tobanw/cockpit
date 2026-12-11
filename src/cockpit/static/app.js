@@ -8451,7 +8451,7 @@ function geminiNotes(gemini) {
   return notes;
 }
 
-// Gemini's part of the hover card: per group of models its name, its week's bar and lines, and its five hours' lines.
+// Gemini's part of the hover card: per group of models its name, then its week and its five hours, each a bar and lines.
 // A window without figures is not known to be unused: Antigravity left it out, or it reset since the last reading.
 function usageCardGemini(gemini) {
   const notes = geminiNotes(gemini);
@@ -8461,8 +8461,7 @@ function usageCardGemini(gemini) {
       h("span", { class: "uc-folder", text: "Antigravity" })),
     gemini.groups.map((group) => h("div", { class: "uc-group" },
       h("span", { class: "uc-group-name", text: geminiGroupName(group) }),
-      h("div", { class: "uc-graphic" }, usageBar(group.week)),
-      h("div", { class: "uc-windows" }, usageWindowLine(group.week, false), usageWindowLine(group.five_hour, false)))),
+      usageWeeks(group.week, [], false, group.five_hour))),
     notes.length > 0 && h("div", { class: "uc-notes" }, notes));
 }
 
@@ -8526,17 +8525,21 @@ function usageWindowLine(limit, reported) {
   ];
 }
 
-// An account's week in the card: its bar, then its lines, and its five-hour window's lines beneath the week's (the same
-// as Gemini's card). A Claude account with a weekly limit that counts one model's use alone (usage.py model_week) shows
-// named weeks, "All models" and the model's, each with its own bar and lines, and the five hours after "All models".
-function usageWeeks(week, modelWeeks, reported, five = null) {
-  if (!modelWeeks.length) {
-    return [h("div", { class: "uc-graphic" }, usageBar(week)),
-      h("div", { class: "uc-windows" }, usageWindowLine(week, reported), five && usageWindowLine(five, reported))];
+// An account's limits in the card: its week, then its five-hour window, each a bar above its lines. A Claude account
+// with a weekly limit that counts one model's use alone (usage.py model_week) has that week after them, and its week is
+// named "All models". With the week alone (a Codex account not read yet) the bar needs no label beside it.
+// `reported` says whether the account's figures have been read, which words a window without one.
+function usageWeeks(week, modelWeeks, reported, five = null, fiveReported = reported) {
+  const limits = [
+    [modelWeeks.length ? { ...week, label: "All models" } : week, reported],
+    ...(five ? [[five, fiveReported]] : []),
+    ...modelWeeks.map((limit) => [limit, reported]),
+  ];
+  if (limits.length === 1) {
+    return [h("div", { class: "uc-graphic" }, usageBar(week)), h("div", { class: "uc-windows" }, usageWindowLine(week, reported))];
   }
-  const limits = [{ ...week, label: "All models" }, ...(five ? [five] : []), ...modelWeeks];
-  return h("div", { class: "uc-weeks" }, limits.flatMap((limit) => {
-    const [label, words] = usageWindowLine(limit, reported);
+  return h("div", { class: "uc-weeks" }, limits.flatMap(([limit, read]) => {
+    const [label, words] = usageWindowLine(limit, read);
     return [label, h("div", { class: "uc-week" }, usageBar(limit), words)];
   }));
 }
@@ -8602,8 +8605,7 @@ function usageCardCodex({ email, folder, week }) {
     h("div", { class: "uc-who" },
       h("span", { class: "uc-email", text: email || `~/${folder}` }),
       h("span", { class: "uc-folder", text: email ? `Codex, ~/${folder}` : "Codex" })),
-    h("div", { class: "uc-graphic" }, usageBar(seven)),
-    h("div", { class: "uc-windows" }, usageWindowLine(seven, Boolean(week)), five && usageWindowLine(five, false)),
+    usageWeeks(seven, [], Boolean(week), five, false),
     lines.length > 0 && h("div", { class: "uc-notes" }, lines),
     entry && !entry.problem && !entry.signing_in && h("div", { class: "uc-choice uc-codex-sign-in" },
       h("button", { type: "button", "data-focus": `codex-sign-in-${folder}`, onclick: () => prepareCodexSignIn(folder) }, "Sign in again")));
