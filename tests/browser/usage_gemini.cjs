@@ -71,6 +71,14 @@ function gaps() {
   return gemini;
 }
 
+// Gemini's week used up, so Antigravity reports its five hours as disabled.
+function usedUp() {
+  const gemini = reading();
+  gemini.groups[0].week = limit("seven_day", 100, 30, 98 * HOUR, "over");
+  gemini.groups[0].five_hour = { ...unknown("five_hour"), disabled: true };
+  return gemini;
+}
+
 const NONE_YET = { groups: [], captured_at: null, error: "" };
 const FAILED = { groups: [], captured_at: null, error: "agy -p /quota exited 1: not signed in" };
 
@@ -248,6 +256,23 @@ async function main() {
         check(`${variant}, gaps: the hover card says "Not reported yet" for both missing windows`,
           (card.text.match(/Not reported yet/g) || []).length === 2 && !card.text.includes("No use since it reset"), card.text);
         await screenshotRedrawn(page.locator(".tip.tip-card"), { path: path.join(work, "card-gaps.png") });
+        await page.unrouteAll({ behavior: "wait" });
+        await context.close();
+      }
+      // A used-up week switches its five hours off, and the card says so.
+      {
+        const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+        await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+        const page = await context.newPage();
+        page.on("pageerror", (error) => pageErrors.push(error.message));
+        await routeGemini(page, usedUp());
+        await page.goto(`${info.origin}/`);
+        await page.waitForSelector("#usage .fam.gemini .wk", { state: "attached", timeout: 60e3 });
+        const card = await cardNow(page);
+        check(`${variant}, used up: the hover card says the five hours are disabled`,
+          card.fits && card.text.includes("100% used") && card.text.includes("5h Disabled by Antigravity")
+          && !card.text.includes("Not reported yet"), card.text);
+        await screenshotRedrawn(page.locator(".tip.tip-card"), { path: path.join(work, "card-used-up.png") });
         await page.unrouteAll({ behavior: "wait" });
         await context.close();
       }
