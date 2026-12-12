@@ -16,7 +16,26 @@
   // A phone's keyboard has no Shift+Enter for a new line, so its Enter always starts one.
   const touch = matchMedia("(hover: none) and (pointer: coarse)");
 
+  const modelKey = (provider) => "cockpit.hiddenModels." + provider;
+  function hiddenModels(provider) {
+    try {
+      const saved = JSON.parse(read(modelKey(provider)));
+      if (Array.isArray(saved)) return saved;
+    } catch { /* use initial choices */ }
+    return provider === "codex" ? ["gpt-6.2-astra"] : [];
+  }
+
   window.CockpitPrefs = {
+    // Keep unknown IDs across catalog changes, but never leave a provider without a choice.
+    visibleModels(provider, names) {
+      const hidden = new Set(hiddenModels(provider));
+      const visible = names.filter((name) => !hidden.has(name));
+      return new Set(visible.length ? visible : names.slice(0, 1));
+    },
+    setVisibleModels(provider, names, visible) {
+      const absent = hiddenModels(provider).filter((name) => !names.includes(name));
+      localStorage.setItem(modelKey(provider), JSON.stringify([...absent, ...names.filter((name) => !visible.has(name))]));
+    },
     theme: () => (THEMES.includes(read(KEYS.theme)) ? read(KEYS.theme) : "system"),
     setTheme(theme) {
       write(KEYS.theme, THEMES.includes(theme) ? theme : "system");
@@ -46,6 +65,7 @@
     },
   };
   window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key.startsWith(modelKey(""))) document.dispatchEvent(new Event("cockpit:models"));
     if (event.key === KEYS.send || event.key === null) send = read(KEYS.send);
   });
 

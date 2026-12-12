@@ -120,14 +120,26 @@ async function main() {
     await taskProvider.waitFor({ state: "attached" });
     const folds = await models.locator("details.settings-fold").evaluateAll((all) => all.map((each) => [each.querySelector("summary h2").textContent, each.open]));
     check("Model defaults and Briefing start collapsed",
-      JSON.stringify(folds) === JSON.stringify([["Model defaults", false], ["Briefing", false]]) && await taskProvider.isHidden(), JSON.stringify(folds));
+      JSON.stringify(folds) === JSON.stringify([["Models", false], ["Model defaults", false], ["Briefing", false]]) && await taskProvider.isHidden(), JSON.stringify(folds));
     await models.screenshot({ path: path.join(SHOTS, "settings-collapsed.png"), fullPage: true });
+    await unfold(models, "Models");
+    const boxes = models.locator(".model-list").first().getByRole("checkbox");
+    await boxes.first().uncheck();
+    await models.reload();
+    await unfold(models, "Models");
+    check("hidden model survives reload", !(await boxes.first().isChecked()));
+    for (let i = 1; i < await boxes.count() - 1; ++i) await boxes.nth(i).uncheck();
+    check("last model stays available", await boxes.last().isDisabled());
     await unfold(models, "Model defaults");
     const briefingAuto = models.locator('select[aria-label="Briefing and digest provider"] option').first();
     const unpicked = await briefingAuto.textContent();
     check("each kind of session starts Automatic", await taskProvider.inputValue() === "" && await taskModel.isHidden(), await taskProvider.inputValue());
     await taskProvider.selectOption("claude");
     await models.waitForFunction(() => document.querySelector(".models-said")?.textContent === "Saved", null, { timeout: 10e3 });
+    check("only checked models appear", await taskModel.locator("option").count() === 1);
+    for (let i = 0; i < await boxes.count(); ++i) await boxes.nth(i).check();
+    await taskModel.selectOption({ index: 0 });
+    await models.waitForFunction(() => document.querySelector(".models-said")?.textContent === "Saved");
     const firstModel = await taskModel.inputValue();
     const options = await taskModel.locator("option").evaluateAll((all) => all.map((each) => each.value));
     // The model's save is held back, so the effort picked right after it has to wait its turn.

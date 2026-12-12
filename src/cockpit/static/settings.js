@@ -218,7 +218,45 @@ const ROLES = [
   ["briefing", "Briefing and digest", "The morning briefing and the weekly digest, which read GitHub, Linear and Slack."],
 ];
 
+function modelChoices(options) {
+  const status = h("p", { class: "note settings-said", role: "status" });
+  const groups = Object.entries(options).map(([provider, offered]) => {
+    const names = offered.models.map(([name]) => name);
+    const boxes = offered.models.map(([value, text]) => {
+      const box = h("input", { type: "checkbox", value });
+      box.addEventListener("change", () => {
+        const visible = new Set(boxes.filter(({ box }) => box.checked).map(({ box }) => box.value));
+        try {
+          CockpitPrefs.setVisibleModels(provider, names, visible);
+          status.textContent = "Saved in this browser";
+        } catch {
+          status.textContent = "Could not save. Check browser storage permissions.";
+        }
+        document.dispatchEvent(new Event("cockpit:models"));
+      });
+      return { box, label: h("label", {}, box, text) };
+    });
+    const refresh = () => {
+      const visible = CockpitPrefs.visibleModels(provider, names);
+      for (const { box } of boxes) {
+        box.checked = visible.has(box.value);
+        box.disabled = box.checked && visible.size === 1;
+      }
+    };
+    document.addEventListener("cockpit:models", refresh);
+    refresh();
+    return h("fieldset", { class: "model-list" }, h("legend", { text: offered.name }), boxes.map(({ label }) => label));
+  });
+  return fold("Models", "Choose which models appear in pickers",
+    h("p", { class: "note", text: "Keep at least one model per provider. Hiding a model leaves existing sessions and saved defaults unchanged." }),
+    ...groups, status);
+}
+
 function modelRows(models) {
+  const choices = (provider, offered, current) => {
+    const visible = CockpitPrefs.visibleModels(provider, offered.models.map(([name]) => name));
+    return offered.models.filter(([name]) => visible.has(name) || name === current);
+  };
   let held = models;
   const said = h("p", { class: "note settings-said models-said", role: "status" });
   // Saves go one at a time, in the order picked; the page redraws once the last one is back.
@@ -261,7 +299,7 @@ function modelRows(models) {
       const offered = pick && held.options[pick.provider];
       model.hidden = effort.hidden = !offered;
       if (!offered) return;
-      fill(model, offered.models, pick.model);
+      fill(model, choices(pick.provider, offered, pick.model), pick.model);
       effort.hidden = !offered.efforts.length;
       fill(effort, offered.efforts.map((name) => [name, name === offered.effort ? `${name} (default)` : name]), pick.effort || "");
     };
@@ -269,7 +307,7 @@ function modelRows(models) {
     // A new provider starts on its first model at its default effort.
     provider.addEventListener("change", () => {
       const offered = held.options[provider.value];
-      save(offered ? { provider: provider.value, model: offered.models[0][0], effort: offered.effort } : { provider: null, model: null, effort: null });
+      save(offered ? { provider: provider.value, model: choices(provider.value, offered)[0][0], effort: offered.effort } : { provider: null, model: null, effort: null });
     });
     const current = () => ({ provider: provider.value, model: model.value, effort: effort.hidden ? null : effort.value });
     model.addEventListener("change", () => save(current()));
@@ -281,6 +319,7 @@ function modelRows(models) {
   const scheduled = models.schedules.map((each) => kind([`schedule:${each.name}`, each.title,
     `The scheduled prompt ${each.name}. Automatic is the model set on the schedule, else your New tasks pick.`]));
   const rows = [...kinds, ...scheduled];
+  document.addEventListener("cockpit:models", () => { if (!waiting) rows.forEach((each) => each.show()); });
   return fold("Model defaults", "What each kind of session starts on", ...kinds.map((each) => each.el),
     scheduled.length > 0 && h("h2", { class: "settings-part", text: "Scheduled prompts" }),
     ...scheduled.map((each) => each.el), said);
@@ -328,6 +367,7 @@ async function load() {
     const shown = (zone) => holder.querySelectorAll(".settings-zone").forEach((span) => { span.textContent = zone.replaceAll("_", " "); });
     holder.replaceChildren(...[
       ...browserRows(),
+      modelChoices(data.models.options),
       h("h2", { class: "settings-part", text: "Cockpit" }),
       ...zoneRow(data, shown),
       inboxRow(),

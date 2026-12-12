@@ -4992,6 +4992,13 @@ function defaultCheckout(project, state) {
   return state.checkouts.find((checkout) => project && checkout === `${folder}/${project}`) || folder;
 }
 
+function pickerModels(provider, choices) {
+  const visible = CockpitPrefs.visibleModels(provider, choices.models.map((each) => each.name));
+  return choices.models.filter((each) => visible.has(each.name));
+}
+
+document.addEventListener("cockpit:models", () => drawStartLines());
+
 // What a new session from the box under `key` starts with (SPEC SESSION-22): the agent, model, reasoning effort,
 // speed and Claude account the user picked, else `saved` (what an item kept from Add, or null), each null while it is
 // Cockpit's default. A pick the page no longer offers (an agent since turned off, a model taken out, an account
@@ -5004,10 +5011,12 @@ function startPicks(key, saved) {
   const provider = picks.provider || ui.state.default_provider || "claude";
   const choices = offered[provider];
   if (!choices) return picks;
-  const model = choices.models.find((each) => each.name === picks.model) || choices.models[0];
+  const visible = pickerModels(provider, choices);
+  const selected = visible.find((each) => each.name === picks.model);
+  const model = selected || visible[0];
   return {
     provider: picks.provider,
-    model: choices.models.some((each) => each.name === picks.model) ? picks.model : null,
+    model: selected || model !== choices.models[0] ? model.name : null,
     effort: choices.efforts.includes(picks.effort) ? picks.effort : null,
     speed: (model.speeds || []).some((each) => each.name === picks.speed) ? picks.speed : null,
     account: provider === "claude" && (ui.state.session_accounts || []).some((each) => each.name === picks.account) ? picks.account : null,
@@ -5091,7 +5100,7 @@ function startOptions(key, saved) {
       agents.length > 1 && pick("provider", "Agent", { icon: icon(provider), words: agentName(provider), title: agentName(provider) }, provider,
         agents.map((name) => [name, icon(name), agentName(name), isDefault(name === defaultAgent)])),
       pick("model", "Model", { icon: null, words: model.label, title: model.label }, model.name,
-        choices.models.map((each, at) => [each.name, null, each.label, isDefault(at === 0)])),
+        pickerModels(provider, choices).map((each) => [each.name, null, each.label, isDefault(each === choices.models[0])])),
       // An ACP agent picks no effort (SESSION-30).
       choices.efforts.length > 0 && pick("effort", "Effort", { icon: effortIcon(effort), words: effort, title: `${effort} effort` }, effort,
         choices.efforts.map((each) => [each, effortIcon(each), each, isDefault(each === choices.effort)])),
@@ -5193,7 +5202,7 @@ function turnOptions(key, currentSession, changed) {
     const models = menu("model", "Model", icon(picks.provider), modelName, (close) => Object.entries(offered).map(([provider, each]) =>
       h("div", { class: "turn-model-group", role: "group", "aria-label": providerName(provider) },
         h("p", { class: "menu-note", text: providerName(provider) }),
-        each.models.filter((model) => takes(provider, model)).map((model) => option(model.label, provider === picks.provider && model.name === picks.model,
+        pickerModels(provider, each).filter((model) => takes(provider, model)).map((model) => option(model.label, provider === picks.provider && model.name === picks.model,
           turnCapacity(ui.state, { provider, model: model.name }, session), () => {
           close();
           const speeds = model.speeds || [];
@@ -12535,7 +12544,7 @@ function modelName(provider, name) {
 function addAlsoPicks(start) {
   const offered = (ui.state && ui.state.session_options) || {};
   const main = addMainModel(start);
-  return ui.addAlso.filter((each) => (offered[each.provider]?.models || []).some((model) => model.name === each.model)
+  return ui.addAlso.filter((each) => offered[each.provider] && pickerModels(each.provider, offered[each.provider]).some((model) => model.name === each.model)
     && !(main && main.provider === each.provider && main.model === each.model));
 }
 
@@ -12577,7 +12586,7 @@ function addAlsoPick() {
     button.setAttribute("aria-label", title);
     button.replaceChildren(icon("layers"), ...(words ? [h("span", { class: "start-words", text: words })] : []), icon("chevron"));
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.value : null;
-    list.replaceChildren(...Object.entries(offered).flatMap(([provider, choices]) => choices.models.map((model) => {
+    list.replaceChildren(...Object.entries(offered).flatMap(([provider, choices]) => pickerModels(provider, choices).map((model) => {
       const value = `${provider}:${model.name}`;
       const isMain = Boolean(main && main.provider === provider && main.model === model.name);
       const picked = picks.some((each) => each.provider === provider && each.model === model.name);

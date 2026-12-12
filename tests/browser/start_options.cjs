@@ -128,6 +128,17 @@ async function main() {
     await choose(page, "#work", "msg:new-session:account", "");
 
     await choose(page, "#work", "msg:new-session:provider", "codex");
+    const astra = (version) => box.locator(`.start-pick button[data-value="gpt-${version}-astra"]`).count();
+    check("Astra 6.3 appears and 6.2 starts hidden", await astra("6.3") === 1 && await astra("6.2") === 0);
+    const settings = await page.context().newPage();
+    await settings.goto(new URL("/settings", page.url()).href);
+    await settings.locator("summary", { hasText: "Models" }).click();
+    const older = settings.getByRole("checkbox", { name: "GPT-6.2 Astra" });
+    await older.check();
+    await box.locator('[data-value="gpt-6.2-astra"]').waitFor({ state: "attached" });
+    await older.uncheck();
+    await box.locator('[data-value="gpt-6.2-astra"]').waitFor({ state: "detached" });
+    await settings.close();
     const codex = await box.locator(".start-button").evaluateAll((buttons) => buttons.map((button) => button.dataset.key.split(":").pop()));
     check("picking Codex resets the model and effort and drops the account",
       (await line(page, "#work")) === "Codex | GPT-6.2 Sol | high | Standard" && JSON.stringify(codex) === '["provider","model","effort","speed"]',
@@ -380,7 +391,10 @@ async function main() {
       const key = "msg:new-session";
       localStorage.setItem("cockpit.drafts", "[]");
       localStorage.setItem("cockpit.draft-starts", "[]");
-      localStorage.setItem("cockpit.outbox.start-test", JSON.stringify({
+      const { offlineUser: user, offlineUntil } = document.documentElement.dataset;
+      const until = Number(offlineUntil);
+      localStorage.setItem(`cockpit.outbox.${user}.${until}.start-test`, JSON.stringify({
+        user, until,
         path: "/api/messages", method: "POST", headers: {}, body: "{}", tryMs: 30000,
         words: { store: "cockpit.drafts", targets: "cockpit.draft-targets", starts: "cockpit.draft-starts", key, text: "Left words",
                  choice: null, picks: { provider: "codex", model: "gpt-6.1-terra", effort: "xhigh", account: null } },

@@ -37,3 +37,8 @@ details.more.settings-fold:first-of-type > summary { margin-top: 16px; }
   .settings-row { grid-template-columns: minmax(0, 1fr); }
   .settings-controls:has(> .settings-zone-pick) { align-items: flex-start; }
 }
+
+.model-list { margin: 16px 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.model-list legend { padding-right: 10px; font-weight: 600; }
+.model-list label { display: flex; gap: 8px; align-items: center; min-height: 36px; cursor: pointer; overflow-wrap: anywhere; }
+.model-list input { width: 16px; height: 16px; flex: none; }
