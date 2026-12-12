@@ -1091,9 +1091,13 @@ _unread_stops: set[str] = set()
 
 def limit_resets(words: str, stopped: datetime) -> datetime | None:
     """When the limit in a stop's text ends: its day and time, or its time on the first day after `stopped` that
-    has it. None for a model cooldown or the account's plain rate limit, which are retried; otherwise None, logged,
+    has it. None for a model cooldown or the account's plain rate limit, which are retried, or a monthly
+    spend cap without its own reset. Otherwise None, logged,
     when the text names no time Cockpit can read."""
     if COOLDOWN.search(words) or RATE_LIMITED.search(words):
+        return None
+    # A monthly spend stop can name the weekly reset, which says nothing about when spending resumes.
+    if "hit your monthly spend limit" in words.lower():
         return None
     found = RESETS.search(words)
     if found is None:

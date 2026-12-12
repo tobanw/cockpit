@@ -103,6 +103,16 @@ def test_limit_resets_reads_the_time_the_stop_names(words: str, stopped: str, re
     assert (found.isoformat() if found else None) == (datetime.fromisoformat(resets).isoformat() if resets else None)
 
 
+@pytest.mark.parametrize("weekly", ["Dec 13 at 1pm", "Dec 13, 1pm"])
+def test_monthly_spend_stop_has_no_known_reset(weekly: str, caplog) -> None:
+    words = (
+        "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage "
+        f"· your weekly limit resets {weekly} (America/New_York)"
+    )
+    assert sessions.limit_resets(words, datetime(2026, 12, 12, tzinfo=ZoneInfo("UTC"))) is None
+    assert not caplog.records
+
+
 def test_limit_stop_is_none_once_a_later_turn_answered(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [limit_error("2026-01-06T10:00:00.500Z"), assistant("m4", text("Continuing."))])

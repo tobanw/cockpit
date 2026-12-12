@@ -1082,7 +1082,8 @@ def summarize_next(conn: sqlite3.Connection, ask: Ask) -> str | None:
         except (Limited, SignInRequired, Stopped):
             raise
         except SummaryError as exc:
-            log.error("summarizing %s failed (try %s of %s): %s", record["ref"], attempt, ATTEMPTS, exc)
+            report = log.error if attempt == ATTEMPTS else log.warning
+            report("summarizing %s failed (try %s of %s): %s", record["ref"], attempt, ATTEMPTS, exc)
             if attempt == ATTEMPTS:
                 conn.execute(
                     "UPDATE summaries SET failed = ?, asked_at = ? WHERE ref = ?", (str(exc), db.now_iso(), record["ref"])

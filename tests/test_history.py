@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -405,7 +406,20 @@ def test_an_install_without_claude_asks_for_no_story_or_summary(world: World, mo
     assert conn.execute("SELECT COUNT(*) FROM summaries").fetchone()[0] == 0
 
 
-def test_a_story_without_a_time_on_each_line_is_not_kept(world: World) -> None:
+def test_story_retries_a_missing_time_separator_without_reporting_a_server_error(world: World, caplog) -> None:
+    conn = connect(world)
+    conn.execute(
+        "INSERT INTO summaries (ref, text, at, asked_at) VALUES ('story:1:test', 'input', ?, ?)",
+        (NOW.isoformat(), NOW.isoformat()),
+    )
+    valid = "Summary: A trial.\n2026-01-15 04:08: You asked for a trial."
+    answers = iter([valid.replace("04:08", "0408"), valid])
+    assert history.summarize_next(conn, lambda kind, text: next(answers)) == "story:1:test"
+    assert conn.execute("SELECT summary FROM summaries").fetchone()["summary"] == valid
+    assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_a_story_without_a_time_on_each_line_is_not_kept(world: World, caplog) -> None:
     item = put_item(world)
     step = put_step(world)["step"]
     conn = connect(world)
@@ -422,6 +436,7 @@ def test_a_story_without_a_time_on_each_line_is_not_kept(world: World) -> None:
     story = history.item_history(conn, item["id"], NOW, set())["story"]
     assert story["lines"] is None
     assert story["failed"].startswith("a line of the story has no time first: 15 Jan")
+    assert len([record for record in caplog.records if record.levelno >= logging.ERROR]) == 1
 
 
 def test_a_story_without_its_summary_line_first_is_not_kept(world: World) -> None:
