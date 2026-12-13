@@ -44,7 +44,9 @@ Interval = tuple[datetime, datetime]
 
 def note_input(conn: sqlite3.Connection, now: datetime) -> None:
     """Record the minute of the user's input on a page; more input in the same minute adds nothing."""
-    conn.execute("INSERT OR IGNORE INTO input_minutes (minute) VALUES (?)", (now.strftime(MINUTE_FORMAT),))
+    with db.transaction(conn):
+        if db.tracking_since(conn) is not None:
+            conn.execute("INSERT OR IGNORE INTO input_minutes (minute) VALUES (?)", (now.strftime(MINUTE_FORMAT),))
 
 
 def _merged(intervals: list[Interval]) -> list[Interval]:

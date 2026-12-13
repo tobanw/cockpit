@@ -3024,6 +3024,27 @@ def _remember_timer_press(conn: sqlite3.Connection, page_press: tuple[str, int])
     ).rowcount)
 
 
+def set_tracking(conn: sqlite3.Connection, enabled: bool) -> None:
+    with db.transaction(conn):
+        if enabled == (db.tracking_since(conn) is not None):
+            return
+        now = db.now_iso()
+        db.kv_set(conn, "tracking_since", now[:16] if enabled else None)
+        if not enabled:
+            running = running_step(conn)
+            if running is not None:
+                _stop_timer(conn, running, "pause", now)
+            db.kv_set(conn, "away", None)
+            db.kv_set(conn, "away_returned", None)
+    if not enabled:
+        release_held(conn)
+
+
+def require_tracking(conn: sqlite3.Connection) -> None:
+    if db.tracking_since(conn) is None:
+        raise Conflict("Time tracking is off. Turn it on in Settings.")
+
+
 def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> dict[str, Any]:
     """Start the timer on an open step the user holds; one running on another step stops (`switch`),
     and what agents did to that step meanwhile applies. `press`: the page's id for the press, kept on the span
@@ -3036,6 +3057,7 @@ def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> di
     start or a pause from the same page took its place.
     """
     with db.transaction(conn):
+        require_tracking(conn)
         step = get_step(conn, step_id)
         page_press = _timer_page_press(press, step_id)
         superseded = page_press is not None and not _remember_timer_press(conn, page_press)
@@ -3370,6 +3392,7 @@ def _add_span(conn: sqlite3.Connection, item_id: int, spans: list[tuple[sqlite3.
 def add_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[str, Any]:
     """The user adds `seconds` to the time their steps' timers counted on the item (SPEC TRACK-7)."""
     with db.transaction(conn):
+        require_tracking(conn)
         now = datetime.now(UTC).replace(microsecond=0)
         _add_span(conn, item_id, _item_spans(conn, item_id, now), seconds, now)
         _drop_away(conn, item_id)
@@ -3380,6 +3403,7 @@ def set_item_time(conn: sqlite3.Connection, item_id: int, seconds: int) -> dict[
     """The user sets the time their steps' timers counted on the item to `seconds`. Lower: the newest time goes
     first, and a running timer keeps running from now. Higher: the difference is added as in `add_item_time`."""
     with db.transaction(conn):
+        require_tracking(conn)
         now = datetime.now(UTC).replace(microsecond=0)
         _drop_away(conn, item_id)
         lengths = _item_spans(conn, item_id, now)
@@ -5831,7 +5855,7 @@ def add_feedback(
         cursor = conn.execute(
             "INSERT INTO feedback (step_id, item_id, text, target, quote, detail, seconds, created_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (step_id, item_id, text, target, quote, detail, seconds, db.now_iso()),
+            (step_id, item_id, text, target, quote, detail, seconds if db.tracking_since(conn) else None, db.now_iso()),
         )
         patterns.record(
             conn, "feedback.added", "user", item_id, step_id, need, {"feedback_id": cursor.lastrowid, "target": target}
@@ -6769,7 +6793,8 @@ def page_state(
     runs = latest_runs(conn)
     # The page ticks a running timer from `started_at`, so the state changes only when a timer
     # starts or stops, not on every poll.
-    timers = _timers(conn)
+    tracking = db.tracking_since(conn) is not None
+    timers = _timers(conn) if tracking else {}
     efforts = _item_efforts(conn, {step["item_id"] for group in ordered.values() for step in group}, now)
     # The page's Take moves the same step back to ready next as `_take_place`.
     started = _started_in_place(conn)
@@ -7003,6 +7028,7 @@ def page_state(
             )
         ],
         "unread_feedback": conn.execute("SELECT COUNT(*) FROM feedback WHERE read_at IS NULL").fetchone()[0],
+        "time_tracking": tracking,
         "timer": _running_timer(conn, timers),
         # The user's last input on any page, which the page counts as activity, and the count of inputs (SPEC TRACK-5).
         "input": _input(conn),

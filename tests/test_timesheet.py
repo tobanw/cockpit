@@ -22,6 +22,7 @@ def _at(text: str) -> datetime:
 def conn(tmp_path: Path) -> sqlite3.Connection:
     conn = db.connect(tmp_path / "cockpit.db")
     db.migrate(conn)
+    db.kv_set(conn, "tracking_since", "2000-01-01T00:00")
     conn.execute(
         "INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES"
         " (1, 'gh:example-org/app#10', 'PR 10', ?, ?, 'user'), (2, 'note:plan', 'Plan', ?, ?, 'user')",

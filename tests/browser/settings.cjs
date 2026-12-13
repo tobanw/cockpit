@@ -85,6 +85,15 @@ async function main() {
     check("the entry opens the page in the layer over the main page", new URL(main.url()).pathname === "/"
       && /\/settings/.test(await frame.getAttribute("src")), main.url());
 
+    const tracking = framed.getByRole("switch", { name: "Time tracking" });
+    const timeLink = main.locator('.brand-menu a[href="#time"]');
+    for (const enabled of [false, true]) {
+      await tracking.setChecked(enabled);
+      await timeLink.waitFor({ state: enabled ? "attached" : "detached", timeout: 10000 });
+      check("time tracking follows Settings across the frame: " + enabled,
+        (await user("GET", "/api/settings")).time_tracking === enabled, enabled);
+    }
+
     // The look: Dark turns the framed page and the main page around it dark, System puts both back.
     const looks = async () => [
       await main.evaluate(() => [document.documentElement.dataset.theme || "", getComputedStyle(document.body).backgroundColor]),

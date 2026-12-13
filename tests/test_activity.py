@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from cockpit import activity, db, parts
+from cockpit import activity, db, parts, store, timesheet
 from tests.conftest import ORIGIN, World
 
 AT = "2026-01-06T08:00:00Z"
@@ -36,6 +36,7 @@ def _item_with_step(conn: sqlite3.Connection) -> None:
 def conn(tmp_path: Path) -> sqlite3.Connection:
     conn = db.connect(tmp_path / "cockpit.db")
     db.migrate(conn)
+    db.kv_set(conn, "tracking_since", "2000-01-01T00:00")
     _item_with_step(conn)
     yield conn
     conn.close()
@@ -379,3 +380,20 @@ def test_the_installer_is_public_and_names_this_cockpit(anonymous) -> None:
     assert "Cockpit Recorder.app/Contents/MacOS/applet</string>" in found.text
     assert "<string>/bin/bash</string>" not in found.text
     assert anonymous.get("/api/activity/now").status_code == 401
+
+
+
+def test_fresh_install_skips_input_and_mac_minutes_until_opt_in(tmp_path: Path) -> None:
+    conn = db.connect(tmp_path / "fresh.db")
+    try:
+        db.migrate(conn)
+        assert db.tracking_since(conn) is None
+        timesheet.note_input(conn, NOW)
+        assert conn.execute("SELECT COUNT(*) FROM input_minutes").fetchone()[0] == 0
+        assert activity.record(conn, [_minute("2026-11-11T09:00")], NOW, JAKARTA)["paused"]
+        store.set_tracking(conn, True)
+        now = datetime.now(UTC)
+        # A connected Mac may still have minutes queued from before the switch.
+        assert activity.record(conn, [_minute(now.strftime(activity.MINUTE_FORMAT))], now, JAKARTA)["stored"] == 0
+    finally:
+        conn.close()

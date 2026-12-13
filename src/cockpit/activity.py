@@ -129,7 +129,7 @@ def set_paused(conn: sqlite3.Connection, paused: bool, now: datetime) -> None:
 def mac_state(conn: sqlite3.Connection) -> dict[str, Any]:
     return {
         "connected": db.kv_get(conn, KEY_SHA) is not None,
-        "paused": bool(db.kv_get(conn, PAUSED)),
+        "paused": db.tracking_since(conn) is None or bool(db.kv_get(conn, PAUSED)),
         "last_seen": db.kv_get(conn, LAST_SEEN),
     }
 
@@ -144,11 +144,12 @@ def record(conn: sqlite3.Connection, minutes: list[dict[str, Any]], now: datetim
     timely = [each for each in minutes if each["minute"] <= ahead]
     with db.transaction(conn):
         db.kv_set(conn, LAST_SEEN, now.strftime(STAMP))
-        if db.kv_get(conn, PAUSED):
+        since = db.tracking_since(conn)
+        if since is None or db.kv_get(conn, PAUSED):
             return {"stored": 0, "skipped": len(timely), "refused": refused, "paused": True}
         oldest = (now - timedelta(days=KEEP_DAYS)).strftime(MINUTE_FORMAT)
         pauses = db.kv_get(conn, PAUSES) or []
-        kept = [each for each in timely if each["minute"] >= oldest
+        kept = [each for each in timely if each["minute"] >= oldest and each["minute"] > since
                 and not any(start <= each["minute"] < (end or ahead) for start, end in pauses)]
         conn.executemany(
             "INSERT OR REPLACE INTO activity_minutes (minute, app, site, away) VALUES (?, ?, ?, ?)",

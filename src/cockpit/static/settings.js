@@ -193,6 +193,29 @@ function form(data) {
   ];
 }
 
+function trackingRow(enabled) {
+  const toggle = h("input", { type: "checkbox", role: "switch", "aria-label": "Time tracking", checked: enabled });
+  const status = h("span", { class: "note", role: "status", text: enabled ? "On" : "Off" });
+  toggle.addEventListener("change", async () => {
+    toggle.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const saved = await api("PUT", "/api/settings/time-tracking", { enabled: toggle.checked });
+      toggle.checked = saved.enabled;
+      status.textContent = saved.enabled ? "On" : "Off";
+      if (window.parent !== window) window.parent.refresh?.();
+    } catch (error) {
+      toggle.checked = !toggle.checked;
+      status.textContent = error.message;
+    } finally {
+      toggle.disabled = false;
+    }
+  });
+  return row("Time tracking",
+    "Automatically time open steps, active minutes and feedback across devices. Includes activity from a connected Mac. Turning this off keeps past records.",
+    status, toggle);
+}
+
 // Priorities and inbox rules have their own editor on the Cockpit page: framed over it, the press opens it there.
 function inboxRow() {
   const open = h("button", { class: "button small", type: "button", text: "Open" });
@@ -370,6 +393,7 @@ async function load() {
       modelChoices(data.models.options),
       h("h2", { class: "settings-part", text: "Cockpit" }),
       ...zoneRow(data, shown),
+      trackingRow(data.time_tracking),
       inboxRow(),
       modelRows(data.models),
       fold("Briefing", data.schedule ? "Your team, and when the briefing comes" : "Your team", ...teamRow(data), ...schedule),

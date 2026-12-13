@@ -950,3 +950,16 @@ def test_a_stop_from_before_a_page_on_screen_on_another_device_does_nothing(worl
 
 def test_only_the_user_reports_a_page_on_screen(world: World) -> None:
     assert world.client.post("/api/presence/seen", headers=world.agent()).status_code == 403
+
+
+def test_tracking_toggle_stops_running_step_and_rejects_stale_pages(world: World) -> None:
+    (step,) = _steps(world, "review@aaaa111")
+    _start(world, step)
+    route = "/api/settings/time-tracking"
+    assert world.client.put(route, json={"enabled": False}, headers=world.user()).json() == {"enabled": False}
+    assert _spans(world) == [(step, "pause")]
+    assert not _state(world)["time_tracking"]
+    assert world.client.post(f"/api/steps/{step}/timer/start", headers=world.user()).status_code == 409
+    assert world.client.put(route, json={"enabled": True}, headers=world.user()).json() == {"enabled": True}
+    assert _state(world)["time_tracking"]
+    assert _start(world, step)["started"]

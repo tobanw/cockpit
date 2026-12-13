@@ -3638,6 +3638,7 @@ function flyToAgents(step, from) {
 // stays uncovered. The header ticks the feedback's own time. A reload forgets the hold; the step then
 // stays paused like any other.
 function holdForFeedback() {
+  if (!ui.state?.time_tracking) return;
   if (ui.feedbackHold) return;
   const ran = ui.state && drawn(ui.state).timer;
   const stepId = ran ? ran.step_id : null;
@@ -7306,6 +7307,7 @@ function tickTimers() {
 // idle (TRACK-2, TRACK-5). On a snoozed step Start wakes it first, as Unsnooze does, since a snoozed step's timer does
 // not run. `close` closes the menu.
 function timeEntries(step, item, snoozed, close) {
+  if (!ui.state?.time_tracking) return [];
   if (step.left || step.handoff_message_id) return [];
   const timer = step.timer;
   const spent = (item && item.time_spent) || { seconds: 0, started_at: null };
@@ -7372,6 +7374,7 @@ function loadActivityNotes(menuEl) {
 // An item's time on its row, ticking while one of its steps' timers runs; it opens the time's
 // correction (TRACK-4) without opening the row.
 function timeChip(item) {
+  if (!ui.state?.time_tracking) return null;
   const spent = item.time_spent;
   if (!spent) return null;
   return h("button", {
@@ -7922,6 +7925,7 @@ function undoReturn(away, question, seconds) {
 // The first input after a while is often a press on the card's own buttons, so the start often comes during it: the
 // start goes to Cockpit at once, and the card shows it once the press has ended (`optimistic`).
 function startOpened(shown) {
+  if (!ui.state?.time_tracking) return;
   const card = document.querySelector("#next .next-card[data-step]");
   const onCard = card && card.checkVisibility() ? Number(card.dataset.step) : null;
   // A step the user left (leaveTimedStep) may stay on the card for a moment while the next view comes in; it starts
@@ -13848,6 +13852,7 @@ function timeBody(report) {
 
 // "Your time" is a view in the center layer (center.js), opened from the logo menu or a #time link.
 function renderTime() {
+  if (!ui.state?.time_tracking) return;
   let body;
   if (ui.timeError) body = h("p", { class: "note fail-text", text: `Could not load your time: ${ui.timeError}` });
   else if (ui.time === null || ui.time === "loading") body = Loading.waiting("time", Loading.ghost("w-70|w-90|w-50", "Loading your time"));
@@ -15277,7 +15282,12 @@ function followItem() {
 
 registerCenterView("time", {
   title: "Your time",
-  draw: () => { if (ui.time === null && !ui.timeError) loadTime(); else renderTime(); },
+  draw: (_, body) => {
+    if (!ui.state?.time_tracking) {
+      body.replaceChildren(h("p", { class: "note" }, "Time tracking is off. Turn it on in ", h("a", { href: "/settings" }, "Settings"), "."));
+    } else if (ui.time === null && !ui.timeError) loadTime();
+    else renderTime();
+  },
 });
 
 // #time: "Your time" from the logo menu or a link, such as the one on the step that connects a Mac, opens it in the
@@ -15291,8 +15301,16 @@ function followTime() {
 }
 
 // The logo menu's entry, above the plain page for emergencies.
-document.querySelector('.brand-menu a[href="/emergency"]')
-  ?.before(h("a", { href: "#time" }, h("span", { class: "menu-label" }, icon("hourglass"), "Your time")));
+const timeLink = h("a", { href: "#time" }, h("span", { class: "menu-label" }, icon("hourglass"), "Your time"));
+document.addEventListener("cockpit:redraw", () => {
+  if (ui.state?.time_tracking) {
+    if (!timeLink.isConnected) document.querySelector('.brand-menu a[href="/emergency"]')?.before(timeLink);
+  } else if (timeLink.isConnected) {
+    timeLink.remove();
+    ui.feedbackHold = ui.autoStarted = ui.time = ui.timeError = ui.mac = null;
+    if (center.view === "time") closeCenter(true);
+  }
+});
 
 followFind();
 followItem();

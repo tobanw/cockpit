@@ -1506,6 +1506,10 @@ class ActivityMinutes(Body):
 
 
 
+class TimeTracking(Body):
+    enabled: StrictBool
+
+
 class ActivityPause(Body):
     paused: StrictBool
 
@@ -3812,10 +3816,16 @@ def create_app(
     def get_settings(conn: Conn) -> dict[str, Any]:
         setup = config.setup()
         return {
+            "time_tracking": db.tracking_since(conn) is not None,
             "schedule": briefing.schedule(conn, setup) if briefing.settings_on(setup) else None,
             "digest": briefing.digest_on(setup), "zone": setup.timezone.key,
             "team": briefing.team(conn), "team_limit": briefing.TEAM_LIMIT, "models": model_defaults.view(conn),
         }
+
+    @app.put("/api/settings/time-tracking", dependencies=[Depends(user_only)])
+    def put_tracking(body: TimeTracking, conn: Conn) -> dict[str, bool]:
+        store.set_tracking(conn, body.enabled)
+        return {"enabled": body.enabled}
 
     @app.put("/api/settings", dependencies=[Depends(settings_only), Depends(user_only)])
     def put_settings(body: SettingsIn, conn: Conn) -> dict[str, Any]:
@@ -4253,11 +4263,13 @@ def create_app(
     # The line the user pastes in Terminal, with a new one-time code; the Mac's key changes when the installer uses it.
     @app.post("/api/activity/key", dependencies=[Depends(user_only)])
     def post_activity_key(conn: Conn) -> dict[str, str]:
+        store.require_tracking(conn)
         return {"install": activity_install_line(settings.origin, activity.new_code(conn, datetime.now(UTC)))}
 
     # The installer trades the line's one-time code for the Mac's key; the code is the only thing checked here.
     @app.post(ACTIVITY_CLAIM_PATH)
     def post_activity_claim(conn: Conn, body: ActivityClaim) -> Response:
+        store.require_tracking(conn)
         key = activity.claim(conn, body.code, datetime.now(UTC))
         if key is None:
             return _error(401, "this line was used already or is over 15 minutes old; in Cockpit's Your time, press "

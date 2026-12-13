@@ -288,6 +288,7 @@ def migrated_db(tmp_path_factory) -> Path:
     conn = db.connect(path)
     conn.execute("PRAGMA synchronous = OFF")
     db.migrate(conn)
+    db.kv_set(conn, "tracking_since", "2000-01-01T00:00")
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     conn.close()
     return path

@@ -154,6 +154,7 @@ def seed_board(path: Path) -> None:
     """Invent Tasks work for the queue, Busy, Waiting, messages and finished-work views."""
     with db.connect(path) as conn:
         db.migrate(conn)
+        db.kv_set(conn, "tracking_since", "2000-01-01T00:00")
         projects.put(conn, "agent:fixture", "tasks", "Tasks", None, False, None, Path("/"))
         for at, title in enumerate(("Review reminder settings", "Approve the CSV export", "Check list sharing",
                                     "Choose the weekly reminder", "Check completed task exports")):

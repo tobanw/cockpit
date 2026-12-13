@@ -1867,6 +1867,12 @@ MIGRATIONS: list[str] = [
     """,
     # Latest Gemini ACP context and optional cumulative USD cost (SESSION-33).
     "ALTER TABLE acp_sessions ADD COLUMN reply_meter TEXT;",
+    # Upgrades start opted out too. End an open span once and keep all earlier time.
+    """
+    UPDATE time_spans SET ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ended_by = 'pause'
+        WHERE ended_at IS NULL;
+    DELETE FROM kv WHERE key IN ('away', 'away_returned');
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
@@ -2067,6 +2073,11 @@ def kv_set(conn: sqlite3.Connection, key: str, value: Any) -> None:
         "INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, json.dumps(value)),
     )
+
+
+def tracking_since(conn: sqlite3.Connection) -> str | None:
+    """UTC minute of opt-in, or None while time tracking is off."""
+    return kv_get(conn, "tracking_since")
 
 
 def models_key(provider: str) -> str:
