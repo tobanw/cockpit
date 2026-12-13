@@ -1865,6 +1865,8 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE messages ADD COLUMN quota_hold TEXT;
     """,
+    # Latest Gemini ACP context and optional cumulative USD cost (SESSION-33).
+    "ALTER TABLE acp_sessions ADD COLUMN reply_meter TEXT;",
 ]
 
 JSON_COLUMNS = frozenset(

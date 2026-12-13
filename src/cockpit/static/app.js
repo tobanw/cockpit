@@ -5778,15 +5778,12 @@ function meterDollars(usd) {
   return usd >= 0.1 || usd === 0 ? spendDollars(usd) : `$${usd.toFixed(usd < 0.001 ? 4 : 3)}`;
 }
 
-// Along the bottom of a card's reply box (SESSION-33), for a Claude session: how full its context window is, what its
-// calls have cost so far at API list prices, and the least its next request costs, which is its whole history as input
-// (read from the cache while that is warm, written to it again when it has expired). Each opens a hover card with its
-// details, built when it opens, so the cache's warmth is read from `warm_until` at that moment.
+// Reply meters (SESSION-33). Only Claude reports the cache lifetime used by the live countdown.
 function sessionMeter(step) {
   const meter = step.meter;
   if (!meter || (!meter.context && !meter.cost)) return null;
   const { context, cost, next } = meter;
-  const share = context ? context.tokens / context.window : 0;
+  const share = context?.window ? context.tokens / context.window : 0;
   const warmNow = () => secondsLeft(next.warm_until) > 0;
   const nextUsd = () => (warmNow() ? next.warm_usd : next.cold_usd);
   const note = (words) => h("span", { class: "uc-dim", text: words });
@@ -5797,7 +5794,12 @@ function sessionMeter(step) {
     return el;
   };
   const parts = [];
-  if (context) {
+  if (context && !context.window) {
+    const count = tokenWords(context.tokens);
+    parts.push(part("context", "meter-context", `${count} input tokens`, () => h("div", { class: "uc-notes" },
+      note(`${context.tokens.toLocaleString("en-US")} input tokens in the latest request.`),
+      note("The session did not report its context limit.")), count));
+  } else if (context) {
     const level = share >= 0.9 ? "over" : share >= 0.7 ? "near" : "";
     const percent = (share * 100).toFixed(share > 0 && share < 0.1 ? 1 : 0);
     const label = `Context window ${percent}% full: ${tokenWords(context.tokens)} of ${tokenWords(context.window)} tokens`;
@@ -5806,22 +5808,35 @@ function sessionMeter(step) {
     parts.push(part("context", `meter-context ${level}`, label, () => h("div", { class: "uc-notes" },
       h("span", { class: "uc-email", text: `Context window: ${percent}% full` }),
       note(`${context.tokens.toLocaleString("en-US")} of ${context.window.toLocaleString("en-US")} tokens`),
-      note("Input tokens in the latest request."),
-      note(`Uses the largest window for ${modelLabel(ui.state, context.model)}.`)),
+      note(meter.provider === "gemini" ? "Context usage reported by Gemini." : "Input tokens in the latest request."),
+      meter.provider ? null : note(`Uses the largest window for ${modelLabel(ui.state, context.model)}.`)),
     dial));
   }
-  if (cost) {
+  if (cost?.reported) {
+    const total = spendDollars(cost.usd);
+    parts.push(part("cost", "meter-cost", `Session cost reported by Gemini ${total}`,
+      () => h("div", { class: "uc-notes" }, note(`Cumulative cost reported by Gemini: ${total}.`)), total));
+  } else if (cost) {
     const tokens = cost.tokens;
     const breakdown = [["fresh", "Uncached input"], ["cache_write", "Cache writes"], ["cache_read", "Cache reads"], ["output", "Output"]];
-    const total = spendDollars(cost.usd);
+    const total = (cost.skipped ? "≥ " : "") + spendDollars(cost.usd);
     parts.push(part("cost", "meter-cost", `Estimated session cost ${total} at API list prices`, () => h("div", { class: "uc-notes" },
       h("span", { class: "uc-email", text: `Estimated session cost ${total}` }),
-      note(`API list prices for ${cost.calls} ${cost.calls === 1 ? "call" : "calls"}, including subagents.`),
-      breakdown.map(([kind, label]) => note(`${label} · ${tokenWords(tokens[kind])} tokens · ${spendDollars(cost.usd_by_kind[kind])}`)),
+      meter.provider
+        ? note(`Standard API rates for ${cost.calls} recorded requests. Excludes separate sessions, tool fees, speed and cache-write premiums.`)
+        : note(`API list prices for ${cost.calls} ${cost.calls === 1 ? "call" : "calls"}, including subagents.`),
+      meter.provider === "gemini" ? note("Neon planner calls use Gemini 4 Neon rates. Separate worker sessions are excluded.") : null,
+      cost.skipped ? note(`Partial estimate. Requests without a known price: ${cost.skipped}.`) : null,
+      breakdown.filter(([kind]) => kind in tokens).map(([kind, label]) => note(`${label} · ${tokenWords(tokens[kind])} tokens · ${spendDollars(cost.usd_by_kind[kind])}`)),
       cost.subagent_usd > 0 && note(`${spendDollars(cost.subagent_usd)} of the total came from subagents.`)),
     total));
   }
-  if (next && context) {
+  if (next?.cached_floor != null) {
+    const floor = meterDollars(next.cached_floor);
+    parts.push(part("next", "meter-next", `Cached history estimate ${floor}`, () => h("div", { class: "uc-notes" },
+      note("Latest input at the fully cached API rate, assuming the same model and history."),
+      note("Cache hits are uncertain. New input, tool results and output cost extra.")), `Next ≥ ${floor}`));
+  } else if (next && context) {
     const warm = warmNow();
     const label = (usd) => `Estimated next request lower bound ${meterDollars(usd)}`;
     const words = h("span", { class: "meter-words", text: `Next ≥ ${meterDollars(nextUsd())}` });

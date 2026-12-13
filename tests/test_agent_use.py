@@ -177,3 +177,19 @@ def test_the_report_carries_each_enabled_agents_use(world: World, monkeypatch: p
 def test_a_disabled_agent_is_left_out(world: World) -> None:
     grok_session(config.GROK_SESSIONS, GROK, [grok_turn(5, 100, 0, 10, 0, 0)])
     assert report(world, ("claude",))["agents"] == []
+
+
+def test_gemini_meter_prefers_reported_usage_and_marks_incomplete_prices(tmp_path: Path) -> None:
+    from cockpit.session_meters import gemini_update
+
+    gemini_session(tmp_path, "example", [gemini_call(3, 500, 0, 10, "unknown"), gemini_call(1, 1000, 2000, 100, "gemini-pro-orchestrator-neon")])
+    use = agent_use.GeminiUse(tmp_path)
+    meter = use.meter("example", None)
+    assert meter["context"]["tokens"] == 3000 and not meter["context"]["window"]
+    assert meter["cost"]["usd"] == pytest.approx(.0048)
+    assert meter["cost"]["skipped"] == 1
+    reported = gemini_update({"used": 30, "size": 300, "cost": {"currency": "USD", "amount": 1.25}})
+    assert use.meter("example", reported)["cost"] == {"reported": True, "usd": 1.25}
+    context = gemini_update({"used": 30, "size": 300, "cost": {"currency": "EUR", "amount": 1}})
+    assert use.meter("example", context)["cost"] == meter["cost"]
+    assert gemini_update({"used": -1, "size": 0, "cost": {"currency": "USD", "amount": -1}}) is None

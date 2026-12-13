@@ -40,7 +40,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import acp_review, config, db, patterns, safe_shell
+from cockpit import acp_review, config, db, patterns, safe_shell, session_meters
 from cockpit.codex_agent import CONTROL_PLANE, CodexError
 from cockpit.sessions import SESSION_LOG_PARTS, SESSION_LOG_TEXT_MAX, Session, instruction
 
@@ -1301,6 +1301,8 @@ class AcpAgent:
             if turn is not None:
                 turn.last = time.monotonic()
             idle = session_id not in self._active
+        if kind == "usage_update" and self.provider == "gemini" and (meter := session_meters.gemini_update(update)):
+            self._save(session_id, reply_meter=json.dumps(meter))
         # A call's update after its turn ended changes its row and starts no turn.
         if idle and kind != "tool_call_update" and not (kind in LATE_UPDATES and self._begin_late(connection, session_id)):
             return

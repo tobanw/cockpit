@@ -740,3 +740,23 @@ def test_a_meter_cache_that_cannot_be_written_keeps_the_reading(tmp_path, monkey
     account.ask("codex", NOW)
     assert account.week(NOW)["used"] == 4.0
     assert "saving Codex meters" in caplog.text
+
+
+def test_reply_meter_prices_only_increments_and_keeps_cost_through_compaction(tmp_path: Path) -> None:
+    first = count(3, 100_000, 50_000, 1000, reasoning=500)
+    second = count(2, 400_000, 250_000, 2000, reasoning=750)
+    info = second["payload"]["info"]
+    info["last_token_usage"] = {"input_tokens": 300_000}
+    info["model_context_window"] = 500_000
+    turns = [meta(4, "exec"), {"timestamp": at(4), "type": "turn_context", "payload": {"model": "gpt-6.3-astra"}},
+             first, first, {"timestamp": at(2), "type": "turn_context", "payload": {"model": "gpt-6.2-sol"}}, second]
+    rollout(tmp_path, SESSION, turns)
+    meter = indexed(tmp_path).meter(SESSION)
+    assert meter["context"] == {"tokens": 300_000, "window": 500_000, "model": "gpt-6.2-sol"}
+    assert meter["cost"]["calls"] == 2
+    assert round(meter["cost"]["usd"], 4) == .915
+    assert meter["next"] == {"cached_floor": .06}
+    rollout(tmp_path, SESSION, [compacted(1)])
+    after = indexed(tmp_path).meter(SESSION)
+    assert after["cost"] == meter["cost"]
+    assert after["context"] is after["next"] is None

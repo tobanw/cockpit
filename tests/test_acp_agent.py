@@ -1364,6 +1364,7 @@ def test_a_late_reply_runs_as_a_turn_until_its_usage_update(gemini: AcpAgent, tm
     (tmp_path / "go-end").touch()
     wait_until(lambda: idle(gemini, sid))
     session = gemini.lookup(sid)
+    assert json.loads(gemini._row(sid)["reply_meter"])["context"] == {"tokens": 10, "window": 1000}
     assert (session.state, session.detail) == ("done", "It finished.")
     assert gemini._late == {}
 

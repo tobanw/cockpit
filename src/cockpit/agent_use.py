@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from cockpit import codex, spend
+from cockpit import codex, session_meters, spend
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +88,20 @@ class _Use:
         """The session's title and folder, each "" when the agent kept none."""
         raise NotImplementedError
 
+    def _cached_calls(self, path: Path, size: int, modified: int) -> tuple[tuple[int, int], list[Call]]:
+        version = (size, modified)
+        known = self._files.get(path)
+        if known and known[0] == version:
+            calls = known[1]
+        else:
+            try:
+                calls = self._calls(path)
+            except ValueError as error:
+                # Kept as empty until the file changes, so it is logged once, not on every read of the page.
+                log.error("reading the session use in %s failed: %s", path, error)
+                calls = []
+        return version, calls
+
     def _sessions(self, since: datetime, now: datetime) -> list[tuple[str, Path, list[Call]]]:
         """Each session's calls from `since` on, oldest first, with its id and file."""
         horizon = (now - timedelta(days=spend.HORIZON_DAYS)).timestamp()
@@ -99,17 +113,7 @@ class _Use:
                     status = path.stat()
                     if status.st_mtime < horizon:
                         continue
-                    version = (status.st_size, status.st_mtime_ns)
-                    known = self._files.get(path)
-                    if known and known[0] == version:
-                        calls = known[1]
-                    else:
-                        try:
-                            calls = self._calls(path)
-                        except ValueError as error:
-                            # Kept as empty until the file changes, so it is logged once, not on every read of the page.
-                            log.error("reading the session use in %s failed: %s", path, error)
-                            calls = []
+                    version, calls = self._cached_calls(path, status.st_size, status.st_mtime_ns)
                 except OSError as error:
                     log.error("reading the session use in %s failed: %s", path, error)
                     continue
@@ -154,6 +158,32 @@ class _Use:
 
 
 class GeminiUse(_Use):
+    def meter(self, session_id: str, reported: dict[str, Any] | None) -> dict[str, Any] | None:
+        if reported and reported["cost"] and reported["context"]:
+            return reported
+        if not session_id or Path(session_id).name != session_id or session_id == "..":
+            return reported
+        path = self.root / session_id / ".system_generated/logs/transcript_full.jsonl"
+        try:
+            with self._lock:
+                status = path.stat()
+                self._files[path] = self._cached_calls(path, status.st_size, status.st_mtime_ns)
+                calls = self._files[path][1]
+        except OSError:
+            return reported
+        if not calls:
+            return reported
+        estimate = session_meters.Estimate()
+        for call in calls:
+            estimate.add(call.model, *call.tokens[:3])
+        latest = calls[-1]
+        meter = estimate.meter("gemini", sum(latest.tokens[:2]), 0, latest.model)
+        if not reported or not meter:
+            return reported or meter
+        return {**reported, "cost": reported["cost"] or meter["cost"],
+                "context": reported["context"] or meter["context"]}
+
+
     def _paths(self) -> dict[str, Path]:
         return {path.parents[2].name: path
                 for path in self.root.glob("*/.system_generated/logs/transcript_full.jsonl")}

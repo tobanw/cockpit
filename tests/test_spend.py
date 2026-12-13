@@ -16,6 +16,8 @@ from cockpit.app import create_app
 from cockpit.views import read as read_view
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 from tests.test_api import put_card
+from tests.test_codex import at as codex_at
+from tests.test_codex import count, meta, rollout
 
 NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 SESSION = "33333333-3333-4333-8333-333333333333"
@@ -894,8 +896,18 @@ def test_each_step_shows_the_cache_of_the_session_that_gets_its_answer(world: Wo
     state = world.client.get("/api/state").json()
     assert step_of(state)["cache"] is None
     assert "cache " not in cli.summary(state)
-    # Cockpit holds no prices or windows for Codex's models, so its reply box has no meters.
+    # No Codex usage was recorded for this session.
     assert step_of(state)["meter"] is None
+    request = count(1, 1000, 0, 100)
+    request["payload"]["info"]["model_context_window"] = 258_400
+    rollout(world.codex_index.accounts[0].home, SESSION_A, [
+        meta(2, "exec"), {"timestamp": codex_at(2), "type": "turn_context", "payload": {"model": "gpt-6-luna"}},
+        request,
+    ])
+    world.codex_index.refresh(datetime.now(UTC))
+    meter = step_of(world.client.get("/api/state").json())["meter"]
+    assert meter["context"]["window"] == 258_400
+    assert round(meter["cost"]["usd"], 6) == .00015
 
 
 def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> None:

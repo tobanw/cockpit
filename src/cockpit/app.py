@@ -2511,12 +2511,18 @@ def create_app(
                 target = step["target"]
                 cache = caches[target["provider"]].get(target["session_id"]) if target else None
                 step["cache"] = None if cache is None else spend.cache_at(cache, now)
-                # The reply box's meters (SPEC SESSION-33): Claude sessions only, as Cockpit holds no prices or
-                # windows for the others.
-                step["meter"] = (
-                    spend.session_meter(step["cache"], spent.get(target["session_id"]))
-                    if target and target["provider"] == "claude" else None
-                )
+                step["meter"] = None
+                if target:
+                    sid = target["session_id"]
+                    if target["provider"] == "claude":
+                        step["meter"] = spend.session_meter(step["cache"], spent.get(sid))
+                    elif target["provider"] == "codex":
+                        step["meter"] = codex_index.meter(sid)
+                    elif target["provider"] == "gemini":
+                        gemini = acp_use.get("gemini")
+                        if isinstance(gemini, agent_use.GeminiUse):
+                            row = conn.execute("SELECT reply_meter FROM acp_sessions WHERE session_id = ?", (sid,)).fetchone()
+                            step["meter"] = gemini.meter(sid, json.loads(row[0]) if row and row[0] else None)
         cards.enrich(conn, result)
         transcript_usages = view.usages
         for row in result["sessions"]:

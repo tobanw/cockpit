@@ -55,7 +55,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import usage
+from cockpit import session_meters, usage
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ FIVE_HOUR_MINUTES = 5 * 60
 # Readings of one week name the time it resets give or take a few seconds; weeks lie hours or days apart.
 SAME_WEEK_SECONDS = 3600
 KINDS = ("fresh", "cached", "output", "reasoning")
-# Only the first line, the token counts and the compactions are parsed; the lines between can run to megabytes.
+# Only the first line, turn contexts, token counts and compactions are parsed; the lines between can run to megabytes.
 TOKEN_COUNT = b'"type":"token_count"'
 COMPACTED = b'"type":"compacted"'
 # How long Codex's prompt cache likely keeps a session's input after its latest call. Codex states no lifetime, so
@@ -105,6 +105,10 @@ class Session:
     added: list[tuple[str, dict[str, int]]] = field(default_factory=list)
     # The week each count's own line reported, by when it resets (epoch seconds); None without a reading.
     weeks: list[int | None] = field(default_factory=list)
+    model: str = ""
+    last_model: str = ""
+    window: int = 0
+    estimate: session_meters.Estimate = field(default_factory=session_meters.Estimate)
     # The input of the latest call, cached part included, and that call's time; after a compaction, 0 and the
     # compaction's time; None before either. A count without the call's own tokens gives 0 and the count's time.
     last_input: int = 0
@@ -533,7 +537,8 @@ class AccountIndex:
                 # A line still being written is read on the next refresh.
                 if not raw.endswith(b"\n"):
                     break
-                if known.offset == 0 or TOKEN_COUNT in raw[:200] or COMPACTED in raw[:200]:
+                head = raw[:200]
+                if known.offset == 0 or TOKEN_COUNT in head or COMPACTED in head or b'"type":"turn_context"' in head:
                     try:
                         with self._lock:
                             self._line(path, known, json.loads(raw))
@@ -550,6 +555,9 @@ class AccountIndex:
             source = payload.get("source") or ""
             # A subagent's session names its parent: {"subagent": {"thread_spawn": {"parent_thread_id": ...}}}.
             known.cwd, known.source = str(payload.get("cwd") or ""), source if isinstance(source, str) else "subagent"
+            return
+        if entry.get("type") == "turn_context":
+            known.model = str(payload.get("model") or "")
             return
         if entry.get("type") == "compacted":
             known.last_input, known.last_input_at = 0, datetime.fromisoformat(stamp)
@@ -579,9 +587,13 @@ class AccountIndex:
                 if lowered:
                     grew = total
                 if any(grew.values()):
+                    known.estimate.add(known.model, grew["fresh"], grew["cached"], grew["output"])
                     known.added.append((stamp, grew))
                     known.weeks.append(readings[0][2] if readings else None)
                     self._shares = None
+                window = info.get("model_context_window")
+                known.last_model = known.model
+                known.window = window if type(window) is int and window > 0 else 0
                 known.total = total
                 known.total_at = counted_at
                 known.last_input, known.last_input_at = last_input, counted_at
@@ -809,6 +821,14 @@ class AccountIndex:
                         hour["tokens"][kind] += grew[kind]
         return [{"hour": hour, **per_hour[hour], "week_percent": round(per_hour[hour]["week_percent"], 3)} for hour in sorted(per_hour)]
 
+    def meter(self, session_id: str) -> tuple[datetime, dict[str, Any] | None] | None:
+        with self._lock:
+            latest = max((s for s in self._files.values() if s.session_id == session_id and s.last_input_at),
+                         key=lambda s: s.last_input_at, default=None)
+            if latest and latest.last_input_at:
+                return latest.last_input_at, latest.estimate.meter("codex", latest.last_input, latest.window, latest.last_model)
+        return None
+
     def latest_inputs(self) -> dict[str, tuple[datetime, int]]:
         """The latest cache state of each session, by session id, from the session file whose state is the latest: the
         time and input of its latest call, or a compaction's time and 0 input when one came after it."""
@@ -869,12 +889,15 @@ class CodexIndex:
         listed = [(account, account.week(now)) for account in self.accounts]
         return [{"email": account.email, "folder": account.home.name, "week": week} for account, week in listed if account.email or week]
 
+    def meter(self, session_id: str) -> dict[str, Any] | None:
+        readings = [reading for account in self.accounts if (reading := account.meter(session_id))]
+        return max(readings, key=lambda r: r[0])[1] if readings else None
+
     def caches(self) -> dict[str, dict[str, Any]]:
         """What Codex's prompt cache likely holds of each session, from every account, by session id, in the shape of
         spend.SpendIndex.caches: the latest call's input and until when it likely stays warm (CACHE_MINUTES,
         measured, not stated by Codex). The latest state over all accounts counts, so a session whose latest state
-        is a compaction, or a count without the call's own tokens, has none. Cockpit holds no Codex prices, so
-        `cold_usd` is None, and the index does not follow the model, so `model` is None."""
+        is a compaction, or a count without the call's own tokens, has none. Model and pricing estimates belong to the reply meter."""
         latest: dict[str, tuple[datetime, int]] = {}
         for account in self.accounts:
             for session_id, (called_at, tokens) in account.latest_inputs().items():
