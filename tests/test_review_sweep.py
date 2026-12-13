@@ -473,12 +473,14 @@ def test_review_card_opens_with_status_and_pr_and_offers_the_choices(world: Worl
         client = agent_client(world)
         bare = publish(client, world, item["id"], f"review:{HEAD}", answers=[])
         assert bare.status_code == 400 and "answers" in bare.text
+        snapshot["author"] = {"login": "octocat"}
+        review_sweep.check(conn, setup, NOW)
         ticket = {"label": "ENG-7", "url": "https://tracker.example.com/ENG-7"}
         card = publish(client, world, item["id"], f"review:{HEAD}",
                        core_links=[ticket, {"label": "Pull request", "url": URL + "/"}])
         assert card.status_code == 200, card.text
         step = card.json()["step"]
-        assert step["why"] == "Needs human review: the review bot has not approved the latest commit."
+        assert step["why"] == "By @octocat · Needs human review: the review bot has not approved the latest commit."
         assert step["core_links"] == [{"label": "example-repo#42", "url": URL}, ticket]
         assert [answer["text"] for answer in step["answers"]] == ["Approve as drafted", "Request changes instead"]
         revised = publish(client, world, item["id"], f"review:{HEAD}", draft="Keep the proposed link.")

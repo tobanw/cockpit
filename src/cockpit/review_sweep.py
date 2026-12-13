@@ -42,7 +42,7 @@ query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      state isDraft viewerDidAuthor title url headRefName headRefOid baseRefName baseRefOid
+      state isDraft viewerDidAuthor author { login } title url headRefName headRefOid baseRefName baseRefOid
       headRepository { nameWithOwner }
       mergeable reviewDecision
       reviewRequests(first: 100) {
@@ -255,11 +255,15 @@ def _summary(step: dict[str, Any]) -> str:
 
 def _review_why(entry: dict[str, Any]) -> str:
     """The status line that opens the card's executive summary: where the review stands and why, in one line."""
+    by = f"By @{entry['author']} · " if entry.get("author") else ""
     if entry["route"] == "wait":
-        return f"Draft ready, not yet reviewable: {entry['reason']}"
-    if entry["route"] in {"manual", "rereview"}:
-        return f"Needs human review: {entry['reason']}"
-    return f"Shadow triage: {entry['reason']}"
+        status = f"Draft ready, not yet reviewable: {entry['reason']}"
+    elif entry["route"] in {"manual", "rereview"}:
+        status = f"Needs human review: {entry['reason']}"
+    else:
+        status = f"Shadow triage: {entry['reason']}"
+    line = by + status
+    return line if len(line) <= 160 else line[:159] + "…"
 
 
 def _pull_link(repo: str, number: str) -> dict[str, str]:
@@ -481,6 +485,7 @@ def _record_pull(
         conn, f"{repo.repo}#{number}", pull["url"], pull["title"],
     )
     entry = {"item": item["id"] if item else None, "need": need, "head": head, "base": base, "reason": reason,
+             "author": (pull.get("author") or {}).get("login"),
              "request": request_id, "active": True, "route": state,
              "since": request.get("createdAt") or (previous.get("since") if previous.get("active") else None)
              or now.isoformat(),
