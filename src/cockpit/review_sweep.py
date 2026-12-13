@@ -366,6 +366,8 @@ def validate_step(
         # The session adds the ticket; an update that leaves core_links out keeps the links already on the card.
         if fresh or "core_links" in fields:
             pull = _pull_link(repo.repo, number)
+            if entry.get("title"):
+                pull["title"] = entry["title"]
             others = [link for link in combined.get("core_links") or []
                       if link["url"].rstrip("/").lower() != pull["url"].lower()]
             fields["core_links"] = [pull, *others][:store.CORE_LINKS_MAX]
@@ -381,7 +383,8 @@ def validate_step(
 BRIEFING = (
     "Write the card as an executive briefing for a CTO who decides in under a minute. Cockpit opens the card with "
     "the review's status line and the PR link, so leave both out of your text. Set core_links to the ticket the PR "
-    "implements, labelled with its key such as ENG-123 and linked to the ticket; Cockpit puts the PR link first. If "
+    "implements, labelled with its key such as ENG-123 with its URL and full ticket title in the title field. "
+    "Cockpit puts the PR link first. If "
     "neither the PR, its branch nor its description names a ticket, leave the ticket out and say so under 'What I "
     "checked'. Write the executive summary in brief, and leave the body empty: brief.what is the problem the PR "
     "solves and how it solves it, in one or two plain sentences someone who has not read the code understands; "
@@ -485,7 +488,7 @@ def _record_pull(
         conn, f"{repo.repo}#{number}", pull["url"], pull["title"],
     )
     entry = {"item": item["id"] if item else None, "need": need, "head": head, "base": base, "reason": reason,
-             "author": (pull.get("author") or {}).get("login"),
+             "title": pull["title"], "author": (pull.get("author") or {}).get("login"),
              "request": request_id, "active": True, "route": state,
              "since": request.get("createdAt") or (previous.get("since") if previous.get("active") else None)
              or now.isoformat(),

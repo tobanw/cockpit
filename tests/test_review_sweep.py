@@ -481,7 +481,8 @@ def test_review_card_opens_with_status_and_pr_and_offers_the_choices(world: Worl
         assert card.status_code == 200, card.text
         step = card.json()["step"]
         assert step["why"] == "By @octocat · Needs human review: the review bot has not approved the latest commit."
-        assert step["core_links"] == [{"label": "example-repo#42", "url": URL}, ticket]
+        assert step["core_links"] == [{"label": "example-repo#42", "url": URL,
+                                       "title": "Add a documentation link"}, ticket]
         assert [answer["text"] for answer in step["answers"]] == ["Approve as drafted", "Request changes instead"]
         revised = publish(client, world, item["id"], f"review:{HEAD}", draft="Keep the proposed link.")
         assert revised.status_code == 200, revised.text
