@@ -5755,7 +5755,7 @@ function replyTools(step, replyKey) {
     icon(iconName), h("span", { class: "label", text: words }));
   return h("div", { class: "reply-tools" },
     fresh && h("div", { class: "suggest-session" },
-      h("p", { class: "suggestion-words" }, fieldLabel("Fresh session:"), " ", fresh.reason),
+      h("p", { class: "suggestion-words" }, fieldLabel("Start a fresh session?"), " ", fresh.reason),
       disclosure(`step:${step.id}:fresh-context`, "detail", "What it starts with",
         h("p", { class: "fresh-context", text: fresh.context || step.fresh_context }), false)),
     h("div", { class: "reply-keys" },

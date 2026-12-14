@@ -141,8 +141,8 @@ def _suggestions(conn: sqlite3.Connection, step: dict[str, Any]) -> dict[str, An
                 (step["item_id"], target["session_id"]),
             ).fetchone()[0]
             reason = (
-                f"This session carries {tokens // 1000}k tokens of context." if tokens >= FRESH_SESSION_TOKENS
-                else f"This session has had {sent} of your messages." if sent >= FRESH_SESSION_EXCHANGES
+                f"The current session already holds {tokens // 1000}k tokens of context." if tokens >= FRESH_SESSION_TOKENS
+                else f"The current session has had {sent} of your messages." if sent >= FRESH_SESSION_EXCHANGES
                 else None
             )
             if reason:

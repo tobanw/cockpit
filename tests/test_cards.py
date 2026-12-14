@@ -136,7 +136,7 @@ def test_a_long_session_is_offered_a_fresh_one(world: World) -> None:
                 (item["id"], SESSION_A, f"turn {number}", db.now_iso()),
             )
     session = shown(world, step["id"])["suggest"]["session"]
-    assert session == {"reason": "This session has had 8 of your messages.", "context": None}
+    assert session == {"reason": "The current session has had 8 of your messages.", "context": None}
 
 
 @pytest.fixture
