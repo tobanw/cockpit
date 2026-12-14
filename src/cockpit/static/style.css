@@ -3434,7 +3434,6 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .codex-sign-in > .codex-code { width: 100%; max-width: 340px; padding: 10px 12px; font: 600 26px/32px var(--mono); letter-spacing: .08em; text-align: left; }
 .codex-sign-in-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .codex-sign-in-note { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
-.uc-choice.uc-codex-sign-in { margin-top: 8px; padding-top: 0; box-shadow: none; justify-items: start; }
 .sign-in-form { display: grid; gap: 10px; margin-top: 4px; }
 .sign-in-page { justify-self: start; font-size: var(--fs-body); }
 .sign-in-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

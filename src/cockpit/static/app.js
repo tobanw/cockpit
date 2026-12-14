@@ -8744,9 +8744,7 @@ function usageCardCodex({ email, folder, week }) {
       h("span", { class: "uc-email", text: email || `~/${folder}` }),
       h("span", { class: "uc-folder", text: email ? `Codex, ~/${folder}` : "Codex" })),
     usageWeeks(seven, [], Boolean(week), five, false),
-    lines.length > 0 && h("div", { class: "uc-notes" }, lines),
-    entry && !entry.problem && !entry.signing_in && h("div", { class: "uc-choice uc-codex-sign-in" },
-      h("button", { type: "button", "data-focus": `codex-sign-in-${folder}`, onclick: () => prepareCodexSignIn(folder) }, "Sign in again")));
+    lines.length > 0 && h("div", { class: "uc-notes" }, lines));
 }
 
 function usageCard(lines, starting, codex, gemini) {
@@ -8952,9 +8950,9 @@ function claudeSignInWarning(entry) {
 
 // Signing a Codex account in from the page (SPEC UI-77, codex_login.py). The reverse of a Claude sign-in: Cockpit shows
 // a code to enter on OpenAI's page, and the state says when Codex saw it. Starting ends the folder's present sign-in,
-// so the words below show before the press, on the warning a problem raises or the hover card's Sign in again opens.
+// so the words below show before the press, on the warning a problem raises or a #codex-sign-in/<folder> link opens.
 const CODEX_START_WARNING = "Starting signs this account out at once: a Codex job that starts or needs a new token before you finish fails its turn, and a code left to run out (15 minutes) leaves it signed out.";
-// The folders whose Sign in again was pressed, waiting for Start or Not now.
+// The folders whose sign-in link was followed, waiting for Start or Not now.
 const codexPrepared = new Set();
 
 function codexSignInKey(folder) {
@@ -9062,7 +9060,7 @@ function codexSignInAsked(state, key) {
   return (state.codex_sign_ins || []).some((entry) => codexSignInKey(entry.folder) === key && (entry.signing_in || codexPrepared.has(entry.folder)));
 }
 
-// The hover card's Sign in again, there while the account still works: the warning with Start opens first.
+// Signing in again while the account still works: the warning with Start opens first.
 function prepareCodexSignIn(folder) {
   codexPrepared.add(folder);
   openWarning(codexSignInKey(folder));
@@ -9075,7 +9073,7 @@ let codexFinishedRead = false;
 
 function noticeCodexSignIns(state) {
   for (const { folder, finished, problem, signing_in: signingIn } of state.codex_sign_ins) {
-    // A problem or a login under way takes over from a Sign in again still open, which must not return after it.
+    // A problem or a login under way takes over from a sign-in still offered, which must not return after it.
     if (problem || signingIn) codexPrepared.delete(folder);
     if (!finished || codexFinishedSeen.get(folder) === finished.at) continue;
     codexFinishedSeen.set(folder, finished.at);
@@ -15300,6 +15298,24 @@ function followTime() {
   if (ui.state) open(); else document.addEventListener("cockpit:redraw", open, { once: true });
 }
 
+// #codex-sign-in/<folder>: how a session sends the user to sign a working Codex account in again (SPEC UI-77). A
+// signed-out account needs no link, as its warning already shows.
+function followCodexSignIn() {
+  const match = location.hash.match(/^#codex-sign-in\/([\w.-]+)$/);
+  if (!match) return;
+  history.replaceState(history.state, "", `${location.pathname}${location.search}`);
+  const folder = match[1];
+  const open = () => {
+    // A saved copy of the state, drawn first on a fresh load, lists no sign-ins (offline.js): wait for the server's.
+    if (!ui.state || ui.savedState) return;
+    document.removeEventListener("cockpit:redraw", open);
+    if (ui.state.codex_sign_ins.some((entry) => entry.folder === folder)) prepareCodexSignIn(folder);
+    else toast(`Cockpit has no Codex account in ~/${folder}`, true);
+  };
+  document.addEventListener("cockpit:redraw", open);
+  open();
+}
+
 // The logo menu's entry, above the plain page for emergencies.
 const timeLink = h("a", { href: "#time" }, h("span", { class: "menu-label" }, icon("hourglass"), "Your time"));
 document.addEventListener("cockpit:redraw", () => {
@@ -15315,9 +15331,11 @@ document.addEventListener("cockpit:redraw", () => {
 followFind();
 followItem();
 followTime();
+followCodexSignIn();
 window.addEventListener("hashchange", followFind);
 window.addEventListener("hashchange", followItem);
 window.addEventListener("hashchange", followTime);
+window.addEventListener("hashchange", followCodexSignIn);
 // A page closed over this one (NEXT-47): what the user sent, commented or chose there shows at once.
 window.addEventListener("cockpit:page-closed", () => refresh());
 // A link to a task in that layer, such as a briefing's mention of it, closed the layer to open the task here.

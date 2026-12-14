@@ -36,6 +36,9 @@ from markdown_it.rules_core import StateCore
 from markdown_it.token import Token
 
 ALLOWED_LINK_PREFIXES = ("http://", "https://", "mailto:")
+# The one relative address a message or step may link: the sign-in of a Codex account on Cockpit's own page (app.js,
+# followCodexSignIn). The page has an address per device, so a session cannot write it out in full.
+CODEX_SIGN_IN_LINK = re.compile(r"/#codex-sign-in/[\w.-]+")
 # A link to one of these hosts carries its source's class, so the page draws that source's logo before it.
 LINK_SOURCES = {"github.com": "src-github", "linear.app": "src-linear"}
 DETAILS_OPEN = re.compile(r"\s*<details>\s*(?:<summary>(.*?)</summary>)?\s*", re.IGNORECASE)
@@ -97,10 +100,13 @@ def _markdown() -> MarkdownIt:
 
 _md = _markdown()
 _md.disable("image")
-_md.validateLink = lambda url: url.strip().lower().startswith(ALLOWED_LINK_PREFIXES)  # ty: ignore[invalid-assignment]
+_md.validateLink = lambda url: (  # ty: ignore[invalid-assignment]
+    url.strip().lower().startswith(ALLOWED_LINK_PREFIXES) or CODEX_SIGN_IN_LINK.fullmatch(url.strip()) is not None
+)
 _step_md = _markdown()
 _step_md.validateLink = lambda url: (  # ty: ignore[invalid-assignment]
     url.strip().lower().startswith(ALLOWED_LINK_PREFIXES) or FIGURE.fullmatch(url.strip()) is not None
+    or CODEX_SIGN_IN_LINK.fullmatch(url.strip()) is not None
 )
 # A document on the spec and skills pages: its relative links to other Markdown files are read too (`_doc_links`).
 _doc_md = _markdown()
@@ -115,6 +121,8 @@ def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untype
     if tokens[index].attrGet("class") == "item-ref" or tokens[index].meta.get("doc"):
         # A mention opens its item on Cockpit's own page, and a link to another file of a document opens that file's
         # page, in the same tab.
+        return renderer.renderToken(tokens, index, options, env)
+    if CODEX_SIGN_IN_LINK.fullmatch(str(tokens[index].attrGet("href") or "")):
         return renderer.renderToken(tokens, index, options, env)
     figure = FIGURE.fullmatch(str(tokens[index].attrGet("href") or ""))
     if figure:

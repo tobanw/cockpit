@@ -1,8 +1,8 @@
 // The Codex sign-in on the page (SPEC UI-77), at 1280 px light and 390 px dark, on scratch account folders with the
 // stand-in tests/fake_codex.py: no real `codex login` runs, as one deletes the real folders' sign-ins.
 //
-// Checks that the hover card's Sign in again only opens a warning that says what starting does, with the sign-in file
-// still there; Start shows OpenAI's link and the code in a credential field; the card closes when Codex finishes and
+// Checks that the hover card offers no sign-in while an account works; a link to #codex-sign-in/<folder> only opens a
+// warning that says what starting does, with the sign-in file still there; Start shows OpenAI's link and the code in a credential field; the card closes when Codex finishes and
 // says what the folder held before and after; a folder that lost its file shows a red warning; a code that ran out says
 // so; another account in the folder shows both addresses and offers Keep. Saves a screenshot per state in the work folder.
 //
@@ -66,21 +66,29 @@ async function scenario(browser, info, work, homes, width, scheme) {
 
   check(await card(".codex").count() === 0, `${at}: no warning while both accounts work`);
 
-  // The hover card's control, there with no warning. The phone has no hover, so its row presses by the same function.
+  // The hover card shows a working account's meter and no sign-in control. The phone has no hover.
   if (width > 700) {
-    const key = page.locator(".usage-card .uc-codex-sign-in button").first();
+    const hover = page.locator(".usage-card");
     // A redraw of the pill as the first states arrive can end a hover, so it moves away and back until the card shows.
-    for (let tries = 0; tries < 20 && !(await key.isVisible()); tries += 1) {
+    for (let tries = 0; tries < 20 && !(await hover.isVisible()); tries += 1) {
       await page.mouse.move(700, 450);
       await page.locator(".usage.caps").hover();
       await sleep(1000);
     }
     await page.screenshot({ path: path.join(work, `hover-${width}.png`) });
-    check(await page.locator(".usage-card .uc-codex-sign-in button").count() === 2, `${at}: the hover card offers a sign-in per Codex account`);
-    await key.click();
-  } else {
-    await page.evaluate(() => prepareCodexSignIn(".codex"));
+    const said = await hover.textContent();
+    check(said.includes(FIRST) && await hover.getByRole("button", { name: /sign in/i }).count() === 0,
+      `${at}: the hover card shows the accounts and offers no sign-in while they work`);
   }
+
+  // A session's link opens the warning, on a page already open and on a fresh load.
+  await page.evaluate(() => { location.hash = "#codex-sign-in/.codex"; });
+  await card(".codex").waitFor({ timeout: 10e3 });
+  check(await page.evaluate(() => location.hash) === "", `${at}: following the link clears it from the address`);
+  await card(".codex").getByRole("button", { name: "Not now" }).click();
+  await until(async () => await card(".codex").count() === 0, "Not now closes the linked warning");
+  await page.goto("about:blank");
+  await page.goto(`${info.origin}/#codex-sign-in/.codex`, { waitUntil: "domcontentloaded" });
   await card(".codex").waitFor({ timeout: 10e3 });
   let words = await card(".codex").textContent();
   check(words.includes(FIRST) && words.includes("signs this account out at once") && words.includes("fails its turn") && words.includes("15 minutes"),

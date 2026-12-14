@@ -243,3 +243,14 @@ def test_a_mention_is_one_whole_number_and_lists_follow_a_plural() -> None:
     assert mentions_html("item 10 and 20 errors", REFS).count("item-ref") == 1
     assert mentions_html("items 10 and 20", REFS).count("item-ref") == 2
     assert "item-ref" not in mentions_html("item " + "1" * 5000, REFS)
+
+
+def test_a_codex_sign_in_link_opens_on_cockpits_own_page() -> None:
+    """A step links to the sign-in of a working Codex account (SPEC UI-77) in the same tab; other relative
+    addresses stay text."""
+    text = "[Sign Codex in](/#codex-sign-in/.codex-2)"
+    for html in (markdown_html(text, NO_REFS), step_markdown_html(text, {}, NO_REFS)):
+        assert '<a href="/#codex-sign-in/.codex-2">Sign Codex in</a>' in html
+        assert "target=" not in html
+    for other in ("/settings", "/#time", "/#codex-sign-in/a/b", "//evil.example/#codex-sign-in/.codex"):
+        assert "<a " not in step_markdown_html(f"[x]({other})", {}, NO_REFS), other
