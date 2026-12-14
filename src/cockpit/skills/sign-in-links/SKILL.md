@@ -28,7 +28,7 @@ Steps and their fields (`need`, `ask`, `reply_hint`, `decide:`) are defined in t
 
 | What needs the sign-in | Route |
 | --- | --- |
-| A local Claude or Codex account | Cockpit's own sign-in on the page. Point the user to it. For a Codex account that still works, link it as `[Sign Codex in again](/#codex-sign-in/.codex)`, with the account's folder name at the end; the page shows no control of its own then. |
+| A local Claude or Codex account | Cockpit's own sign-in on the page. Point the user to it. For a Codex account that still works, the page shows no control, so give a Markdown link to the address `/#codex-sign-in/<folder>`, such as `/#codex-sign-in/.codex`. |
 | A Claude Code connector reached over HTTP, such as Slack or Linear | `cockpit signin start`, as the next section describes. Cockpit makes the link, puts the card and finishes the sign-in. |
 | Another connector or MCP server that signs in through a browser and returns to a `localhost` address | A link whose pending sign-in is saved to a file, as section 3 describes. This machine sets no deadline on it; the service may set one. |
 | A service that offers only a device code, such as GitHub's command-line tool | The device code. The user types a short code on the service's site and pastes nothing back. It has a deadline, so section 3's last rule applies. |
